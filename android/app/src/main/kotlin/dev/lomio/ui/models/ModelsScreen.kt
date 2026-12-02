@@ -211,7 +211,19 @@ private fun RecommendedCard(card: RecommendedCardState, actions: ModelsActions) 
           stringResource(R.string.rec_min_ram, r.minRamGb),
           r.quant,
           Format.bytes(r.totalBytes),
-        ).forEach { AssistChip(onClick = {}, label = { Text(it, style = MaterialTheme.typography.labelSmall) }) }
+        ).forEach { label ->
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(50),
+          ) {
+            Text(
+              label,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              style = MaterialTheme.typography.labelSmall,
+            )
+          }
+        }
         if (r.vision) VisionBadge()
       }
       Row(verticalAlignment = Alignment.CenterVertically) {

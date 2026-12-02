@@ -3,11 +3,13 @@ package dev.lomio.ui.onboarding
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.AppContainer
+import dev.lomio.data.db.ModelEntity
 import dev.lomio.data.db.ModelState
+import dev.lomio.data.db.downloadBytes
 import dev.lomio.domain.MemoryFit
-import dev.lomio.domain.ModelShape
 import dev.lomio.domain.Onboarding
 import dev.lomio.engine.LoadOutcome
+import dev.lomio.ui.models.ModelsViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +23,7 @@ class OnboardingViewModel(private val c: AppContainer) : ViewModel() {
     c.recommended.map { r ->
       StarterOption(
         r,
-        MemoryFit.verdict(MemoryFit.estimate(ModelShape(r.sizeBytes, null, null, null, null, projectorBytes = r.projector?.sizeBytes ?: 0), 4096), mem.availableBytes, mem.totalBytes),
+        MemoryFit.verdict(r.memoryEstimate(ModelsViewModel.DEFAULT_CTX), mem.availableBytes, mem.totalBytes),
       )
     }
   private val step = MutableStateFlow(OnboardingStep.WELCOME)
@@ -38,14 +40,7 @@ class OnboardingViewModel(private val c: AppContainer) : ViewModel() {
   val state: StateFlow<OnboardingUiState> =
     combine(step, selected, combine(modelId, c.models.observeModels(), startError, ::Triple), loading) { st, sel, (id, models, err), busy ->
       val m = id?.let { mid -> models.firstOrNull { it.id == mid } }
-      val download =
-        when {
-          err != null -> StarterDownload.Failed(err.ifBlank { null })
-          m == null -> null
-          m.state == ModelState.READY -> StarterDownload.Ready
-          m.state == ModelState.ERROR -> StarterDownload.Failed(m.errorMessage)
-          else -> StarterDownload.Running(m.bytesDone, m.sizeBytes, m.errorMessage)
-        }
+      val download = if (err != null) StarterDownload.Failed(err.ifBlank { null }) else m?.toStarterDownload()
       OnboardingUiState(st, Onboarding.ramGb(mem.totalBytes), options, sel, download, busy)
     }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OnboardingUiState(ramGb = Onboarding.ramGb(mem.totalBytes), options = options))
@@ -101,3 +96,10 @@ class OnboardingViewModel(private val c: AppContainer) : ViewModel() {
       onDone()
     }
 }
+
+internal fun ModelEntity.toStarterDownload(): StarterDownload =
+  when (state) {
+    ModelState.READY -> StarterDownload.Ready
+    ModelState.ERROR -> StarterDownload.Failed(errorMessage)
+    else -> StarterDownload.Running(bytesDone, downloadBytes, errorMessage)
+  }

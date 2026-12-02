@@ -2,7 +2,10 @@ package dev.lomio.ui.models
 
 import android.content.Context
 import android.util.Log
+import dev.lomio.data.hf.GgufNames
 import dev.lomio.data.hf.HfFile
+import dev.lomio.domain.MemoryFit
+import dev.lomio.domain.ModelShape
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -29,7 +32,7 @@ data class RecommendedModel(
   val sha256: String,
   val revision: String,
   val tier: ModelTier,
-  /** Marketing RAM size (GB) the model is comfortable on; a hint, the memory-fit check still runs. */
+  /** Nominal device RAM target (GB), not a promise of fit with the device's available memory. */
   val minRamGb: Int,
   val projector: RecommendedProjector? = null,
   /** One sentence per language code ("en" is always present). */
@@ -41,6 +44,13 @@ data class RecommendedModel(
   /** What one tap downloads: weights plus the projector. */
   val totalBytes: Long
     get() = sizeBytes + (projector?.sizeBytes ?: 0)
+
+  /** The pre-download estimate, before the app can read the local GGUF header. */
+  fun memoryEstimate(nCtx: Int) =
+    MemoryFit.estimate(
+      ModelShape(sizeBytes, null, null, null, null, projectorBytes = projector?.sizeBytes ?: 0),
+      nCtx,
+    )
 
   /** The note in [language] (an ISO code like "uk"), English when that language has none. */
   fun note(language: String): String = descriptions[language] ?: descriptions.getValue("en")
@@ -76,6 +86,7 @@ object RecommendedCatalog {
   private val json = Json { ignoreUnknownKeys = true }
   private val sha256Pattern = Regex("[0-9a-f]{64}")
   private val revisionPattern = Regex("[0-9a-f]{40}")
+  private val projectorName = Regex("(^|[-_.])mmproj[-_.]", RegexOption.IGNORE_CASE)
 
   /** @throws IllegalArgumentException (or a serialization error) when the file is malformed. */
   fun parse(text: String): List<RecommendedModel> {
@@ -84,13 +95,17 @@ object RecommendedCatalog {
     return catalog.models.map { e ->
       val id = "${e.repo}/${e.file}"
       require(e.name.isNotBlank() && e.repo.contains('/') && e.file.endsWith(".gguf") && e.quant.isNotBlank()) { "$id: bad name, repo, file or quant" }
+      require(GgufNames.splitPart(e.file) == null) { "$id: catalog weights must be a single GGUF" }
       require(revisionPattern.matches(e.revision)) { "$id: revision must be a 40-character commit sha" }
       require(e.sizeBytes > 0 && sha256Pattern.matches(e.sha256)) { "$id: bad size or sha256" }
       require(e.minRamGb > 0) { "$id: minRamGb must be positive" }
       val tier = ModelTier.entries.firstOrNull { it.name.equals(e.tier, ignoreCase = true) } ?: throw IllegalArgumentException("$id: unknown tier ${e.tier}")
       require(!e.description["en"].isNullOrBlank() && e.description.values.none { it.isBlank() }) { "$id: description needs a non-blank \"en\" entry" }
       e.projector?.let {
-        require(it.file.startsWith("mmproj") && it.file.endsWith(".gguf")) { "$id: projector file must be an mmproj GGUF" }
+        require(it.file.endsWith(".gguf") && projectorName.containsMatchIn(it.file.substringAfterLast('/')) && it.file != e.file) {
+          "$id: projector file must be a separate mmproj GGUF"
+        }
+        require(GgufNames.splitPart(it.file) == null) { "$id: catalog projector must be a single GGUF" }
         require(it.sizeBytes > 0 && sha256Pattern.matches(it.sha256)) { "$id: bad projector size or sha256" }
       }
       RecommendedModel(

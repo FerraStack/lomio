@@ -125,7 +125,7 @@
     <string name="rec_tier_tiny">Крихітна</string>
     <string name="rec_tier_small">Мала</string>
     <string name="rec_tier_medium">Середня</string>
-    <string name="rec_min_ram">%1$d ГБ+ ОЗП</string>
+    <string name="rec_min_ram">Орієнтир: %1$d ГБ ОЗП</string>
     <string name="memory_wont_fit_title">Найімовірніше, не вміститься в пам’ять</string>
     <string name="memory_tight_title">Пам’яті впритул</string>
     <string name="memory_needs">Моделі %1$s потрібно близько %2$s, доступно близько %3$s.</string>

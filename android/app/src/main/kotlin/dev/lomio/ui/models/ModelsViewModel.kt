@@ -76,10 +76,7 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
                 model = r,
                 fit =
                   MemoryFit.verdict(
-                    MemoryFit.estimate(
-                      ModelShape(r.sizeBytes, null, null, null, null, projectorBytes = r.projector?.sizeBytes ?: 0),
-                      DEFAULT_CTX,
-                    ),
+                    r.memoryEstimate(DEFAULT_CTX),
                     mem.availableBytes,
                     mem.totalBytes,
                   ),

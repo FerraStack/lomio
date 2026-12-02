@@ -7,10 +7,12 @@ Usage: python3 -I scripts/verify-recommended-models.py
 """
 import json
 import pathlib
+import re
 import sys
 import urllib.request
 
 CATALOG = pathlib.Path(__file__).resolve().parent.parent / "android/app/src/main/assets/recommended_models.json"
+SPLIT_GGUF = re.compile(r"-[0-9]{5}-of-[0-9]{5}\.gguf$", re.IGNORECASE)
 
 
 def get(url):
@@ -21,8 +23,15 @@ def get(url):
 def main():
     bad = 0
     for m in json.loads(CATALOG.read_text(encoding="utf-8"))["models"]:
+        entries = [m] + ([m["projector"]] if "projector" in m else [])
+        split = [e["file"] for e in entries if SPLIT_GGUF.search(e["file"])]
+        if split:
+            for path in split:
+                print("FAIL", m["repo"], path, "(catalog v1 requires a single GGUF)")
+            bad += len(split)
+            continue
         tree = {f["path"]: f for f in get(f"https://huggingface.co/api/models/{m['repo']}/tree/{m['revision']}?recursive=true")}
-        for e in [m] + ([m["projector"]] if "projector" in m else []):
+        for e in entries:
             t = tree.get(e["file"])
             ok = t is not None and t["size"] == e["sizeBytes"] and (t.get("lfs") or {}).get("oid") == e["sha256"]
             bad += not ok

@@ -3,6 +3,8 @@ package dev.lomio.ui.models
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.content.Context
+import dev.lomio.domain.Fit
+import dev.lomio.domain.MemoryFit
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,7 +46,7 @@ class RecommendedCatalogTest {
       assertTrue(m.title, m.sizeBytes > 0 && m.minRamGb > 0 && m.revision.length == 40 && m.sha256.length == 64)
       // Every locale the app ships has a note, so no language falls back to English by accident.
       assertEquals(m.title, setOf("en", "ru", "uk"), m.descriptions.keys)
-      m.projector?.let { assertTrue(m.title, it.file.startsWith("mmproj") && it.sizeBytes > 0) }
+      m.projector?.let { assertTrue(m.title, it.file.contains("mmproj") && it.sizeBytes > 0) }
       assertEquals(m.sizeBytes + (m.projector?.sizeBytes ?: 0), m.totalBytes)
     }
     // The three tiers and at least one vision model are covered.
@@ -63,14 +65,29 @@ class RecommendedCatalogTest {
 
   @Test
   fun downloadFilesArePinnedToTheRevision() {
-    val m = RecommendedCatalog.parse(bundled).first { it.vision }
-    val weights = m.toHfFile()
-    val projector = m.toProjectorFile()!!
-    assertEquals(m.revision, weights.revision)
-    assertEquals(m.revision, projector.revision)
-    assertEquals(m.repo, projector.repo)
-    assertTrue(projector.isProjector)
-    assertFalse(weights.isProjector)
+    RecommendedCatalog.parse(bundled).filter { it.vision }.forEach { m ->
+      val weights = m.toHfFile()
+      val projector = m.toProjectorFile()!!
+      assertEquals(m.revision, weights.revision)
+      assertEquals(m.revision, projector.revision)
+      assertEquals(m.repo, projector.repo)
+      assertEquals(m.projector!!.file, projector.path)
+      assertEquals(m.totalBytes, weights.sizeBytes + projector.sizeBytes)
+      assertFalse(weights.isProjector)
+    }
+  }
+
+  @Test
+  fun ramTargetsFitTheSamePreDownloadEstimateUsedByTheApp() {
+    RecommendedCatalog.parse(bundled).forEach { m ->
+      val nominalRam = m.minRamGb * (1L shl 30)
+      val estimate = m.memoryEstimate(ModelsViewModel.DEFAULT_CTX)
+      assertEquals(m.title, Fit.FITS, MemoryFit.verdict(estimate, nominalRam, nominalRam))
+      val smallerRam = listOf(2, 3, 4, 6, 8, 12, 16).last { it < m.minRamGb } * (1L shl 30)
+      assertTrue(m.title, MemoryFit.verdict(estimate, smallerRam, smallerRam) != Fit.FITS)
+      // Available RAM can still be lower than the nominal target.
+      assertEquals(m.title, Fit.WONT_FIT, MemoryFit.verdict(estimate, estimate.totalBytes - 1, nominalRam))
+    }
   }
 
   @Test
@@ -83,11 +100,25 @@ class RecommendedCatalogTest {
 
   @Test
   fun parsesOptionalProjectorAndTier() {
-    val p = ""","projector":{"file":"mmproj-F16.gguf","sizeBytes":50,"sha256":"$sha"}"""
+    val p = ""","projector":{"file":"m-mmproj-F16.gguf","sizeBytes":50,"sha256":"$sha"}"""
     val m = RecommendedCatalog.parse(catalog(entry(tier = "Medium", projector = p))).single()
     assertEquals(ModelTier.MEDIUM, m.tier)
     assertEquals(1050, m.totalBytes)
     assertNotNull(m.projector)
+  }
+
+  @Test
+  fun rejectsSplitWeightsAndProjectors() {
+    val splitWeights = entry(file = "weights-00001-of-00002.gguf")
+    val splitProjector = entry(
+      projector = ""","projector":{"file":"mmproj-00002-of-00002.gguf","sizeBytes":50,"sha256":"$sha"}""",
+    )
+    assertTrue(assertThrows(IllegalArgumentException::class.java) {
+      RecommendedCatalog.parse(catalog(splitWeights))
+    }.message.orEmpty().contains("weights must be a single GGUF"))
+    assertTrue(assertThrows(IllegalArgumentException::class.java) {
+      RecommendedCatalog.parse(catalog(splitProjector))
+    }.message.orEmpty().contains("projector must be a single GGUF"))
   }
 
   @Test

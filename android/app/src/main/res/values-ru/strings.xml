@@ -125,7 +125,7 @@
     <string name="rec_tier_tiny">Крошечная</string>
     <string name="rec_tier_small">Малая</string>
     <string name="rec_tier_medium">Средняя</string>
-    <string name="rec_min_ram">%1$d ГБ+ ОЗУ</string>
+    <string name="rec_min_ram">Ориентир: %1$d ГБ ОЗУ</string>
     <string name="memory_wont_fit_title">Скорее всего, не поместится в память</string>
     <string name="memory_tight_title">Памяти впритык</string>
     <string name="memory_needs">Модели %1$s нужно около %2$s, доступно около %3$s.</string>

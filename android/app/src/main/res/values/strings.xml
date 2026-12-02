@@ -126,7 +126,7 @@
     <string name="rec_tier_tiny">Tiny</string>
     <string name="rec_tier_small">Small</string>
     <string name="rec_tier_medium">Medium</string>
-    <string name="rec_min_ram">%1$d GB+ RAM</string>
+    <string name="rec_min_ram">RAM target: %1$d GB</string>
     <string name="memory_wont_fit_title">Probably won\'t fit in memory</string>
     <string name="memory_tight_title">Tight on memory</string>
     <string name="memory_needs">%1$s needs about %2$s; about %3$s is available.</string>

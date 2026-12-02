@@ -694,7 +694,11 @@ class ScreenshotTest {
     shoot("onboarding_2_pick", dark = true) { OnboardingScreen(onboarding.copy(step = OnboardingStep.PICK), OnboardingActions()) }
 
   private val downloading =
-    onboarding.copy(step = OnboardingStep.DOWNLOAD, download = StarterDownload.Running(1_150_000_000, 1_921_909_280))
+    onboarding.copy(
+      step = OnboardingStep.DOWNLOAD,
+      selected = RECOMMENDED.indexOfFirst { it.title == "Qwen3.5 2B" },
+      download = StarterDownload.Running(1_800_000_000, RECOMMENDED.single { it.title == "Qwen3.5 2B" }.totalBytes),
+    )
 
   @Test fun onboardingDownloadLight() = shoot("onboarding_3_download", dark = false) { OnboardingScreen(downloading, OnboardingActions()) }
 
