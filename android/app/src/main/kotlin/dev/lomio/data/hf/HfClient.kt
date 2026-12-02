@@ -60,7 +60,7 @@ data class HfFile(
     get() = GgufNames.quant(fileName)
 
   val isProjector: Boolean
-    get() = fileName.startsWith("mmproj", ignoreCase = true)
+    get() = GgufNames.isProjector(fileName)
 
   val splitPart: Pair<Int, Int>?
     get() = GgufNames.splitPart(fileName)
@@ -117,9 +117,15 @@ object Shards {
 object GgufNames {
   private val QUANT =
     Regex(
-      "(?i)(?:^|[-_.])((?:IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_K(?:_[SMLX]{1,2})?|Q[4-8]_[01]|F16|BF16|F32|MXFP4|TQ[12]_0))(?=[-_.]|$)"
+      "(?i)(?:^|[-_.])((?:IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_K(?:_[SMLX]{1,2})?|Q2_0|Q[4-8]_[01]|F16|BF16|F32|MXFP4|TQ[12]_0))(?=[-_.]|$)"
     )
   private val SPLIT = Regex("-(\\d{5})-of-(\\d{5})\\.gguf$", RegexOption.IGNORE_CASE)
+
+  /** `mmproj` as a whole name part: "mmproj-m-f16.gguf" and "Model-mmproj-Q8_0.gguf" both count. */
+  private val PROJECTOR = Regex("(?:^|[-_.])mmproj[-_.]", RegexOption.IGNORE_CASE)
+
+  /** True for a vision projector file; the one definition shared by repo listings and the starter catalog. */
+  fun isProjector(fileName: String): Boolean = PROJECTOR.containsMatchIn(fileName.substringAfterLast('/'))
 
   fun quant(fileName: String): String? = QUANT.find(fileName)?.groupValues?.get(1)?.uppercase()
 

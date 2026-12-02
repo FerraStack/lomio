@@ -86,7 +86,6 @@ object RecommendedCatalog {
   private val json = Json { ignoreUnknownKeys = true }
   private val sha256Pattern = Regex("[0-9a-f]{64}")
   private val revisionPattern = Regex("[0-9a-f]{40}")
-  private val projectorName = Regex("(^|[-_.])mmproj[-_.]", RegexOption.IGNORE_CASE)
 
   /** @throws IllegalArgumentException (or a serialization error) when the file is malformed. */
   fun parse(text: String): List<RecommendedModel> {
@@ -102,7 +101,7 @@ object RecommendedCatalog {
       val tier = ModelTier.entries.firstOrNull { it.name.equals(e.tier, ignoreCase = true) } ?: throw IllegalArgumentException("$id: unknown tier ${e.tier}")
       require(!e.description["en"].isNullOrBlank() && e.description.values.none { it.isBlank() }) { "$id: description needs a non-blank \"en\" entry" }
       e.projector?.let {
-        require(it.file.endsWith(".gguf") && projectorName.containsMatchIn(it.file.substringAfterLast('/')) && it.file != e.file) {
+        require(it.file.endsWith(".gguf") && GgufNames.isProjector(it.file) && it.file != e.file) {
           "$id: projector file must be a separate mmproj GGUF"
         }
         require(GgufNames.splitPart(it.file) == null) { "$id: catalog projector must be a single GGUF" }

@@ -6,16 +6,21 @@ import dev.lomio.ui.onboarding.OnboardingStep
 import dev.lomio.ui.onboarding.OnboardingUiState
 import dev.lomio.ui.onboarding.StarterDownload
 import dev.lomio.ui.onboarding.StarterOption
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.lomio.R
 import dev.lomio.data.db.ConversationSummary
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.MessageStatus
@@ -28,11 +33,13 @@ import dev.lomio.domain.Storage.LastUsed
 import dev.lomio.domain.UiMessage
 import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.StopReason
+import dev.lomio.ui.assertWhollyVisible
 import dev.lomio.ui.chat.ChatActions
 import dev.lomio.ui.chat.ChatScreen
 import dev.lomio.ui.chat.ChatUiState
 import dev.lomio.ui.chat.ModelStatus
 import dev.lomio.ui.chat.PickerModel
+import dev.lomio.ui.components.Format
 import dev.lomio.ui.drawer.Destination
 import dev.lomio.ui.drawer.DrawerActions
 import dev.lomio.ui.drawer.DrawerContent
@@ -48,6 +55,7 @@ import dev.lomio.ui.storage.StorageModelRow
 import dev.lomio.ui.storage.StorageScreen
 import dev.lomio.ui.storage.StorageUiState
 import dev.lomio.ui.theme.LomioTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,7 +72,7 @@ import org.robolectric.annotation.GraphicsMode
 class LocaleScreenshotTest {
   @get:Rule val compose = createComposeRule()
 
-  private fun shoot(name: String, dark: Boolean = false, rtl: Boolean = false, content: @Composable () -> Unit) {
+  private fun setScreen(dark: Boolean, rtl: Boolean = false, content: @Composable () -> Unit) {
     compose.setContent {
       // Forced explicitly: Robolectric's `ldrtl` qualifier doesn't reach Compose's layout direction.
       val direction = if (rtl) LayoutDirection.Rtl else LocalLayoutDirection.current
@@ -73,6 +81,10 @@ class LocaleScreenshotTest {
       }
     }
     compose.waitForIdle()
+  }
+
+  private fun shoot(name: String, dark: Boolean = false, rtl: Boolean = false, content: @Composable () -> Unit) {
+    setScreen(dark, rtl, content)
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${name}_${if (dark) "dark" else "light"}.png")
   }
 
@@ -184,24 +196,64 @@ class LocaleScreenshotTest {
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingWelcome() = shoot("ru_onboarding_1_welcome") { OnboardingScreen(onboarding, OnboardingActions()) }
 
-  @Test
-  @Config(qualifiers = "+ru")
-  fun ruOnboardingPick() = shoot("ru_onboarding_2_pick") { OnboardingScreen(onboarding.copy(step = OnboardingStep.PICK), OnboardingActions()) }
+  @Test @Config(qualifiers = "+ru") fun ruOnboardingPick() = shootPick("ru", dark = false)
 
-  @Test
-  @Config(qualifiers = "+uk")
-  fun ukOnboardingPick() =
-    shoot("uk_onboarding_2_pick", dark = true) { OnboardingScreen(onboarding.copy(step = OnboardingStep.PICK), OnboardingActions()) }
+  @Test @Config(qualifiers = "+ru") fun ruOnboardingPickDark() = shootPick("ru", dark = true)
 
-  @Test
-  @Config(qualifiers = "+uk")
-  fun ukOnboardingDownload() =
-    shoot("uk_onboarding_3_download") {
-      OnboardingScreen(
-        onboarding.copy(step = OnboardingStep.DOWNLOAD, download = StarterDownload.Running(1_150_000_000, 1_921_909_280)),
-        OnboardingActions(),
-      )
+  @Test @Config(qualifiers = "+uk") fun ukOnboardingPick() = shootPick("uk", dark = false)
+
+  @Test @Config(qualifiers = "+uk") fun ukOnboardingPickDark() = shootPick("uk", dark = true)
+
+  @Test @Config(qualifiers = "+ru") fun ruOnboardingDownload() = shootDownload("ru", dark = false)
+
+  @Test @Config(qualifiers = "+ru") fun ruOnboardingDownloadDark() = shootDownload("ru", dark = true)
+
+  @Test @Config(qualifiers = "+uk") fun ukOnboardingDownload() = shootDownload("uk", dark = false)
+
+  @Test @Config(qualifiers = "+uk") fun ukOnboardingDownloadDark() = shootDownload("uk", dark = true)
+
+  /**
+   * Every starter card with its real catalog text, scrolled into whole view one by one, then two
+   * frames: the top of the list and its end.
+   */
+  private fun shootPick(language: String, dark: Boolean) {
+    val state = onboarding.copy(step = OnboardingStep.PICK)
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(language, context.resources.configuration.locales[0].language)
+    setScreen(dark) { OnboardingScreen(state, OnboardingActions()) }
+    state.options.forEach { option ->
+      val m = option.model
+      compose.onNodeWithText(m.title).performScrollTo().assertWhollyVisible(m.title)
+      compose.onNodeWithText(m.note(language)).assertWhollyVisible(m.note(language))
+      val size = "${Format.bytes(m.totalBytes)} · ${m.quant}"
+      compose.onNodeWithText(size).assertWhollyVisible(size)
     }
+    val total = context.getString(R.string.onboarding_download_size, Format.bytes(state.options[state.selected].model.totalBytes))
+    compose.onNodeWithText(total).assertWhollyVisible(total)
+    val suffix = if (dark) "dark" else "light"
+    compose.onNodeWithText(state.options.first().model.title).performScrollTo()
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_$suffix.png")
+    compose.onNodeWithText(context.getString(R.string.onboarding_pick_note)).performScrollTo().assertWhollyVisible("pick note")
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_end_$suffix.png")
+  }
+
+  /** The projector counts in the total: weights done and part of the projector, from the real catalog values. */
+  private fun shootDownload(language: String, dark: Boolean) {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(language, context.resources.configuration.locales[0].language)
+    val model = onboarding.options[onboarding.selected].model
+    val projector = checkNotNull(model.projector) { "${model.title} must ship a projector for this capture" }
+    val done = model.sizeBytes + projector.sizeBytes * 2 / 5
+    val state = onboarding.copy(step = OnboardingStep.DOWNLOAD, download = StarterDownload.Running(done, model.totalBytes))
+    setScreen(dark) { OnboardingScreen(state, OnboardingActions()) }
+    val progress = context.getString(R.string.onboarding_progress, Format.bytes(done), Format.bytes(model.totalBytes))
+    compose.onNodeWithText(progress).assertWhollyVisible(progress)
+    val heading = context.getString(R.string.onboarding_downloading_title, model.title)
+    compose.onNodeWithText(heading).assertWhollyVisible(heading)
+    val percent = context.getString(R.string.onboarding_percent, (done.toFloat() / model.totalBytes * 100).toInt())
+    compose.onNodeWithText(percent).assertWhollyVisible(percent)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_3_download_${if (dark) "dark" else "light"}.png")
+  }
 
   @Test
   fun rtlOnboardingPick() =
