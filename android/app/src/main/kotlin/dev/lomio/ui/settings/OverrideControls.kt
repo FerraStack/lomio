@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +75,7 @@ private fun OverrideHeader(
       color = if (overridden) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
     if (overridden) {
-      IconButton(onClick = onReset, modifier = Modifier.size(40.dp)) {
+      IconButton(onClick = onReset) {
         Icon(Icons.Outlined.RestartAlt, stringResource(inheritedFrom.reset, label), Modifier.size(20.dp))
       }
     }
@@ -96,6 +97,7 @@ fun OverridableSlider(
   Column(Modifier.padding(vertical = 2.dp)) {
     OverrideHeader(label, format(value), own != null, inheritedFrom) { onChange(null) }
     Slider(
+      modifier = Modifier.semantics { contentDescription = label },
       value = value.coerceIn(range),
       onValueChange = { onChange(it) },
       valueRange = range,
@@ -124,7 +126,12 @@ fun OverridableSwitch(
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    Switch(checked = own ?: base, onCheckedChange = { onChange(it) }, modifier = Modifier.padding(start = 12.dp))
+    Switch(
+      checked = own ?: base,
+      onCheckedChange = { onChange(it) },
+      // Without a label a screen reader says just "switch, on".
+      modifier = Modifier.padding(start = 12.dp).semantics { contentDescription = label },
+    )
   }
 }
 

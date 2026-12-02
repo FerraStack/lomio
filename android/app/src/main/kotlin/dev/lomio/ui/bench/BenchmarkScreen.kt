@@ -1,6 +1,9 @@
 package dev.lomio.ui.bench
 
 import dev.lomio.ui.components.DrawerMenuButton
+import dev.lomio.ui.components.readableWidth
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,7 +51,7 @@ data class BenchUiState(
 )
 
 /** Local llama-bench style benchmark (RESEARCH.md §9.4); no leaderboard. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BenchmarkScreen(
   state: BenchUiState,
@@ -67,7 +70,7 @@ fun BenchmarkScreen(
     },
   ) { padding ->
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).readableWidth(720.dp).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
@@ -78,7 +81,7 @@ fun BenchmarkScreen(
       state.gpuNote?.let {
         Text(stringResource(R.string.bench_gpu_not_used, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
       }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         BenchProfile.entries.forEach { p ->
           FilterChip(selected = p == state.profile, onClick = { onProfile(p) }, label = { Text(stringResource(p.label)) })
         }

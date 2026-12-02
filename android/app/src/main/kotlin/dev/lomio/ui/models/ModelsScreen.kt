@@ -30,7 +30,8 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AssistChip
+import dev.lomio.ui.components.InfoChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,6 +137,10 @@ class ModelsActions(
 @Composable
 fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifier = Modifier) {
   var fabMenu by remember { mutableStateOf(false) }
+  var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
+  state.models.firstOrNull { it.id == deletingId }?.let { m ->
+    DeleteModelDialog(m, onConfirm = { deletingId = null; actions.onDelete(m.id) }, onDismiss = { deletingId = null })
+  }
   val snackbar = remember { SnackbarHostState() }
   LaunchedEffect(state.message) {
     state.message?.let {
@@ -194,7 +200,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
           )
         }
       }
-      items(state.models, key = { it.id }) { ModelCard(it, actions) }
+      items(state.models, key = { it.id }) { ModelCard(it, actions, onDeleteReady = { id -> deletingId = id }) }
       if (state.recommended.isNotEmpty()) {
         item { SectionTitle(stringResource(R.string.models_recommended)) }
         items(state.recommended, key = { it.model.repo }) { RecommendedCard(it, actions) }
@@ -215,10 +221,8 @@ private fun RecommendedCard(card: RecommendedCardState, actions: ModelsActions) 
         Text(r.repo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       Text(recommendedNote(r), style = MaterialTheme.typography.bodyMedium)
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(r.quant, Format.bytes(r.sizeBytes)).forEach {
-          AssistChip(onClick = {}, label = { Text(it, style = MaterialTheme.typography.labelSmall) })
-        }
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(r.quant, Format.bytes(r.sizeBytes)).forEach { InfoChip(it) }
       }
       Row(verticalAlignment = Alignment.CenterVertically) {
         FitHint(card.fit, Modifier.weight(1f))
@@ -290,9 +294,32 @@ private fun SectionTitle(text: String) {
   Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
 }
 
+/** Deleting a downloaded model removes up to tens of GB from the phone: ask first. */
+@Composable
+private fun DeleteModelDialog(m: ModelCardState, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.storage_delete_title, m.name)) },
+    text = {
+      Text(
+        listOfNotNull(
+            stringResource(R.string.storage_delete_frees, Format.bytes(m.sizeBytes)),
+            if (m.loaded) stringResource(R.string.storage_delete_unloaded) else null,
+            stringResource(R.string.storage_delete_keep_chats),
+          )
+          .joinToString(" ")
+      )
+    },
+    confirmButton = {
+      TextButton(onClick = onConfirm) { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) }
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.storage_keep)) } },
+  )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ModelCard(m: ModelCardState, actions: ModelsActions) {
+fun ModelCard(m: ModelCardState, actions: ModelsActions, onDeleteReady: ((String) -> Unit)? = null) {
   var expanded by remember { mutableStateOf(false) }
   OutlinedCard(Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -312,7 +339,7 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions) {
         }
         Text(m.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         listOfNotNull(
             Format.params(m.params),
             m.quant,
@@ -320,7 +347,7 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions) {
             if (m.parts > 1) pluralStringResource(R.plurals.model_parts, m.parts, m.parts) else null,
             Format.context(m.contextLength)?.let { stringResource(R.string.models_ctx_chip, it) },
           )
-          .forEach { AssistChip(onClick = {}, label = { Text(it, style = MaterialTheme.typography.labelSmall) }) }
+          .forEach { InfoChip(it) }
       }
       if (m.fit == Fit.WONT_FIT || m.fit == Fit.TIGHT) FitHint(m.fit)
       when (m.state) {
@@ -330,7 +357,9 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions) {
           } else {
             LinearProgressIndicator(progress = { m.progress }, modifier = Modifier.fillMaxWidth())
           }
-          Row(verticalAlignment = Alignment.CenterVertically) {
+          // Text on its own line and the buttons under it: beside them the text was squeezed into a
+          // narrow column (wrapping every few characters with large text or a long translation).
+          Column {
             Text(
               when (m.state) {
                 ModelState.QUEUED ->
@@ -345,11 +374,13 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions) {
                   )
               },
               style = MaterialTheme.typography.labelMedium,
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.fillMaxWidth(),
             )
-            if (m.state != ModelState.PAUSED) TextButton(onClick = { actions.onPause(m.id) }) { Text(stringResource(R.string.action_pause)) }
-            else TextButton(onClick = { actions.onResume(m.id) }) { Text(stringResource(R.string.action_resume)) }
-            TextButton(onClick = { actions.onDelete(m.id) }) { Text(stringResource(R.string.action_cancel)) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+              if (m.state != ModelState.PAUSED) TextButton(onClick = { actions.onPause(m.id) }) { Text(stringResource(R.string.action_pause)) }
+              else TextButton(onClick = { actions.onResume(m.id) }) { Text(stringResource(R.string.action_resume)) }
+              TextButton(onClick = { actions.onDelete(m.id) }) { Text(stringResource(R.string.action_cancel)) }
+            }
           }
           m.error?.takeIf { m.state != ModelState.PAUSED }?.let { raw ->
             val note = if (raw == DownloadRunner.NO_NOTIFICATION) stringResource(R.string.dl_no_notification) else raw
@@ -372,7 +403,9 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions) {
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { actions.onSettings(m.id) }) { Icon(Icons.Outlined.Tune, stringResource(R.string.models_settings_named, m.name)) }
-            IconButton(onClick = { actions.onDelete(m.id) }) { Icon(Icons.Outlined.Delete, stringResource(R.string.models_delete_named, m.name)) }
+            IconButton(onClick = { onDeleteReady?.invoke(m.id) ?: actions.onDelete(m.id) }) {
+              Icon(Icons.Outlined.Delete, stringResource(R.string.models_delete_named, m.name))
+            }
           }
         ModelState.REMOTE -> Unit
       }

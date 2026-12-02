@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -190,7 +191,8 @@ fun StorageScreen(state: StorageUiState, actions: StorageActions, modifier: Modi
       LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize().widthIn(max = 720.dp).testTag(STORAGE_LIST_TAG),
+        // widthIn first: after fillMaxSize the parent's fixed width wins and the cap does nothing.
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxSize().testTag(STORAGE_LIST_TAG),
       ) {
         item(key = "summary") { Summary(state) }
         if (state.unused.isNotEmpty()) {
@@ -291,7 +293,7 @@ private fun UsageBar(segments: List<Segment>, modifier: Modifier = Modifier) {
 @Composable
 private fun Legend(s: Segment) {
   Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
-    Box(Modifier.size(10.dp).clip(CircleShape).background(s.color))
+    Box(Modifier.size(10.dp).clip(CircleShape).background(s.color).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
     Text(s.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 10.dp))
     Text(
       Format.bytes(s.bytes),

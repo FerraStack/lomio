@@ -62,6 +62,7 @@ import dev.lomio.ui.settings.OverridableSlider
 import dev.lomio.ui.settings.OverridableSwitch
 import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
+import dev.lomio.ui.components.readableWidth
 import dev.lomio.R
 import androidx.annotation.StringRes
 import androidx.compose.ui.platform.LocalContext
@@ -146,7 +147,7 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
     },
   ) { padding ->
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).readableWidth(720.dp).padding(horizontal = 16.dp),
       verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       if (state.needsReload) ReloadBanner(state.name, actions.onReload)
