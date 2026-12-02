@@ -1,10 +1,15 @@
 package dev.lomio
 
+import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Rect
+import android.os.SystemClock
+import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -19,6 +24,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.MessageStatus
@@ -123,7 +129,7 @@ class UiAuditDeviceTest {
           val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
           assertEquals(!dark, controller.isAppearanceLightStatusBars)
           assertEquals(!dark, controller.isAppearanceLightNavigationBars)
-          E2eShots.capture("e2e_audit_settings_rotated_$suffix")
+          capture("e2e_audit_settings_rotated_$suffix")
 
           compose.onNodeWithContentDescription("Open menu").performClick()
           drawer.performScrollToNode(hasTestTag("drawer_search_input"))
@@ -132,13 +138,20 @@ class UiAuditDeviceTest {
           awaitIme(true)
           search.performTextReplacement("Orchard")
           val result = hasText("Orchard notes")
-          drawer.performScrollToNode(result)
-          compose.onNode(result).assertIsDisplayed()
+          // The query and a selectable hit must be on screen together, with the keyboard up.
+          search.assertIsDisplayed().assertTextContains("Orchard")
+          compose.waitUntil(5_000) { compose.onNode(result).isDisplayed() }
+          val field = search.fetchSemanticsNode().boundsInRoot
+          val hit = compose.onNode(result).fetchSemanticsNode().boundsInRoot
+          assertTrue("the hit must sit below the query field: $hit under $field", hit.top >= field.bottom)
           assertTrue("the keyboard closed before the result could be selected", insets().isVisible(WindowInsetsCompat.Type.ime()))
-          E2eShots.capture("e2e_audit_drawer_ime_$suffix")
+          // A real keyboard sits over its own copy of the navigation bar: its glyph colours are the
+          // keyboard's, not the app's, so contrast is recorded here and enforced on closed frames.
+          capture("e2e_audit_drawer_ime_$suffix", enforceContrast = false)
           compose.onNode(result).performClick()
-          waitForText("Plant a pear tree.")
+          // The keyboard can cover the whole short chat viewport: close it, then check the destination.
           dismissIme()
+          waitForText("Plant a pear tree.")
         }
       } finally {
         if (initialNight in listOf("yes", "no", "auto")) E2eShots.shell("cmd uimode night $initialNight")
@@ -163,6 +176,7 @@ class UiAuditDeviceTest {
         showChat(dark) { state.value }
         for (ime in listOf(false, true)) {
           compose.runOnIdle { state.value = streaming }
+          ensureChat(dark) { state.value }
           compose.onNodeWithContentDescription("Stop").assertIsDisplayed()
           if (ime) {
             compose.onNode(hasSetTextAction() and hasText("Message")).performClick()
@@ -170,7 +184,7 @@ class UiAuditDeviceTest {
           awaitIme(ime)
           assertComposerInsets()
           val mode = if (ime) "ime" else "closed"
-          E2eShots.capture("e2e_audit_streaming_${navigation}_${mode}_$suffix")
+          capture("e2e_audit_streaming_${navigation}_${mode}_$suffix", enforceContrast = !ime)
 
           compose.runOnIdle { state.value = streaming.copy(isGenerating = false, error = ERROR, messages = emptyList()) }
           val snackbar = compose.onNodeWithText(ERROR)
@@ -178,7 +192,7 @@ class UiAuditDeviceTest {
           val controls = compose.onNodeWithTag("composer_controls").fetchSemanticsNode().boundsInRoot
           assertTrue("error snackbar overlaps the composer", snackbar.fetchSemanticsNode().boundsInRoot.bottom <= controls.top)
           assertComposerInsets()
-          E2eShots.capture("e2e_audit_error_${navigation}_${mode}_$suffix")
+          capture("e2e_audit_error_${navigation}_${mode}_$suffix", enforceContrast = !ime)
         }
         dismissIme()
       }
@@ -189,12 +203,18 @@ class UiAuditDeviceTest {
     for (dark in listOf(false, true)) {
       val suffix = if (dark) "dark" else "light"
       showChat(dark) { streaming }
+      ensureChat(dark) { streaming }
       val nav = insets().getInsets(WindowInsetsCompat.Type.navigationBars())
       assertTrue("expected a side navigation bar in landscape", nav.left > 0 || nav.right > 0)
       assertComposerInsets()
-      E2eShots.capture("e2e_audit_composer_side_navigation_$suffix")
+      capture("e2e_audit_composer_side_navigation_$suffix")
     }
   }
+
+  /** The activity that holds the test's chat fixture; a recreation (overlay, rotation) drops it. */
+  private var fixtureActivity: Activity? = null
+
+  private fun currentActivity(): Activity? = runCatching<Activity> { compose.activity }.getOrNull()
 
   private fun showChat(dark: Boolean, state: () -> ChatUiState) {
     val activity = compose.activity
@@ -207,6 +227,61 @@ class UiAuditDeviceTest {
         LomioTheme(themeMode = theme, dynamicColor = false) { ChatScreen(state(), ChatActions()) }
       }
     }
+    fixtureActivity = activity
+    compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("composer_controls").fetchSemanticsNode() }.isSuccess }
+  }
+
+  /**
+   * A navigation overlay or a rotation relaunches the activity and with it the fixture, which only
+   * lives on the instance it was installed on: install it again on the new instance.
+   */
+  private fun ensureChat(dark: Boolean, state: () -> ChatUiState) {
+    awaitStableActivity()
+    if (currentActivity() !== fixtureActivity) showChat(dark, state)
+    compose.waitUntil(10_000) { runCatching { compose.onNodeWithContentDescription("Stop").isDisplayed() }.getOrDefault(false) }
+  }
+
+  /** The same activity instance, resumed, for a quiet interval (no relaunch in flight). */
+  private fun awaitStableActivity(quietMs: Long = 1_500) {
+    var seen = currentActivity()
+    var since = SystemClock.uptimeMillis()
+    compose.waitUntil(30_000) {
+      val now = currentActivity()
+      val resumed = runCatching { compose.activityRule.scenario.state == Lifecycle.State.RESUMED }.getOrDefault(false)
+      if (now == null || now !== seen || !resumed) {
+        seen = now
+        since = SystemClock.uptimeMillis()
+      }
+      SystemClock.uptimeMillis() - since >= quietMs
+    }
+    compose.waitForIdle()
+  }
+
+  /** The bar that holds the navigation glyphs (bottom strip, or the side bar in landscape). */
+  private fun navigationRegion(): Rect {
+    val decor = compose.activity.window.decorView
+    val (width, height) = compose.runOnIdle { decor.width to decor.height }
+    val nav = insets().getInsets(WindowInsetsCompat.Type.navigationBars())
+    return when {
+      nav.bottom > 0 -> Rect(0, height - nav.bottom, width, height)
+      nav.right > 0 -> Rect(width - nav.right, 0, width, height)
+      else -> Rect(0, 0, nav.left, height)
+    }
+  }
+
+  /**
+   * Waits for the system to draw the navigation glyphs with 3:1 contrast against their bar (it
+   * repaints them a moment after the appearance flags change), then captures the frame. With
+   * [enforceContrast] false the ratio is only logged.
+   */
+  private fun capture(name: String, enforceContrast: Boolean = true) {
+    val region = navigationRegion()
+    var last = 1.0
+    val reached =
+      runCatching { compose.waitUntil(15_000) { E2eShots.glyphContrast(region).also { last = it } >= 3.0 } }.isSuccess
+    Log.i("UiAuditDevice", "$name: navigation glyph contrast %.2f:1 in $region".format(last))
+    if (enforceContrast) assertTrue("$name: navigation glyph contrast is %.2f:1, below 3:1".format(last), reached)
+    E2eShots.capture(name)
   }
 
   private fun openChat(id: String) {
@@ -233,6 +308,12 @@ class UiAuditDeviceTest {
     val overlay = "com.android.internal.systemui.navbar.$mode"
     E2eShots.shell("cmd overlay enable-exclusive --category $overlay")
     compose.waitUntil(10_000) { E2eShots.shell("cmd overlay list android").lineSequence().any { it.trim() == "[x] $overlay" } }
+    // The overlay relaunches the activity: wait for that, then for the window to report the mode.
+    awaitStableActivity()
+    compose.waitUntil(10_000) {
+      val tappable = insets().getInsets(WindowInsetsCompat.Type.tappableElement())
+      (tappable.left + tappable.right + tappable.bottom > 0) == (mode == "threebutton")
+    }
     compose.waitForIdle()
   }
 

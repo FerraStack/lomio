@@ -13,10 +13,12 @@ import dev.lomio.data.hf.HfFile
 import dev.lomio.data.hf.HfSort
 import dev.lomio.data.hf.Projectors
 import dev.lomio.data.hf.Shards
+import dev.lomio.domain.LatestRequest
 import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.ModelShape
 import dev.lomio.engine.LoadOutcome
 import dev.lomio.llama.EngineState
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -163,6 +165,9 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
   private val _hf = MutableStateFlow(HfUiState())
   val hf: StateFlow<HfUiState> = _hf.asStateFlow()
   private var searchJob: Job? = null
+  // Only the repo the user is looking at may write its files or its failure into the state.
+  private val repoRequest = LatestRequest()
+  private var repoJob: Job? = null
 
   fun startSearch() {
     if (_hf.value.results.isEmpty()) search(debounce = false)
@@ -192,12 +197,15 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
   }
 
   fun openRepo(repo: String) {
+    val token = repoRequest.start()
+    repoJob?.cancel()
     _hf.update { it.copy(repo = repo, files = emptyList(), projector = null, filesLoading = true, error = null) }
-    viewModelScope.launch {
+    repoJob = viewModelScope.launch {
       runCatching { c.hfClient.ggufFiles(repo) }
         .onSuccess { files ->
           val mem = c.memory.current()
           val existing = c.models.all().mapNotNull { m -> m.hfFile?.let { m.hfRepo to it } }.toSet()
+          if (!repoRequest.isCurrent(token)) return@onSuccess
           // A repo with an mmproj file is a vision model: the projector downloads with any quant.
           val projector = Projectors.pick(files)
           _hf.update {
@@ -217,14 +225,21 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
             )
           }
         }
-        .onFailure { e -> _hf.update { it.copy(filesLoading = false, error = e.message ?: c.text.getString(R.string.hf_list_failed)) } }
+        .onFailure { e ->
+          if (e is CancellationException || !repoRequest.isCurrent(token)) return@onFailure
+          _hf.update { it.copy(filesLoading = false, error = e.message ?: c.text.getString(R.string.hf_list_failed)) }
+        }
     }
   }
 
   /** Back inside the HF screen: repo → search. Returns false when the screen should close. */
   fun hfBack(): Boolean {
     if (_hf.value.repo == null) return false
-    _hf.update { it.copy(repo = null, files = emptyList(), error = null) }
+    repoRequest.cancel()
+    repoJob?.cancel()
+    _hf.update { it.copy(repo = null, files = emptyList(), projector = null, filesLoading = false, error = null) }
+    // After a restored repo the search list is empty: load it so the screen is not blank.
+    if (_hf.value.results.isEmpty()) search(debounce = false)
     return true
   }
 

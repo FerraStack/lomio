@@ -195,6 +195,9 @@ class ChatActions(
   val onScrolledToMessage: () -> Unit = {},
 )
 
+/** Sentence capitalisation for the message field (the Compose default is none). */
+internal val COMPOSER_KEYBOARD_OPTIONS = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
@@ -213,7 +216,15 @@ fun ChatScreen(
     if (deleteId != state.conversationId) deleteId = null
   }
   var input by rememberSaveable { mutableStateOf("") }
-  var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+  // The edit target is tied to the chat it was started in; opening another chat drops it.
+  var editingRaw by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+  val editingId = editingRaw?.takeIf { it.first == state.conversationId }?.second
+  LaunchedEffect(state.conversationId) {
+    if (editingRaw != null && editingRaw?.first != state.conversationId) {
+      editingRaw = null
+      input = ""
+    }
+  }
   var deleting by remember { mutableStateOf<UiMessage?>(null) }
   val snackbar = remember { SnackbarHostState() }
   // System Photo Picker: no storage permission; we copy what the user picks.
@@ -305,7 +316,7 @@ fun ChatScreen(
       Composer(
         editing = editingId != null,
         onCancelEdit = {
-          editingId = null
+          editingRaw = null
           input = ""
         },
         text = input,
@@ -325,7 +336,7 @@ fun ChatScreen(
           val id = editingId
           if (id != null) actions.onEdit(id, input) else actions.onSend(input)
           input = ""
-          editingId = null
+          editingRaw = null
         },
         onStop = actions.onStop,
         focusRequest = focusComposer,
@@ -370,7 +381,7 @@ fun ChatScreen(
               isGenerating = state.isGenerating,
               actions = actions,
               onEdit = { m ->
-                editingId = m.id
+                editingRaw = state.conversationId?.let { it to m.id }
                 input = m.content
               },
               onDelete = { deleting = it },
@@ -631,7 +642,7 @@ private fun Composer(
           placeholder = { Text(stringResource(R.string.chat_message_hint)) },
           minLines = 1,
           maxLines = 6, // grows to ~6 lines, then scrolls
-          keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+          keyboardOptions = COMPOSER_KEYBOARD_OPTIONS,
           shape = RoundedCornerShape(24.dp),
           colors =
             TextFieldDefaults.colors(

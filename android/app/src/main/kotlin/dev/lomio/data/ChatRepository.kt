@@ -194,7 +194,13 @@ class ChatRepository(
     val parentId =
       when (parent) {
         Parent.Leaf -> messages(conversationId).lastOrNull()?.id
-        is Parent.Of -> parent.id
+        is Parent.Of -> {
+          // The parent must belong to this conversation, or the branch path would stop at it.
+          require(parent.id == null || messages.get(parent.id)?.conversationId == conversationId) {
+            "Parent message is not in this conversation"
+          }
+          parent.id
+        }
       }
     val m =
       MessageEntity(

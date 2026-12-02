@@ -63,6 +63,7 @@ import dev.lomio.ui.settings.OverridableSwitch
 import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
 import dev.lomio.ui.components.readableWidth
+import androidx.compose.ui.platform.testTag
 import dev.lomio.R
 import androidx.annotation.StringRes
 import androidx.compose.ui.platform.LocalContext
@@ -119,6 +120,9 @@ class ModelSettingsActions(
 /** Batch sizes offered on the slider (llama.cpp n_batch). */
 val BATCH_SIZES = listOf(32, 64, 128, 256, 512, 1024, 2048)
 
+/** Lets tests measure the screen's readable-width column. */
+const val MODEL_SETTINGS_CONTENT_TAG = "model-settings-content"
+
 /** Per-model settings (RESEARCH.md §9.2): every value inherits the global one until changed here. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,7 +151,7 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
     },
   ) { padding ->
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).readableWidth(720.dp).padding(horizontal = 16.dp),
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).readableWidth(720.dp).testTag(MODEL_SETTINGS_CONTENT_TAG).padding(horizontal = 16.dp),
       verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       if (state.needsReload) ReloadBanner(state.name, actions.onReload)

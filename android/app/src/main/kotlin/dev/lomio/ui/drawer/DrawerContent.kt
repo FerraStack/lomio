@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -104,30 +105,34 @@ fun DrawerContent(
   var deleting by remember { mutableStateOf<ConversationSummary?>(null) }
   var exporting by remember { mutableStateOf<ConversationSummary?>(null) }
   DrawerSheet {
-    // One viewport keeps the search field and its first results reachable even when the IME
-    // leaves less height than the navigation rows alone.
+    // While a query is typed the drawer is a search view: the field comes first and the hits
+    // right below it, so the query and a selectable result stay visible together even when the
+    // IME leaves a short viewport (landscape). Clearing the query brings the navigation back.
+    val searching = query.isNotBlank()
     LazyColumn(Modifier.imePadding().padding(horizontal = 12.dp).testTag("drawer_viewport")) {
-      item(key = "new-chat") {
-        FilledTonalButton(
-          onClick = actions.onNewChat,
-          modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
-        ) {
-          Icon(Icons.Outlined.Add, null)
-          Spacer(Modifier.size(8.dp))
-          Text(stringResource(R.string.chat_new))
+      if (!searching) {
+        item(key = "new-chat") {
+          FilledTonalButton(
+            onClick = actions.onNewChat,
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+          ) {
+            Icon(Icons.Outlined.Add, null)
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(R.string.chat_new))
+          }
         }
-      }
-      items(Destination.entries, key = { "destination-${it.name}" }) { d ->
-        NavigationDrawerItem(
-          label = { Text(stringResource(d.label)) },
-          icon = { Icon(d.icon, null) },
-          selected = d == current,
-          onClick = { actions.onNavigate(d) },
-        )
+        items(Destination.entries, key = { "destination-${it.name}" }) { d ->
+          NavigationDrawerItem(
+            label = { Text(stringResource(d.label)) },
+            icon = { Icon(d.icon, null) },
+            selected = d == current,
+            onClick = { actions.onNavigate(d) },
+          )
+        }
       }
       item(key = "search-field") {
         Column {
-          HorizontalDivider(Modifier.padding(vertical = 8.dp))
+          if (searching) Spacer(Modifier.height(8.dp)) else HorizontalDivider(Modifier.padding(vertical = 8.dp))
           OutlinedTextField(
             value = query,
             onValueChange = actions.onSearch,
@@ -138,17 +143,6 @@ fun DrawerContent(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) actions.onOpenSearch(query) }),
             modifier = Modifier.fillMaxWidth().testTag("drawer_search_input"),
-          )
-        }
-      }
-      if (query.isNotBlank()) {
-        item(key = "search-messages") {
-          NavigationDrawerItem(
-            label = { Text(stringResource(R.string.drawer_search_messages_for, query.trim()), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            icon = { Icon(Icons.AutoMirrored.Outlined.ManageSearch, null) },
-            selected = false,
-            onClick = { actions.onOpenSearch(query) },
-            modifier = Modifier.padding(top = 8.dp),
           )
         }
       }
@@ -178,6 +172,17 @@ fun DrawerContent(
             onRename = { renaming = c },
             onDelete = { deleting = c },
             onExport = { exporting = c },
+          )
+        }
+      }
+      if (searching) {
+        item(key = "search-messages") {
+          NavigationDrawerItem(
+            label = { Text(stringResource(R.string.drawer_search_messages_for, query.trim()), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            icon = { Icon(Icons.AutoMirrored.Outlined.ManageSearch, null) },
+            selected = false,
+            onClick = { actions.onOpenSearch(query) },
+            modifier = Modifier.padding(top = 8.dp),
           )
         }
       }

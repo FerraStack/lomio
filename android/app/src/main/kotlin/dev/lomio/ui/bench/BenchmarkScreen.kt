@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import dev.lomio.llama.BenchResult
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.platform.testTag
 import dev.lomio.R
 import androidx.annotation.StringRes
 
@@ -50,6 +51,9 @@ data class BenchUiState(
   val gpuNote: String? = null,
 )
 
+/** Lets tests measure the screen's readable-width column. */
+const val BENCH_CONTENT_TAG = "bench-content"
+
 /** Local llama-bench style benchmark (RESEARCH.md §9.4); no leaderboard. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -70,7 +74,7 @@ fun BenchmarkScreen(
     },
   ) { padding ->
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).readableWidth(720.dp).padding(16.dp),
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).readableWidth(720.dp).testTag(BENCH_CONTENT_TAG).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(

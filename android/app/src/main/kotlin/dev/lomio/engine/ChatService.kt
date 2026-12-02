@@ -124,6 +124,8 @@ class ChatService(
       // Check the model before touching history: without one, the edit would be left unanswered.
       val modelId = activeModelId() ?: return@launchTurn dispatch(GenEvent.Failed(null, messages.loadModelFirst))
       val original = chats.message(messageId) ?: return@launchTurn
+      // A stale edit target from another chat must not write into this one.
+      if (original.conversationId != conversationId) return@launchTurn
       val images = Attachments.decode(original.attachments)
       if (newText.isBlank() && images.isEmpty()) return@launchTurn
       val edited =

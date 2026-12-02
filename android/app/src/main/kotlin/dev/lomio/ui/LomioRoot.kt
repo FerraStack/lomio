@@ -54,6 +54,7 @@ import dev.lomio.ui.drawer.DrawerActions
 import dev.lomio.ui.drawer.DrawerContent
 import dev.lomio.ui.models.HfActions
 import dev.lomio.ui.models.HfSearchScreen
+import dev.lomio.ui.models.HfUiState
 import dev.lomio.ui.models.ModelsActions
 import dev.lomio.ui.models.ModelSettingsActions
 import dev.lomio.ui.models.ModelSettingsScreen
@@ -90,6 +91,23 @@ private fun Screen.destination() =
     Screen.STORAGE -> Destination.MODELS
   }
 
+/** What a restored Hugging Face route must reload because its view model came back empty. */
+internal sealed interface HfRestore {
+  data object None : HfRestore
+
+  data object Search : HfRestore
+
+  data class Repo(val repo: String) : HfRestore
+}
+
+internal fun hfRestorePlan(screen: Screen, state: HfUiState, savedRepo: String?): HfRestore =
+  when {
+    screen != Screen.HF_SEARCH -> HfRestore.None
+    state.repo != null || state.results.isNotEmpty() -> HfRestore.None
+    savedRepo != null -> HfRestore.Repo(savedRepo)
+    else -> HfRestore.Search
+  }
+
 @Composable
 fun LomioRoot(
   container: AppContainer,
@@ -108,6 +126,8 @@ fun LomioRoot(
   // Saved: a rotation or a font-size change must not throw the user back to the chat.
   val backStack = rememberSaveable(saver = BackStackSaver) { mutableStateListOf(Screen.CHAT) }
   var settingsModelId by rememberSaveable { mutableStateOf<String?>(null) }
+  // The open Hugging Face repo, kept so a restored screen can load it again after process death.
+  var hfRepo by rememberSaveable { mutableStateOf<String?>(null) }
   val screen = backStack.last()
   val drawer = rememberDrawerState(DrawerValue.Closed)
   val scope = rememberCoroutineScope()
@@ -128,6 +148,24 @@ fun LomioRoot(
     navigate(Screen.MODEL_SETTINGS)
   }
 
+  fun openRepo(repo: String) {
+    hfRepo = repo
+    modelsVm.openRepo(repo)
+  }
+  /** Repo → search. False when no repo was open (the screen should close). */
+  fun hfBack(): Boolean {
+    hfRepo = null
+    return modelsVm.hfBack()
+  }
+  // After process death the restored Hugging Face route has an empty view model: reload it.
+  LaunchedEffect(Unit) {
+    when (val plan = hfRestorePlan(screen, modelsVm.hf.value, hfRepo)) {
+      is HfRestore.Repo -> openRepo(plan.repo)
+      HfRestore.Search -> modelsVm.startSearch()
+      HfRestore.None -> Unit
+    }
+  }
+
   var focusComposer by remember { mutableIntStateOf(0) }
   LaunchedEffect(launch) {
     when (launch) {
@@ -146,7 +184,7 @@ fun LomioRoot(
 
   BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
   BackHandler(enabled = !drawer.isOpen && backStack.size > 1) {
-    if (screen == Screen.HF_SEARCH && modelsVm.hfBack()) return@BackHandler
+    if (screen == Screen.HF_SEARCH && hfBack()) return@BackHandler
     backStack.removeAt(backStack.lastIndex)
   }
 
@@ -362,12 +400,12 @@ fun LomioRoot(
             ModelsActions(
               onOpenDrawer = { openDrawer() },
               onSearchHf = {
-                modelsVm.hfBack()
+                hfBack()
                 modelsVm.startSearch()
                 navigate(Screen.HF_SEARCH)
               },
               onOpenRepo = { repo ->
-                modelsVm.openRepo(repo)
+                openRepo(repo)
                 navigate(Screen.HF_SEARCH)
               },
               onDownloadRecommended = {
@@ -392,10 +430,10 @@ fun LomioRoot(
           state = state,
           actions =
             HfActions(
-              onBack = { if (!modelsVm.hfBack()) backStack.removeAt(backStack.lastIndex) },
+              onBack = { if (!hfBack()) backStack.removeAt(backStack.lastIndex) },
               onQuery = modelsVm::setQuery,
               onSort = modelsVm::setSort,
-              onOpenRepo = modelsVm::openRepo,
+              onOpenRepo = ::openRepo,
               onDownload = {
                 askNotificationPermission()
                 modelsVm.download(it)

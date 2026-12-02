@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -33,7 +34,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -42,6 +45,32 @@ import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.lomio.R
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertWidthIsAtMost
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onFirst
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import dev.lomio.data.db.ConversationSummary
+import dev.lomio.data.db.MessageStatus
+import dev.lomio.data.hf.HfModel
+import dev.lomio.domain.HistoryBucket
+import dev.lomio.ui.bench.BENCH_CONTENT_TAG
+import dev.lomio.ui.bench.BenchProfile
+import dev.lomio.ui.bench.BenchUiState
+import dev.lomio.ui.bench.BenchmarkScreen
+import dev.lomio.ui.chat.COMPOSER_KEYBOARD_OPTIONS
+import dev.lomio.ui.drawer.Destination
+import dev.lomio.ui.drawer.DrawerActions
+import dev.lomio.ui.drawer.DrawerContent
+import dev.lomio.ui.models.HfActions
+import dev.lomio.ui.models.HfSearchScreen
+import dev.lomio.ui.models.HfUiState
+import dev.lomio.ui.models.MODEL_SETTINGS_CONTENT_TAG
+import dev.lomio.ui.settings.TOKEN_KEYBOARD_OPTIONS
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.ModelState
 import dev.lomio.data.settings.AppSettings
@@ -176,6 +205,33 @@ class UiAuditTest {
     compose.onNodeWithText("“Planning the trip” and all its messages", substring = true).assertIsDisplayed()
     compose.onNodeWithText("Cancel").performClick()
     assertTrue(deleted.isEmpty())
+  }
+
+  // UI-36: an edit started in one chat must not follow the user into another chat.
+  @Test
+  fun editStateIsDroppedWhenAnotherChatOpens() {
+    val selected = mutableStateOf(chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply))
+    val edits = mutableListOf<Pair<String, String>>()
+    val sends = mutableListOf<String>()
+    setContent(dark = false) {
+      ChatScreen(selected.value, ChatActions(onEdit = { id, text -> edits += id to text }, onSend = { sends += it }))
+    }
+    compose.onNodeWithText("Plan the garden beds").performTouchInput { longClick() }
+    compose.onNodeWithText("Edit").performClick()
+    val banner = "Editing message · sends as a new version"
+    compose.onNodeWithText(banner).assertIsDisplayed()
+
+    // Another existing chat opens (drawer or shortcut) without leaving the chat screen.
+    compose.runOnIdle {
+      selected.value =
+        selected.value.copy(conversationId = "c2", messages = listOf(UiMessage("b1", MessageRole.USER, "Plan the orchard")))
+    }
+    compose.waitForIdle()
+    compose.onNodeWithText(banner).assertDoesNotExist()
+    compose.onNode(hasSetTextAction()).performTextInput("A new question")
+    compose.onNodeWithContentDescription("Send").performClick()
+    assertTrue("a stale edit was submitted into the other chat: $edits", edits.isEmpty())
+    assertEquals(listOf("A new question"), sends)
   }
 
   @Test fun deleteChatAsksFirstLight() = deleteChat(dark = false)
@@ -362,9 +418,16 @@ class UiAuditTest {
     compose.onNode(isToggleable() and hasText("Dynamic color")).assertExists()
   }
 
-  private fun modelMmap(dark: Boolean) {
+  // UI-14 / UI-22: the whole override row (label, source, full sentence, reset) must be visible at
+  // the end of its scroll, not just the reset button, also with large text on a small phone.
+  private fun modelMmap(dark: Boolean, fontScale: Float = 1f, shot: String = "model_settings_mmap_override") {
     val state = mutableStateOf(ModelSettingsUiState(modelId = "m1", name = "Qwen3 1.7B"))
-    setContent(dark) {
+    var subtitle = ""
+    var back = ""
+    setContent(dark, fontScale) {
+      val resources = LocalContext.current.resources
+      subtitle = resources.getString(R.string.ms_mmap_sub)
+      back = resources.getString(R.string.action_back)
       ModelSettingsScreen(state.value, ModelSettingsActions(onLoad = { state.value = state.value.copy(load = it) }))
     }
     val label = "Memory-map the model file"
@@ -375,15 +438,37 @@ class UiAuditTest {
     assertEquals(false, state.value.load.useMmap)
     val reset = compose.onNodeWithContentDescription("Reset $label to the global value")
     reset.performScrollTo().assertIsDisplayed()
-    compose.onRoot().captureRoboImage("build/outputs/roborazzi/model_settings_mmap_override_${suffix(dark)}.png")
+    val sentence = compose.onNodeWithText(subtitle, useUnmergedTree = true)
+    sentence.performScrollTo()
+    val barBottom = compose.onNodeWithContentDescription(back).fetchSemanticsNode().boundsInRoot.bottom
+    assertWhole("label and sentence row", toggle, barBottom)
+    assertWhole("full sentence", sentence, barBottom)
+    assertWhole("reset button", reset, barBottom)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${shot}_${suffix(dark)}.png")
     reset.performClick().assertDoesNotExist()
     toggle.assertIsOn()
     assertNull(state.value.load.useMmap)
   }
 
+  /** Every edge of [node] lies inside the window and below [top] (a pinned bar). */
+  private fun assertWhole(what: String, node: SemanticsNodeInteraction, top: Float = 0f) {
+    val b = node.fetchSemanticsNode().boundsInRoot
+    val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "$what is cut by the window or a bar: $b in $root, top limit $top",
+      b.top >= top - 0.5f && b.bottom <= root.bottom + 0.5f && b.left >= -0.5f && b.right <= root.right + 0.5f,
+    )
+  }
+
   @Test fun modelMmapOverrideLight() = modelMmap(dark = false)
 
   @Test fun modelMmapOverrideDark() = modelMmap(dark = true)
+
+  @Test @Config(qualifiers = "en-w320dp-h640dp")
+  fun modelMmapOverrideLargeFontLight() = modelMmap(dark = false, fontScale = 1.6f, shot = "model_settings_mmap_large_font")
+
+  @Test @Config(qualifiers = "en-w320dp-h640dp")
+  fun modelMmapOverrideLargeFontDark() = modelMmap(dark = true, fontScale = 1.6f, shot = "model_settings_mmap_large_font")
 
   // UI-15: sliders were announced without their name.
   @Test
@@ -449,16 +534,36 @@ class UiAuditTest {
     val queued = readyModel.copy(id = "queued", name = "Qwen3 1.7B", state = ModelState.QUEUED)
     var queuedLabel = ""
     var pausedLabel = ""
+    var pauseAction = ""
+    var cancelAction = ""
+    var addLabel = ""
     setContent(dark, fontScale = 1.6f) {
       val resources = LocalContext.current.resources
+      pauseAction = resources.getString(R.string.action_pause)
+      cancelAction = resources.getString(R.string.action_cancel)
+      addLabel = resources.getString(R.string.models_add)
       queuedLabel = resources.getString(R.string.models_queued)
       pausedLabel = resources.getString(R.string.models_progress_paused, 60, "", "").substringAfterLast("·").trim()
       ModelsScreen(ModelsUiState(models = listOf(paused, queued)), ModelsActions())
     }
     compose.onNodeWithText(pausedLabel, substring = true).assertIsDisplayed()
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_paused_large_font_${suffix(dark)}.png")
+    // Scroll to the very end: the status and both actions of the last card must be whole and
+    // above the Add model button (the list keeps room for it below the last card).
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(queuedLabel))
-    compose.onNodeWithText(queuedLabel).assertIsDisplayed()
+    compose.onNode(hasScrollAction()).performTouchInput { repeat(3) { swipeUp() } }
+    compose.waitForIdle()
+    val rootHeight = compose.onRoot().fetchSemanticsNode().boundsInRoot.height
+    val status = compose.onNodeWithText(queuedLabel).fetchSemanticsNode().boundsInRoot
+    val pause = compose.onNodeWithText(pauseAction).fetchSemanticsNode().boundsInRoot
+    val cancel = compose.onAllNodesWithText(cancelAction).onLast().fetchSemanticsNode().boundsInRoot
+    val add = compose.onNodeWithText(addLabel).fetchSemanticsNode().boundsInRoot
+    compose.onNodeWithText(pauseAction).assertIsDisplayed()
+    compose.onAllNodesWithText(cancelAction).onLast().assertIsDisplayed()
+    assertTrue("status is cut at the top: $status", status.top >= 0f)
+    assertTrue("status runs into Pause: $status $pause", status.bottom <= pause.top)
+    val lowest = maxOf(pause.bottom, cancel.bottom)
+    assertTrue("Pause/Cancel ($lowest) sit under the Add model button (${add.top})", lowest <= add.top && lowest <= rootHeight)
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_queued_large_font_${suffix(dark)}.png")
   }
 
@@ -473,4 +578,188 @@ class UiAuditTest {
 
   @Test @Config(qualifiers = "uk-w320dp-h640dp")
   fun ukrainianDownloadsDark() = localizedDownloads(dark = true, locale = "uk")
+
+  // UI-26: while a query is typed the drawer is a search view: the field, the first hit and the
+  // message-search row are visible together in the short viewport left above a landscape keyboard.
+  private val orchard = ConversationSummary("o1", "Orchard notes", false, 1_794_000_000_000L, null)
+
+  private fun drawerSearch(dark: Boolean) {
+    setContent(dark) {
+      DrawerContent(Destination.CHAT, "o1", "Orchard", listOf(HistoryBucket.TODAY to listOf(orchard)), DrawerActions())
+    }
+    compose.onNodeWithText("Settings").assertDoesNotExist()
+    val field = compose.onNodeWithTag("drawer_search_input")
+    field.assertTextContains("Orchard")
+    val hit = compose.onNodeWithText("Orchard notes")
+    assertWhole("query field", field)
+    assertWhole("first hit", hit)
+    assertTrue(
+      "the hit must sit below the field",
+      hit.fetchSemanticsNode().boundsInRoot.top >= field.fetchSemanticsNode().boundsInRoot.bottom,
+    )
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/drawer_search_short_viewport_${suffix(dark)}.png")
+  }
+
+  @Test @Config(qualifiers = "en-w800dp-h240dp")
+  fun drawerSearchKeepsQueryAndHitTogetherLight() = drawerSearch(dark = false)
+
+  @Test @Config(qualifiers = "en-w800dp-h240dp")
+  fun drawerSearchKeepsQueryAndHitTogetherDark() = drawerSearch(dark = true)
+
+  @Test
+  fun drawerNavigationReturnsWhenTheQueryIsCleared() {
+    setContent(dark = false) { DrawerContent(Destination.CHAT, null, "", emptyList(), DrawerActions()) }
+    compose.onNodeWithText("Settings").assertExists()
+    compose.onNodeWithText("New chat").assertExists()
+  }
+
+  // UI-20 / UI-21: keyboard options that are invisible in a screenshot.
+  @Test
+  fun composerCapitalisesSentencesAndTokenFieldIsAPasswordField() {
+    assertEquals(KeyboardCapitalization.Sentences, COMPOSER_KEYBOARD_OPTIONS.capitalization)
+    assertEquals(KeyboardType.Password, TOKEN_KEYBOARD_OPTIONS.keyboardType)
+  }
+
+  // UI-27: the three waiting dots are announced.
+  @Test
+  fun waitingIndicatorIsNamed() {
+    val waiting = UiMessage("w1", MessageRole.ASSISTANT, "", status = MessageStatus.STREAMING)
+    setContent(dark = false) { ChatScreen(chat(waiting).copy(isGenerating = true), ChatActions()) }
+    compose.onNodeWithContentDescription("Thinking…").assertExists()
+  }
+
+  // UI-22: Settings export/import buttons and the Benchmark profile chips wrap instead of being cut.
+  private fun settingsDataLargeFont(dark: Boolean) {
+    var export = ""
+    var import = ""
+    setContent(dark, fontScale = 2f) {
+      val resources = LocalContext.current.resources
+      export = resources.getString(R.string.settings_export_chats)
+      import = resources.getString(R.string.settings_import)
+      SettingsScreen(AppSettings(), {}, {})
+    }
+    for (label in listOf(export, import)) {
+      val node = compose.onAllNodesWithText(label).onFirst()
+      node.performScrollTo()
+      assertWhole(label, node)
+    }
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings_data_large_font_${suffix(dark)}.png")
+  }
+
+  @Test @Config(qualifiers = "en-w320dp-h640dp")
+  fun settingsDataButtonsWrapLight() = settingsDataLargeFont(dark = false)
+
+  @Test @Config(qualifiers = "en-w320dp-h640dp")
+  fun settingsDataButtonsWrapDark() = settingsDataLargeFont(dark = true)
+
+  private fun benchmarkLargeFont(dark: Boolean) {
+    val labels = mutableListOf<String>()
+    var run = ""
+    setContent(dark, fontScale = 2f) {
+      val resources = LocalContext.current.resources
+      labels.clear()
+      BenchProfile.entries.forEach { labels += resources.getString(it.label) }
+      run = resources.getString(R.string.bench_run)
+      BenchmarkScreen(BenchUiState(modelName = "Qwen3 1.7B", backend = "CPU"), onOpenDrawer = {}, onProfile = {}, onRun = {})
+    }
+    for (label in labels + run) {
+      val node = compose.onAllNodesWithText(label).onFirst()
+      node.performScrollTo()
+      assertWhole(label, node)
+    }
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/benchmark_large_font_${suffix(dark)}.png")
+  }
+
+  @Test @Config(qualifiers = "en-w320dp-h640dp")
+  fun benchmarkChipsWrapLight() = benchmarkLargeFont(dark = false)
+
+  @Test @Config(qualifiers = "en-w320dp-h640dp")
+  fun benchmarkChipsWrapDark() = benchmarkLargeFont(dark = true)
+
+  // UI-23: Benchmark and Model settings keep the readable column on tablets.
+  private fun tabletColumns(dark: Boolean) {
+    val bench = mutableStateOf(true)
+    setContent(dark) {
+      if (bench.value) BenchmarkScreen(BenchUiState(modelName = "Qwen3 1.7B"), onOpenDrawer = {}, onProfile = {}, onRun = {})
+      else ModelSettingsScreen(ModelSettingsUiState(modelId = "m1", name = "Qwen3 1.7B"), ModelSettingsActions())
+    }
+    val window = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+    assertTrue("the tablet window ($window px) must be wider than the column", window > with(compose.density) { 720.dp.toPx() })
+    compose.onNodeWithTag(BENCH_CONTENT_TAG).assertWidthIsAtMost(720.dp)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/benchmark_tablet_${suffix(dark)}.png")
+    compose.runOnIdle { bench.value = false }
+    compose.onNodeWithTag(MODEL_SETTINGS_CONTENT_TAG).assertWidthIsAtMost(720.dp)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/model_settings_tablet_${suffix(dark)}.png")
+  }
+
+  @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+  fun benchmarkAndModelSettingsKeepReadableWidthLight() = tabletColumns(dark = false)
+
+  @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+  fun benchmarkAndModelSettingsKeepReadableWidthDark() = tabletColumns(dark = true)
+
+  // UI-02: the window above an open keyboard is a short viewport. Every other screen keeps its
+  // text field and its last row whole (the real keyboard is captured for the chat and the drawer
+  // in UiAuditDeviceTest; the other screens share the same root inset handling).
+  private val manyHits =
+    List(10) { SearchResult("m$it", "c$it", "Trip plan $it", MessageRole.USER, 1_794_000_000_000L, "Plan day $it in Kyoto") }
+
+  private val manyRepos = List(10) { HfModel("author/Model-$it-GGUF", "author", 1_000L + it, 10L + it, "2026-10-02", false) }
+
+  private fun shortViewport(name: String, dark: Boolean, lastRow: String, lazy: Boolean = false, content: @Composable () -> Unit) {
+    setContent(dark) { content() }
+    val field = compose.onAllNodes(hasSetTextAction()).onFirst()
+    assertWhole("$name text field", field)
+    // Lazy lists only compose what is near the viewport: scroll them by node, plain columns by position.
+    if (lazy) compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(lastRow))
+    else compose.onNodeWithText(lastRow).performScrollTo()
+    assertWhole("$name last row", compose.onNodeWithText(lastRow))
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${name}_keyboard_viewport_${suffix(dark)}.png")
+  }
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun searchKeepsFieldAndLastHitInShortViewportLight() =
+    shortViewport("search", false, "Trip plan 9", lazy = true) { SearchScreen(SearchUiState("kyoto", manyHits, searched = true), SearchActions()) }
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun searchKeepsFieldAndLastHitInShortViewportDark() =
+    shortViewport("search", true, "Trip plan 9", lazy = true) { SearchScreen(SearchUiState("kyoto", manyHits, searched = true), SearchActions()) }
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun hfSearchKeepsFieldAndLastResultInShortViewportLight() =
+    shortViewport("hf_search", false, "Model-9-GGUF", lazy = true) { HfSearchScreen(HfUiState(query = "model", results = manyRepos), HfActions()) }
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun hfSearchKeepsFieldAndLastResultInShortViewportDark() =
+    shortViewport("hf_search", true, "Model-9-GGUF", lazy = true) { HfSearchScreen(HfUiState(query = "model", results = manyRepos), HfActions()) }
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun settingsKeepsTokenFieldAndLastRowInShortViewportLight() = settingsShortViewport(dark = false)
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun settingsKeepsTokenFieldAndLastRowInShortViewportDark() = settingsShortViewport(dark = true)
+
+  private fun settingsShortViewport(dark: Boolean) {
+    var token = ""
+    setContent(dark) {
+      token = LocalContext.current.resources.getString(R.string.settings_hf_token)
+      SettingsScreen(AppSettings(), {}, {})
+    }
+    val field = compose.onNodeWithText(token)
+    field.performScrollTo()
+    assertWhole("token field", field)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings_token_keyboard_viewport_${suffix(dark)}.png")
+  }
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun modelSettingsKeepsNameFieldAndResetInShortViewportLight() =
+    shortViewport("model_settings", false, "Reset to defaults") {
+      ModelSettingsScreen(ModelSettingsUiState(modelId = "m1", name = "Qwen3 1.7B"), ModelSettingsActions())
+    }
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun modelSettingsKeepsNameFieldAndResetInShortViewportDark() =
+    shortViewport("model_settings", true, "Reset to defaults") {
+      ModelSettingsScreen(ModelSettingsUiState(modelId = "m1", name = "Qwen3 1.7B"), ModelSettingsActions())
+    }
 }

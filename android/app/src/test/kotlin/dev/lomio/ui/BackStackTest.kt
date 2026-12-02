@@ -3,6 +3,8 @@ package dev.lomio.ui
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.saveable.SaverScope
 import org.junit.Assert.assertEquals
+import dev.lomio.data.hf.HfModel
+import dev.lomio.ui.models.HfUiState
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 
@@ -38,5 +40,24 @@ class BackStackTest {
   fun chatIsAlwaysTheBottom() {
     assertEquals(listOf(Screen.CHAT, Screen.ABOUT), backStackFromNames(listOf("ABOUT")))
     assertEquals(listOf(Screen.CHAT, Screen.ABOUT), backStackFromNames(listOf("ABOUT", "CHAT")))
+  }
+
+  private val someResult = HfModel("a/b", "a", 1, 1, null, false)
+
+  @Test
+  fun restoredRepoRouteReloadsItsRepo() {
+    assertEquals(HfRestore.Repo("a/b"), hfRestorePlan(Screen.HF_SEARCH, HfUiState(), "a/b"))
+  }
+
+  @Test
+  fun restoredSearchRouteWithoutRepoReloadsSearch() {
+    assertEquals(HfRestore.Search, hfRestorePlan(Screen.HF_SEARCH, HfUiState(), null))
+  }
+
+  @Test
+  fun aLiveViewModelOrOtherRouteIsLeftAlone() {
+    assertEquals(HfRestore.None, hfRestorePlan(Screen.HF_SEARCH, HfUiState(repo = "a/b"), "a/b"))
+    assertEquals(HfRestore.None, hfRestorePlan(Screen.HF_SEARCH, HfUiState(results = listOf(someResult)), null))
+    assertEquals(HfRestore.None, hfRestorePlan(Screen.MODELS, HfUiState(), "a/b"))
   }
 }

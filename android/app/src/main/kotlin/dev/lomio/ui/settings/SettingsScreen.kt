@@ -88,6 +88,9 @@ import androidx.compose.ui.res.stringResource
 import dev.lomio.R
 import dev.lomio.ui.components.systemPromptText
 
+/** A secret: the password keyboard type keeps it out of suggestions and autocorrect. */
+internal val TOKEN_KEYBOARD_OPTIONS = KeyboardOptions(keyboardType = KeyboardType.Password)
+
 /** Global settings (RESEARCH.md §9.3). Every change is applied immediately via [onChange]. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -207,7 +210,7 @@ fun SettingsScreen(
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         // A secret: the password keyboard type keeps it out of suggestions and autocorrect.
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        keyboardOptions = TOKEN_KEYBOARD_OPTIONS,
         modifier = Modifier.fillMaxWidth(),
       )
       TokenTestRow(enabled = settings.hfToken.isNotBlank(), state = tokenCheck, onTest = onTestToken)
