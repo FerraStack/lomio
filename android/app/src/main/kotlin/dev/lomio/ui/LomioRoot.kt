@@ -299,7 +299,7 @@ fun LomioRoot(
   ) {
     // With edge-to-edge the window no longer resizes for the keyboard: every screen (search
     // fields, settings text fields, ...) must make room for it itself.
-    Box(Modifier.fillMaxSize().imePadding()) {
+    Box(Modifier.fillMaxSize().then(if (screen == Screen.CHAT) Modifier else Modifier.imePadding())) {
     when (screen) {
       Screen.CHAT ->
         ChatScreen(
@@ -331,7 +331,7 @@ fun LomioRoot(
                 chatState.conversationId?.let { startExport(ExportRequest(listOf(it), format, chatState.title)) }
               },
               onNewChat = { chatVm.open(null) },
-              onDelete = { chatVm.delete {} },
+              onDelete = chatVm::delete,
               onDismissCrash = chatVm::dismissCrash,
               onDismissGpuNotice = chatVm::dismissGpuNotice,
               onDismissLoadError = chatVm::dismissLoadError,

@@ -389,7 +389,8 @@ private fun ColumnScope.Download(state: OnboardingUiState, actions: OnboardingAc
       }
     is StarterDownload.Failed -> {
       Button(onClick = actions.onRetry, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.onboarding_try_again)) }
-      OutlinedButton(onClick = actions.onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(top = 8.dp)) { Text(stringResource(R.string.onboarding_pick_another)) }
+      Spacer(Modifier.height(8.dp))
+      OutlinedButton(onClick = actions.onBack, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.onboarding_pick_another)) }
     }
     else -> OutlinedButton(onClick = actions.onSkip, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.onboarding_continue_background)) }
   }

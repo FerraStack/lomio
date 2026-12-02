@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -153,6 +155,7 @@ fun UserMessage(message: UiMessage, actions: MessageActions, modifier: Modifier 
 }
 
 /** Assistant message: full width, no bubble, rendered Markdown (RESEARCH.md §9.1). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AssistantMessage(
   message: UiMessage,
@@ -179,17 +182,19 @@ fun AssistantMessage(
     }
     if (!streaming) {
       var more by remember { mutableStateOf(false) }
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      FlowRow {
         if (message.versionCount > 1) {
           VersionSwitcher(message.versionIndex, message.versionCount, actions.onStepVersion)
         }
-        FooterButton(Icons.Outlined.ContentCopy, stringResource(R.string.action_copy), actions.onCopy)
-        actions.onRegenerate?.let { FooterButton(Icons.Outlined.Refresh, stringResource(R.string.message_regenerate), it) }
-        FooterButton(Icons.Outlined.Share, stringResource(R.string.action_share), actions.onShare)
-        Box {
-          FooterButton(Icons.Outlined.MoreHoriz, stringResource(R.string.message_more_actions)) { more = true }
-          DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-            MenuItem(stringResource(R.string.action_delete), Icons.Outlined.Delete, destructive = true) { more = false; actions.onDelete() }
+        Row {
+          FooterButton(Icons.Outlined.ContentCopy, stringResource(R.string.action_copy), actions.onCopy)
+          actions.onRegenerate?.let { FooterButton(Icons.Outlined.Refresh, stringResource(R.string.message_regenerate), it) }
+          FooterButton(Icons.Outlined.Share, stringResource(R.string.action_share), actions.onShare)
+          Box {
+            FooterButton(Icons.Outlined.MoreHoriz, stringResource(R.string.message_more_actions)) { more = true }
+            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+              MenuItem(stringResource(R.string.action_delete), Icons.Outlined.Delete, destructive = true) { more = false; actions.onDelete() }
+            }
           }
         }
       }

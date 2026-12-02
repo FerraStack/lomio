@@ -376,7 +376,7 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions, onDeleteReady: ((String
               style = MaterialTheme.typography.labelMedium,
               modifier = Modifier.fillMaxWidth(),
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
               if (m.state != ModelState.PAUSED) TextButton(onClick = { actions.onPause(m.id) }) { Text(stringResource(R.string.action_pause)) }
               else TextButton(onClick = { actions.onResume(m.id) }) { Text(stringResource(R.string.action_resume)) }
               TextButton(onClick = { actions.onDelete(m.id) }) { Text(stringResource(R.string.action_cancel)) }

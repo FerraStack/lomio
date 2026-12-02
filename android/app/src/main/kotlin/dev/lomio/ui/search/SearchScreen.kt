@@ -133,8 +133,8 @@ fun SearchScreen(state: SearchUiState, actions: SearchActions, modifier: Modifie
       when {
         state.query.isBlank() -> Empty(stringResource(R.string.search_empty_title), stringResource(R.string.search_empty_body))
         // Typed, not answered yet: an empty page instead of a flash of "0 messages".
-        !state.searched && state.results.isEmpty() -> Unit
-        state.searched && state.results.isEmpty() -> Empty(stringResource(R.string.search_no_match_title, state.query.trim()), stringResource(R.string.search_no_match_body))
+        !state.searched -> Unit
+        state.results.isEmpty() -> Empty(stringResource(R.string.search_no_match_title, state.query.trim()), stringResource(R.string.search_no_match_body))
         else ->
           LazyColumn(contentPadding = PaddingValues(vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
             item(key = "count") {

@@ -15,10 +15,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
@@ -60,7 +59,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -86,6 +84,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
@@ -188,7 +187,7 @@ class ChatActions(
   val onOpenModelSettings: () -> Unit = {},
   val onExport: (ExportFormat) -> Unit = {},
   val onNewChat: () -> Unit = {},
-  val onDelete: () -> Unit = {},
+  val onDelete: (conversationId: String) -> Unit = {},
   val onDismissCrash: () -> Unit = {},
   val onDismissGpuNotice: () -> Unit = {},
   val onDismissLoadError: () -> Unit = {},
@@ -207,7 +206,12 @@ fun ChatScreen(
 ) {
   var showPicker by rememberSaveable { mutableStateOf(false) }
   var showMenu by remember { mutableStateOf(false) }
-  var dialog by rememberSaveable { mutableStateOf<String?>(null) } // "rename" | "system" | "gen" | "context" | "export" | "delete"
+  var dialog by rememberSaveable { mutableStateOf<String?>(null) } // "rename" | "system" | "gen" | "context" | "export"
+  var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+  var deleteTitle by rememberSaveable { mutableStateOf("") }
+  LaunchedEffect(state.conversationId) {
+    if (deleteId != state.conversationId) deleteId = null
+  }
   var input by rememberSaveable { mutableStateOf("") }
   var editingId by rememberSaveable { mutableStateOf<String?>(null) }
   var deleting by remember { mutableStateOf<UiMessage?>(null) }
@@ -226,12 +230,10 @@ fun ChatScreen(
   }
 
   Scaffold(
-    modifier = modifier,
+    // Move the whole Scaffold (including the snackbar) above the IME. The bottom bar
+    // consumes the remaining navigation inset and Scaffold positions the snackbar above it.
+    modifier = modifier.imePadding(),
     snackbarHost = { SnackbarHost(snackbar) },
-    // No bottom inset here: the composer's own surface extends behind the navigation bar
-    // (navigationBarsPadding inside it). Keeping Scaffold's bottom inset as well added the bar's
-    // height twice, a gap under the composer and between it and the keyboard.
-    contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     topBar = {
       CenterAlignedTopAppBar(
         navigationIcon = { DrawerMenuButton(actions.onOpenDrawer) },
@@ -284,14 +286,53 @@ fun ChatScreen(
                 DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_export)) }, onClick = { showMenu = false; dialog = "export" })
               }
               DropdownMenuItem(text = { Text(stringResource(R.string.chat_new)) }, onClick = { showMenu = false; actions.onNewChat() })
-              DropdownMenuItem(text = { Text(stringResource(R.string.action_delete)) }, onClick = { showMenu = false; dialog = "delete" })
+              state.conversationId?.let { id ->
+                DropdownMenuItem(
+                  text = { Text(stringResource(R.string.action_delete)) },
+                  onClick = {
+                    showMenu = false
+                    deleteTitle = state.title
+                    deleteId = id
+                  },
+                )
+              }
             }
           }
         },
       )
     },
+    bottomBar = {
+      Composer(
+        editing = editingId != null,
+        onCancelEdit = {
+          editingId = null
+          input = ""
+        },
+        text = input,
+        onTextChange = { input = it },
+        isGenerating = state.isGenerating,
+        canSend = state.modelStatus == ModelStatus.LOADED,
+        supportsThinking = state.supportsThinking,
+        thinkingEnabled = state.thinkingEnabled,
+        onToggleThinking = actions.onToggleThinking,
+        supportsVision = state.supportsVision,
+        attachments = state.attachments,
+        onAttach = {
+          pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        },
+        onRemoveAttachment = actions.onRemoveAttachment,
+        onSend = {
+          val id = editingId
+          if (id != null) actions.onEdit(id, input) else actions.onSend(input)
+          input = ""
+          editingId = null
+        },
+        onStop = actions.onStop,
+        focusRequest = focusComposer,
+      )
+    },
   ) { padding ->
-    Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+    Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
       state.crashedModelName?.let {
         WarningBanner(
           stringResource(R.string.chat_crashed, it),
@@ -337,34 +378,6 @@ fun ChatScreen(
             )
         }
       }
-      Composer(
-        editing = editingId != null,
-        onCancelEdit = {
-          editingId = null
-          input = ""
-        },
-        text = input,
-        onTextChange = { input = it },
-        isGenerating = state.isGenerating,
-        canSend = state.modelStatus == ModelStatus.LOADED,
-        supportsThinking = state.supportsThinking,
-        thinkingEnabled = state.thinkingEnabled,
-        onToggleThinking = actions.onToggleThinking,
-        supportsVision = state.supportsVision,
-        attachments = state.attachments,
-        onAttach = {
-          pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        },
-        onRemoveAttachment = actions.onRemoveAttachment,
-        onSend = {
-          val id = editingId
-          if (id != null) actions.onEdit(id, input) else actions.onSend(input)
-          input = ""
-          editingId = null
-        },
-        onStop = actions.onStop,
-        focusRequest = focusComposer,
-      )
     }
   }
 
@@ -405,6 +418,19 @@ fun ChatScreen(
       onDismiss = { showPicker = false },
     )
   }
+  deleteId?.takeIf { it == state.conversationId }?.let { id ->
+    AlertDialog(
+      onDismissRequest = { deleteId = null },
+      title = { Text(stringResource(R.string.drawer_delete_title)) },
+      text = { Text(stringResource(R.string.drawer_delete_body, chatTitle(deleteTitle))) },
+      confirmButton = {
+        TextButton(onClick = { deleteId = null; actions.onDelete(id) }) {
+          Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = { TextButton(onClick = { deleteId = null }) { Text(stringResource(R.string.action_cancel)) } },
+    )
+  }
   when (dialog) {
     "gen" ->
       ChatGenerationSheet(
@@ -433,18 +459,6 @@ fun ChatScreen(
           actions.onSummarize()
         },
         onDismiss = { dialog = null },
-      )
-    "delete" ->
-      AlertDialog(
-        onDismissRequest = { dialog = null },
-        title = { Text(stringResource(R.string.drawer_delete_title)) },
-        text = { Text(stringResource(R.string.drawer_delete_body, chatTitle(state.title))) },
-        confirmButton = {
-          TextButton(onClick = { dialog = null; actions.onDelete() }) {
-            Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
-          }
-        },
-        dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.action_cancel)) } },
       )
     "rename" ->
       TextInputDialog(stringResource(R.string.chat_rename_title), chatTitle(state.title), singleLine = true, onDismiss = { dialog = null }) {
@@ -564,6 +578,7 @@ private fun Composer(
     Column(
       Modifier.fillMaxWidth()
         .navigationBarsPadding()
+        .testTag("composer_controls")
         .readableWidth(MessageMaxWidth + 24.dp)
         .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
@@ -744,11 +759,12 @@ private fun AttachmentChip(path: String, number: Int, onRemove: () -> Unit) {
     )
     // The visible button is 24dp; its touch target is 48dp (kept inside the chip: the row around
     // it scrolls and would clip anything that overhangs).
+    val removeLabel = stringResource(R.string.chat_remove_image, number)
     Box(
       Modifier.align(Alignment.TopEnd)
         .size(48.dp)
-        .clip(CircleShape)
-        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_remove_image, number), onClick = onRemove),
+        .clickable(role = Role.Button, onClick = onRemove)
+        .semantics { contentDescription = removeLabel },
       contentAlignment = Alignment.TopEnd,
     ) {
       Surface(

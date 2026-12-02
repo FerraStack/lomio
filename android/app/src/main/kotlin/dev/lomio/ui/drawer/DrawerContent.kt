@@ -57,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,16 +104,20 @@ fun DrawerContent(
   var deleting by remember { mutableStateOf<ConversationSummary?>(null) }
   var exporting by remember { mutableStateOf<ConversationSummary?>(null) }
   DrawerSheet {
-    Column(Modifier.padding(horizontal = 12.dp)) {
-      FilledTonalButton(
-        onClick = actions.onNewChat,
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
-      ) {
-        Icon(Icons.Outlined.Add, null)
-        Spacer(Modifier.size(8.dp))
-        Text(stringResource(R.string.chat_new))
+    // One viewport keeps the search field and its first results reachable even when the IME
+    // leaves less height than the navigation rows alone.
+    LazyColumn(Modifier.imePadding().padding(horizontal = 12.dp).testTag("drawer_viewport")) {
+      item(key = "new-chat") {
+        FilledTonalButton(
+          onClick = actions.onNewChat,
+          modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+        ) {
+          Icon(Icons.Outlined.Add, null)
+          Spacer(Modifier.size(8.dp))
+          Text(stringResource(R.string.chat_new))
+        }
       }
-      Destination.entries.forEach { d ->
+      items(Destination.entries, key = { "destination-${it.name}" }) { d ->
         NavigationDrawerItem(
           label = { Text(stringResource(d.label)) },
           icon = { Icon(d.icon, null) },
@@ -120,21 +125,22 @@ fun DrawerContent(
           onClick = { actions.onNavigate(d) },
         )
       }
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      OutlinedTextField(
-        value = query,
-        onValueChange = actions.onSearch,
-        placeholder = { Text(stringResource(R.string.drawer_search_chats)) },
-        leadingIcon = { Icon(Icons.Outlined.Search, null) },
-        singleLine = true,
-        shape = RoundedCornerShape(28.dp),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) actions.onOpenSearch(query) }),
-        modifier = Modifier.fillMaxWidth(),
-      )
-    }
-    // imePadding: while the search field has the keyboard, its results must not hide behind it.
-    LazyColumn(Modifier.padding(horizontal = 12.dp).imePadding()) {
+      item(key = "search-field") {
+        Column {
+          HorizontalDivider(Modifier.padding(vertical = 8.dp))
+          OutlinedTextField(
+            value = query,
+            onValueChange = actions.onSearch,
+            placeholder = { Text(stringResource(R.string.drawer_search_chats)) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) actions.onOpenSearch(query) }),
+            modifier = Modifier.fillMaxWidth().testTag("drawer_search_input"),
+          )
+        }
+      }
       if (query.isNotBlank()) {
         item(key = "search-messages") {
           NavigationDrawerItem(
