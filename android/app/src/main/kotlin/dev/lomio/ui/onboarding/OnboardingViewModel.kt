@@ -8,8 +8,6 @@ import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.ModelShape
 import dev.lomio.domain.Onboarding
 import dev.lomio.engine.LoadOutcome
-import dev.lomio.ui.models.RECOMMENDED
-import dev.lomio.ui.models.toHfFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,14 +18,14 @@ import kotlinx.coroutines.launch
 class OnboardingViewModel(private val c: AppContainer) : ViewModel() {
   private val mem = c.memory.current()
   private val options =
-    RECOMMENDED.map { r ->
+    c.recommended.map { r ->
       StarterOption(
         r,
-        MemoryFit.verdict(MemoryFit.estimate(ModelShape(r.sizeBytes, null, null, null, null), 4096), mem.availableBytes, mem.totalBytes),
+        MemoryFit.verdict(MemoryFit.estimate(ModelShape(r.sizeBytes, null, null, null, null, projectorBytes = r.projector?.sizeBytes ?: 0), 4096), mem.availableBytes, mem.totalBytes),
       )
     }
   private val step = MutableStateFlow(OnboardingStep.WELCOME)
-  private val selected = MutableStateFlow(Onboarding.recommend(options.map { it.model.sizeBytes }, options.map { it.fit }))
+  private val selected = MutableStateFlow(Onboarding.recommend(options.map { it.model.totalBytes }, options.map { it.fit }))
   private val modelId = MutableStateFlow<String?>(null)
 
   /** True once a download was started here: onboarding then stays up although a model exists. */
@@ -69,7 +67,7 @@ class OnboardingViewModel(private val c: AppContainer) : ViewModel() {
       val pick = options.getOrNull(selected.value) ?: return@launch
       startError.value = null
       step.value = OnboardingStep.DOWNLOAD
-      runCatching { c.models.download(pick.model.toHfFile()) }
+      runCatching { c.models.download(pick.model.toHfFile(), pick.model.toProjectorFile()) }
         .onSuccess {
           modelId.value = it.id
           _started.value = true

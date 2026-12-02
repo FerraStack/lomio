@@ -128,7 +128,7 @@ class LocaleScreenshotTest {
             sizeBytes = 2_370_000_000, state = ModelState.PAUSED, bytesDone = 1_020_000_000, fit = Fit.TIGHT,
           ),
         ),
-      recommended = listOf(RecommendedCardState(RECOMMENDED[0], Fit.FITS, added = false)),
+      recommended = listOf(RecommendedCardState(RECOMMENDED[1], Fit.FITS, added = false)),
     )
 
   private val storage =

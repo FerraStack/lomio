@@ -32,37 +32,6 @@ import dev.lomio.R
 import dev.lomio.data.download.InsufficientStorageException
 import dev.lomio.ui.components.Format
 
-/**
- * Our own small starter list (RESEARCH.md §2.2: PocketPal's device-rules repo has no license).
- * Q4_0 for ≥ 3B models (repacked for ARM dotprod/i8mm), Q4_K_M below. Sizes and sha256 are the
- * Hugging Face LFS values; the download is verified against them.
- */
-val RECOMMENDED =
-  listOf(
-    RecommendedModel(
-      "ggml-org/gemma-3-1b-it-GGUF", "gemma-3-1b-it-Q4_K_M.gguf", "Gemma 3 1B",
-      "Small and fast; good for 4–6 GB phones.", "Q4_K_M", 806_058_240,
-      "8ccc5cd1f1b3602548715ae25a66ed73fd5dc68a210412eea643eb20eb75a135",
-    ),
-    RecommendedModel(
-      "unsloth/Qwen3-1.7B-GGUF", "Qwen3-1.7B-Q4_K_M.gguf", "Qwen3 1.7B",
-      "Reasoning model with a Think switch.", "Q4_K_M", 1_107_409_472,
-      "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
-    ),
-    RecommendedModel(
-      "bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_0.gguf", "Llama 3.2 3B",
-      "Solid all-rounder for 8 GB phones.", "Q4_0", 1_921_909_280,
-      "4d491003bf6b470e4d04233824c5c939b76d6c81974ba17a3ff207343e1d8e85",
-    ),
-    RecommendedModel(
-      "unsloth/gemma-3-4b-it-GGUF", "gemma-3-4b-it-Q4_0.gguf", "Gemma 3 4B",
-      "Best quality here; needs 8 GB+ RAM.", "Q4_0", 2_370_065_536,
-      "a3aa2db653fc95923d76e5d9039861d56f10dfb3c906afe6bcf8f72340ef2cbf",
-    ),
-  )
-
-fun RecommendedModel.toHfFile() = HfFile(repo, file, sizeBytes, sha256)
-
 @OptIn(FlowPreview::class)
 class ModelsViewModel(private val c: AppContainer) : ViewModel() {
   private val message = MutableStateFlow<String?>(null)
@@ -102,12 +71,15 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
               )
             },
           recommended =
-            RECOMMENDED.map { r ->
+            c.recommended.map { r ->
               RecommendedCardState(
                 model = r,
                 fit =
                   MemoryFit.verdict(
-                    MemoryFit.estimate(ModelShape(r.sizeBytes, null, null, null, null), DEFAULT_CTX),
+                    MemoryFit.estimate(
+                      ModelShape(r.sizeBytes, null, null, null, null, projectorBytes = r.projector?.sizeBytes ?: 0),
+                      DEFAULT_CTX,
+                    ),
                     mem.availableBytes,
                     mem.totalBytes,
                   ),
@@ -228,12 +200,12 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
     return true
   }
 
-  fun downloadRecommended(r: RecommendedModel) = download(r.toHfFile())
+  fun downloadRecommended(r: RecommendedModel) = download(r.toHfFile(), r.toProjectorFile())
 
-  fun download(file: HfFile) =
+  /** [mmproj] is given for a starter model; files from an open repo listing bring the repo's projector instead. */
+  fun download(file: HfFile, mmproj: HfFile? = null) =
     viewModelScope.launch {
-      // Files from an open repo listing bring the repo's projector along (if any).
-      val projector = _hf.value.projector?.takeIf { it.repo == file.repo && !file.isProjector }
+      val projector = mmproj ?: _hf.value.projector?.takeIf { it.repo == file.repo && !file.isProjector }
       runCatching { c.models.download(file, projector) }
         .onSuccess {
           _hf.update { s -> s.copy(files = s.files.map { if (it.file == file) it.copy(alreadyAdded = true) else it }) }

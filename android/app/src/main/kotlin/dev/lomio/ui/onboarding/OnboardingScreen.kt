@@ -244,14 +244,14 @@ private fun ColumnScope.Pick(state: OnboardingUiState, actions: OnboardingAction
     enabled = pick != null,
     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
   ) {
-    Text(pick?.let { stringResource(R.string.onboarding_download_size, Format.bytes(it.model.sizeBytes)) } ?: stringResource(R.string.onboarding_download))
+    Text(pick?.let { stringResource(R.string.onboarding_download_size, Format.bytes(it.model.totalBytes)) } ?: stringResource(R.string.onboarding_download))
   }
   TextButton(onClick = actions.onSkip, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text(stringResource(R.string.onboarding_skip)) }
 }
 
 /** The preselected recommendation is shown with a "Recommended" tag even after the user changes the pick. */
 private fun OnboardingUiState.recommendedIndex(): Int =
-  dev.lomio.domain.Onboarding.recommend(options.map { it.model.sizeBytes }, options.map { it.fit })
+  dev.lomio.domain.Onboarding.recommend(options.map { it.model.totalBytes }, options.map { it.fit })
 
 @Composable
 private fun OptionCard(o: StarterOption, selected: Boolean, recommended: Boolean, onClick: () -> Unit) {
@@ -290,7 +290,7 @@ private fun OptionCard(o: StarterOption, selected: Boolean, recommended: Boolean
       Text(dev.lomio.ui.models.recommendedNote(o.model), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
         Text(
-          "${Format.bytes(o.model.sizeBytes)} · ${o.model.quant}",
+          "${Format.bytes(o.model.totalBytes)} · ${o.model.quant}",
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

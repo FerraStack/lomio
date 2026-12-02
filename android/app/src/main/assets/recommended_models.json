@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "name": "LFM3 1.7B",
+      "repo": "LiquidAI/LFM3-1.7B-GGUF",
+      "revision": "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+      "file": "LFM3-1.7B-QAD-Q4_0.gguf",
+      "sizeBytes": 1049615680,
+      "sha256": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "quant": "Q4_0",
+      "tier": "tiny",
+      "minRamGb": 3,
+      "description": {
+        "en": "Quick, low-memory chat for older phones. Text only.",
+        "ru": "Быстрый чат с малым расходом памяти для старых телефонов. Только текст.",
+        "uk": "Швидкий чат із малим споживанням пам'яті для старих телефонів. Лише текст."
+      }
+    },
+    {
+      "name": "Qwen3.5 2B",
+      "repo": "unsloth/Qwen3.5-2B-GGUF",
+      "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+      "file": "Qwen3.5-2B-Q4_K_M.gguf",
+      "sizeBytes": 1280835840,
+      "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+      "quant": "Q4_K_M",
+      "tier": "tiny",
+      "minRamGb": 4,
+      "projector": {
+        "file": "mmproj-F16.gguf",
+        "sizeBytes": 668227264,
+        "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
+      },
+      "description": {
+        "en": "Tiny yet capable, and it can read images. A good first pick for 4 GB phones.",
+        "ru": "Маленькая, но способная модель, умеет читать изображения. Хороший первый выбор для телефонов с 4 ГБ.",
+        "uk": "Маленька, але здібна модель, уміє читати зображення. Гарний перший вибір для телефонів із 4 ГБ."
+      }
+    },
+    {
+      "name": "Gemma 4 E2B",
+      "repo": "ggml-org/gemma-4-E2B-it-GGUF",
+      "revision": "2a8538c2e2d4687953a86c422c7c623cfd022880",
+      "file": "gemma-4-E2B-it-Q4_0.gguf",
+      "sizeBytes": 2841481184,
+      "sha256": "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+      "quant": "Q4_0",
+      "tier": "small",
+      "minRamGb": 6,
+      "projector": {
+        "file": "mmproj-gemma-4-E2B-it-Q8_0.gguf",
+        "sizeBytes": 557368096,
+        "sha256": "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429"
+      },
+      "description": {
+        "en": "Google's compact all-rounder; reads images. Runs smoothly on 6 GB phones.",
+        "ru": "Компактный универсал от Google, читает изображения. Уверенно работает на телефонах с 6 ГБ.",
+        "uk": "Компактний універсал від Google, читає зображення. Впевнено працює на телефонах із 6 ГБ."
+      }
+    },
+    {
+      "name": "Qwen3.5 4B",
+      "repo": "unsloth/Qwen3.5-4B-GGUF",
+      "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "file": "Qwen3.5-4B-Q4_0.gguf",
+      "sizeBytes": 2583221408,
+      "sha256": "298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb",
+      "quant": "Q4_0",
+      "tier": "small",
+      "minRamGb": 6,
+      "projector": {
+        "file": "mmproj-F16.gguf",
+        "sizeBytes": 672423616,
+        "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
+      },
+      "description": {
+        "en": "Stronger reasoning and image understanding for 6–8 GB phones.",
+        "ru": "Более сильные рассуждения и понимание изображений для телефонов с 6–8 ГБ.",
+        "uk": "Сильніші міркування та розуміння зображень для телефонів із 6–8 ГБ."
+      }
+    },
+    {
+      "name": "Gemma 4 E4B",
+      "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+      "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+      "file": "gemma-4-E4B-it-Q4_0.gguf",
+      "sizeBytes": 4590807392,
+      "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+      "quant": "Q4_0",
+      "tier": "medium",
+      "minRamGb": 8,
+      "projector": {
+        "file": "mmproj-gemma-4-E4B-it-Q8_0.gguf",
+        "sizeBytes": 559874848,
+        "sha256": "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34"
+      },
+      "description": {
+        "en": "Best everyday quality on a flagship; reads images. Needs 8 GB+ RAM.",
+        "ru": "Лучшее качество на каждый день для флагмана, читает изображения. Нужно 8 ГБ ОЗУ и больше.",
+        "uk": "Найкраща якість на щодень для флагмана, читає зображення. Потрібно від 8 ГБ ОЗП."
+      }
+    },
+    {
+      "name": "Qwen3.5 9B",
+      "repo": "unsloth/Qwen3.5-9B-GGUF",
+      "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+      "file": "Qwen3.5-9B-Q4_0.gguf",
+      "sizeBytes": 5379417312,
+      "sha256": "17670346b4260ddcb0173965145155885024f3c9a4a24389a3370751edbcde24",
+      "quant": "Q4_0",
+      "tier": "medium",
+      "minRamGb": 12,
+      "projector": {
+        "file": "mmproj-F16.gguf",
+        "sizeBytes": 918166080,
+        "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+      },
+      "description": {
+        "en": "The largest and smartest here; reads images. For 12 GB+ flagships.",
+        "ru": "Самая большая и умная в списке, читает изображения. Для флагманов с 12 ГБ и больше.",
+        "uk": "Найбільша й найрозумніша в списку, читає зображення. Для флагманів від 12 ГБ."
+      }
+    }
+  ]
+}

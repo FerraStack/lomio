@@ -210,8 +210,8 @@ class ScreenshotTest {
         ),
       recommended =
         listOf(
-          RecommendedCardState(RECOMMENDED[0], Fit.FITS, added = false),
-          RecommendedCardState(RECOMMENDED[3], Fit.TIGHT, added = false),
+          RecommendedCardState(RECOMMENDED[1], Fit.FITS, added = false),
+          RecommendedCardState(RECOMMENDED[4], Fit.TIGHT, added = false),
         ),
     )
 

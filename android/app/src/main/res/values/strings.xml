@@ -123,10 +123,10 @@
     <string name="models_imported_msg">Imported %1$s</string>
     <string name="models_import_failed">Import failed: %1$s</string>
     <string name="models_downloading_msg">Downloading %1$s</string>
-    <string name="rec_gemma1b">Small and fast; good for 4–6 GB phones.</string>
-    <string name="rec_qwen17">Reasoning model with a Think switch.</string>
-    <string name="rec_llama3b">Solid all-rounder for 8 GB phones.</string>
-    <string name="rec_gemma4b">Best quality here; needs 8 GB+ RAM.</string>
+    <string name="rec_tier_tiny">Tiny</string>
+    <string name="rec_tier_small">Small</string>
+    <string name="rec_tier_medium">Medium</string>
+    <string name="rec_min_ram">%1$d GB+ RAM</string>
     <string name="memory_wont_fit_title">Probably won\'t fit in memory</string>
     <string name="memory_tight_title">Tight on memory</string>
     <string name="memory_needs">%1$s needs about %2$s; about %3$s is available.</string>

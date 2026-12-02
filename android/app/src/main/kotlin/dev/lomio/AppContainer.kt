@@ -26,6 +26,8 @@ import dev.lomio.llama.Gguf
 import dev.lomio.llama.InferenceEngine
 import dev.lomio.llama.LlamaEngine
 import dev.lomio.llama.PromptCache
+import dev.lomio.ui.models.RecommendedCatalog
+import dev.lomio.ui.models.RecommendedModel
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -62,6 +64,9 @@ class AppContainer(context: Context) {
   val downloader = ResumableDownloader(http)
   val downloads = DownloadScheduler(appContext)
   val downloadGate = DownloadGate()
+
+  /** The starter models (assets/recommended_models.json), read once at startup. */
+  val recommended: List<RecommendedModel> = RecommendedCatalog.load(appContext)
 
   val models = ModelRepository(appContext, db, downloads, GgufReader { Gguf.read(it) })
   val storage =

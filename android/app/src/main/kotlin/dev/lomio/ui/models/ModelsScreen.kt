@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -94,17 +95,6 @@ data class ModelCardState(
   val progress: Float
     get() = if (sizeBytes > 0) (bytesDone.toFloat() / sizeBytes).coerceIn(0f, 1f) else 0f
 }
-
-/** A curated starter model with one concrete file, so it downloads with one tap. */
-data class RecommendedModel(
-  val repo: String,
-  val file: String,
-  val title: String,
-  val note: String,
-  val quant: String,
-  val sizeBytes: Long,
-  val sha256: String,
-)
 
 data class RecommendedCardState(val model: RecommendedModel, val fit: Fit?, val added: Boolean)
 
@@ -197,7 +187,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       items(state.models, key = { it.id }) { ModelCard(it, actions) }
       if (state.recommended.isNotEmpty()) {
         item { SectionTitle(stringResource(R.string.models_recommended)) }
-        items(state.recommended, key = { it.model.repo }) { RecommendedCard(it, actions) }
+        items(state.recommended, key = { it.model.repo + "/" + it.model.file }) { RecommendedCard(it, actions) }
       }
     }
     }
@@ -215,10 +205,14 @@ private fun RecommendedCard(card: RecommendedCardState, actions: ModelsActions) 
         Text(r.repo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       Text(recommendedNote(r), style = MaterialTheme.typography.bodyMedium)
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(r.quant, Format.bytes(r.sizeBytes)).forEach {
-          AssistChip(onClick = {}, label = { Text(it, style = MaterialTheme.typography.labelSmall) })
-        }
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(
+          tierLabel(r.tier),
+          stringResource(R.string.rec_min_ram, r.minRamGb),
+          r.quant,
+          Format.bytes(r.totalBytes),
+        ).forEach { AssistChip(onClick = {}, label = { Text(it, style = MaterialTheme.typography.labelSmall) }) }
+        if (r.vision) VisionBadge()
       }
       Row(verticalAlignment = Alignment.CenterVertically) {
         FitHint(card.fit, Modifier.weight(1f))
@@ -236,16 +230,19 @@ private fun RecommendedCard(card: RecommendedCardState, actions: ModelsActions) 
   }
 }
 
-/** The starter list's notes in the user's language (the catalogue keeps English as data). */
+/** The catalog's note in the user's language (English when the catalog has none for it). */
 @Composable
-fun recommendedNote(r: RecommendedModel): String =
-  when (r.repo) {
-    "ggml-org/gemma-3-1b-it-GGUF" -> stringResource(R.string.rec_gemma1b)
-    "unsloth/Qwen3-1.7B-GGUF" -> stringResource(R.string.rec_qwen17)
-    "bartowski/Llama-3.2-3B-Instruct-GGUF" -> stringResource(R.string.rec_llama3b)
-    "unsloth/gemma-3-4b-it-GGUF" -> stringResource(R.string.rec_gemma4b)
-    else -> r.note
-  }
+fun recommendedNote(r: RecommendedModel): String = r.note(LocalConfiguration.current.locales[0].language)
+
+@Composable
+private fun tierLabel(tier: ModelTier): String =
+  stringResource(
+    when (tier) {
+      ModelTier.TINY -> R.string.rec_tier_tiny
+      ModelTier.SMALL -> R.string.rec_tier_small
+      ModelTier.MEDIUM -> R.string.rec_tier_medium
+    }
+  )
 
 /** "Fits your device" / "Tight on memory" / "May not fit" from the memory estimate. */
 @Composable
