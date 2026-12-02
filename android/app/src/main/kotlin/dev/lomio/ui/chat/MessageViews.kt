@@ -209,7 +209,8 @@ fun AssistantMessage(
  */
 @Composable
 private fun FooterButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-  IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
+  // Default IconButton size: a 48dp touch target (a smaller size modifier would shrink it).
+  IconButton(onClick = onClick) {
     Icon(icon, label, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }
@@ -231,7 +232,6 @@ fun VersionSwitcher(index: Int, count: Int, onStep: ((Int) -> Unit)?) {
     IconButton(
       onClick = { onStep?.invoke(-1) },
       enabled = onStep != null && index > 0,
-      modifier = Modifier.size(32.dp),
     ) {
       Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.message_previous_version), Modifier.size(18.dp))
     }
@@ -245,7 +245,6 @@ fun VersionSwitcher(index: Int, count: Int, onStep: ((Int) -> Unit)?) {
     IconButton(
       onClick = { onStep?.invoke(+1) },
       enabled = onStep != null && index < count - 1,
-      modifier = Modifier.size(32.dp),
     ) {
       Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.message_next_version), Modifier.size(18.dp))
     }
@@ -408,7 +407,11 @@ private fun PromptProgress(progress: Float) {
 
 @Composable
 private fun TypingIndicator() {
-  Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+  val description = stringResource(R.string.message_thinking)
+  Row(
+    Modifier.padding(vertical = 8.dp).semantics(mergeDescendants = true) { contentDescription = description },
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
     repeat(3) {
       Box(
         Modifier.size(8.dp)

@@ -10,7 +10,11 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -101,7 +105,8 @@ fun LomioRoot(
   val searchVm: SearchViewModel = viewModel { SearchViewModel(container) }
   val transferVm: TransferViewModel = viewModel { TransferViewModel(container) }
 
-  val backStack = remember { mutableStateListOf(Screen.CHAT) }
+  // Saved: a rotation or a font-size change must not throw the user back to the chat.
+  val backStack = rememberSaveable(saver = BackStackSaver) { mutableStateListOf(Screen.CHAT) }
   var settingsModelId by rememberSaveable { mutableStateOf<String?>(null) }
   val screen = backStack.last()
   val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -292,6 +297,9 @@ fun LomioRoot(
       )
     },
   ) {
+    // With edge-to-edge the window no longer resizes for the keyboard: every screen (search
+    // fields, settings text fields, ...) must make room for it itself.
+    Box(Modifier.fillMaxSize().imePadding()) {
     when (screen) {
       Screen.CHAT ->
         ChatScreen(
@@ -466,6 +474,7 @@ fun LomioRoot(
             ),
         )
       }
+    }
     }
   }
 }

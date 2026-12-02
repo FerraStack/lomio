@@ -1,11 +1,15 @@
 package dev.lomio
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
@@ -17,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import dev.lomio.ui.LomioRoot
 import dev.lomio.ui.SettingsViewModel
 import dev.lomio.ui.theme.LomioTheme
+import dev.lomio.ui.theme.resolveDarkTheme
 
 class MainActivity : ComponentActivity() {
   private val container
@@ -38,10 +43,26 @@ class MainActivity : ComponentActivity() {
       val pending by launch.collectAsStateWithLifecycle()
       val settings by settingsVm.settings.collectAsStateWithLifecycle()
       val s = settings ?: AppSettings()
+      // The system bars' icon colour must follow the app's theme, not the system's: with "Dark" chosen
+      // on a light-theme phone the clock and battery would otherwise be dark on dark.
+      val dark = resolveDarkTheme(s.theme, isSystemInDarkTheme())
+      DisposableEffect(dark) {
+        enableEdgeToEdge(
+          statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+          navigationBarStyle = SystemBarStyle.auto(NAV_LIGHT_SCRIM, NAV_DARK_SCRIM) { dark },
+        )
+        onDispose {}
+      }
       LomioTheme(themeMode = s.theme, dynamicColor = s.dynamicColor) {
         LomioRoot(container, settingsVm, launch = pending, onLaunchHandled = { launch.value = null })
       }
     }
+  }
+
+  private companion object {
+    // The scrims enableEdgeToEdge() uses by default, for the 3-button navigation bar.
+    val NAV_LIGHT_SCRIM = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+    val NAV_DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
   }
 
   override fun onNewIntent(intent: Intent) {

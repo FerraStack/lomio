@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -132,7 +133,8 @@ fun DrawerContent(
         modifier = Modifier.fillMaxWidth(),
       )
     }
-    LazyColumn(Modifier.padding(horizontal = 12.dp)) {
+    // imePadding: while the search field has the keyboard, its results must not hide behind it.
+    LazyColumn(Modifier.padding(horizontal = 12.dp).imePadding()) {
       if (query.isNotBlank()) {
         item(key = "search-messages") {
           NavigationDrawerItem(

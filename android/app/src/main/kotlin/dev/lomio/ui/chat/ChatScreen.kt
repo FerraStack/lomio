@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,13 +60,16 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.TextField
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -81,7 +86,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -200,7 +207,7 @@ fun ChatScreen(
 ) {
   var showPicker by rememberSaveable { mutableStateOf(false) }
   var showMenu by remember { mutableStateOf(false) }
-  var dialog by rememberSaveable { mutableStateOf<String?>(null) } // "rename" | "system" | "gen"
+  var dialog by rememberSaveable { mutableStateOf<String?>(null) } // "rename" | "system" | "gen" | "context" | "export" | "delete"
   var input by rememberSaveable { mutableStateOf("") }
   var editingId by rememberSaveable { mutableStateOf<String?>(null) }
   var deleting by remember { mutableStateOf<UiMessage?>(null) }
@@ -221,13 +228,22 @@ fun ChatScreen(
   Scaffold(
     modifier = modifier,
     snackbarHost = { SnackbarHost(snackbar) },
+    // No bottom inset here: the composer's own surface extends behind the navigation bar
+    // (navigationBarsPadding inside it). Keeping Scaffold's bottom inset as well added the bar's
+    // height twice, a gap under the composer and between it and the keyboard.
+    contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
     topBar = {
       CenterAlignedTopAppBar(
         navigationIcon = { DrawerMenuButton(actions.onOpenDrawer) },
         title = {
+          val statusText = modelStatusText(state.modelStatus)
           Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.clickable { showPicker = true },
+            modifier =
+              Modifier.heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button) { showPicker = true }
+                .semantics { statusText?.let { stateDescription = it } },
           ) {
             Text(chatTitle(state.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -239,6 +255,8 @@ fun ChatScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                // fill = false: a long model name gives way, the chevron stays visible.
+                modifier = Modifier.weight(1f, fill = false),
               )
               Icon(Icons.Outlined.ExpandMore, stringResource(R.string.chat_choose_model), Modifier.size(16.dp))
             }
@@ -266,7 +284,7 @@ fun ChatScreen(
                 DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_export)) }, onClick = { showMenu = false; dialog = "export" })
               }
               DropdownMenuItem(text = { Text(stringResource(R.string.chat_new)) }, onClick = { showMenu = false; actions.onNewChat() })
-              DropdownMenuItem(text = { Text(stringResource(R.string.action_delete)) }, onClick = { showMenu = false; actions.onDelete() })
+              DropdownMenuItem(text = { Text(stringResource(R.string.action_delete)) }, onClick = { showMenu = false; dialog = "delete" })
             }
           }
         },
@@ -415,6 +433,18 @@ fun ChatScreen(
           actions.onSummarize()
         },
         onDismiss = { dialog = null },
+      )
+    "delete" ->
+      AlertDialog(
+        onDismissRequest = { dialog = null },
+        title = { Text(stringResource(R.string.drawer_delete_title)) },
+        text = { Text(stringResource(R.string.drawer_delete_body, chatTitle(state.title))) },
+        confirmButton = {
+          TextButton(onClick = { dialog = null; actions.onDelete() }) {
+            Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
+          }
+        },
+        dismissButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.action_cancel)) } },
       )
     "rename" ->
       TextInputDialog(stringResource(R.string.chat_rename_title), chatTitle(state.title), singleLine = true, onDismiss = { dialog = null }) {
@@ -586,6 +616,7 @@ private fun Composer(
           placeholder = { Text(stringResource(R.string.chat_message_hint)) },
           minLines = 1,
           maxLines = 6, // grows to ~6 lines, then scrolls
+          keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
           shape = RoundedCornerShape(24.dp),
           colors =
             TextFieldDefaults.colors(
@@ -661,7 +692,7 @@ fun ModelPickerSheet(
   onDismiss: () -> Unit,
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(Modifier.padding(bottom = 24.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
       Text(
         stringResource(R.string.chat_picker_title),
         style = MaterialTheme.typography.titleMedium,
@@ -677,7 +708,7 @@ fun ModelPickerSheet(
       models.forEach { m ->
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.fillMaxWidth().clickable { onPick(m.id) }.padding(horizontal = 24.dp, vertical = 12.dp),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onPick(m.id) }.padding(horizontal = 24.dp, vertical = 12.dp),
         ) {
           Column(Modifier.weight(1f)) {
             Text(m.name, style = MaterialTheme.typography.bodyLarge)
@@ -711,16 +742,36 @@ private fun AttachmentChip(path: String, number: Int, onRemove: () -> Unit) {
       modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
       crop = true,
     )
-    Surface(
-      shape = CircleShape,
-      color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.8f),
-      contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-      modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).size(24.dp).clip(CircleShape).clickable(onClick = onRemove),
+    // The visible button is 24dp; its touch target is 48dp (kept inside the chip: the row around
+    // it scrolls and would clip anything that overhangs).
+    Box(
+      Modifier.align(Alignment.TopEnd)
+        .size(48.dp)
+        .clip(CircleShape)
+        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_remove_image, number), onClick = onRemove),
+      contentAlignment = Alignment.TopEnd,
     ) {
-      Icon(Icons.Outlined.Close, stringResource(R.string.chat_remove_image, number), Modifier.padding(4.dp))
+      Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.8f),
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        modifier = Modifier.padding(2.dp).size(24.dp),
+      ) {
+        Icon(Icons.Outlined.Close, null, Modifier.padding(4.dp))
+      }
     }
   }
 }
+
+/** The model state in words for screen readers (the dot beside the name is colour only). */
+@Composable
+private fun modelStatusText(status: ModelStatus): String? =
+  when (status) {
+    ModelStatus.LOADED -> stringResource(R.string.chat_picker_loaded)
+    ModelStatus.LOADING -> stringResource(R.string.state_loading)
+    ModelStatus.FAILED -> stringResource(R.string.chat_model_failed)
+    ModelStatus.NONE -> null
+  }
 
 @Composable
 private fun StatusDot(status: ModelStatus) {
@@ -765,13 +816,16 @@ private fun WarningBanner(
 
 @Composable
 private fun EmptyState(title: String, content: @Composable () -> Unit) {
-  Column(
-    Modifier.fillMaxSize().padding(32.dp),
-    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-    content()
+  // Centred while it fits; scrolls instead of clipping in landscape or with large text.
+  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Column(
+      Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(32.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+      content()
+    }
   }
 }
 
