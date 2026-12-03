@@ -27,6 +27,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -699,7 +700,8 @@ class UiAuditTest {
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(queuedLabel))
     compose.waitForIdle()
     val list = compose.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
-    val status = whole(compose.onNodeWithText(queuedLabel))
+    // The status line is judged as its own text, not as the whole card that merges it.
+    val status = whole(compose.onNodeWithText(queuedLabel, useUnmergedTree = true))
     val pause = whole(compose.onNodeWithText(pauseAction))
     val cancel = whole(compose.onAllNodesWithText(cancelAction).onLast())
     // The label is merged into the button, so the localized text is not a node of its own: use the tag.
@@ -761,7 +763,8 @@ class UiAuditTest {
     setContent(dark) { ModelsScreen(ModelsUiState(models = listOf(readyModel)), ModelsActions()) }
     compose.onNodeWithTag(MODELS_ADD_TAG).performClick()
     compose.waitForIdle()
-    val window = compose.onRoot().fetchSemanticsNode().boundsInRoot
+    // An open popup is a second root: the first one is the activity window.
+    val window = compose.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().boundsInRoot
     val button = onScreen(compose.onNodeWithTag(MODELS_ADD_TAG))
     val items = listOf("Search Hugging Face", "Import local file").map { onScreen(compose.onNodeWithText(it)) }
     val menu = Whole(items.minOf { it.left }, items.minOf { it.top }, items.maxOf { it.right }, items.maxOf { it.bottom })
@@ -854,14 +857,15 @@ class UiAuditTest {
     compose.onNodeWithContentDescription("Clear search").performClick()
     compose.waitForIdle()
     assertEquals("", query.value)
-    // Clearing ends the field's focus (and so the keyboard), or it would pull the list back to itself.
-    field.assertIsNotFocused()
     assertNavigationAtTheTop()
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/drawer_search_cleared_${if (permanent) "permanent_" else ""}${suffix(dark)}.png")
 
     // Select: opening a hit ends the search too, with no swipe needed to find the navigation.
     compose.onNodeWithTag("drawer_viewport").performScrollToNode(hasTestTag("drawer_search_input"))
     compose.waitForIdle()
+    // Clearing ended the field's focus (and so the keyboard), or it would have pulled the list back
+    // to itself; the field is only composed again now that it has been scrolled to.
+    field.assertIsNotFocused()
     field.performTextInput("Orchard")
     compose.waitForIdle()
     hit.performClick()
