@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -745,6 +746,43 @@ class UiAuditTest {
 
   @Test @Config(qualifiers = "uk-w320dp-h640dp")
   fun ukrainianDownloadsDark() = localizedDownloads(dark = true, locale = "uk")
+
+  /** A node's rectangle on the screen, popups included (a popup's own root starts at 0,0). */
+  private fun onScreen(node: SemanticsNodeInteraction): Whole {
+    val n = node.fetchSemanticsNode()
+    val at = n.layoutInfo.coordinates.positionOnScreen()
+    return Whole(at.x, at.y, at.x + n.size.width, at.y + n.size.height)
+  }
+
+  // UI-16 follow-up: the Add model button sits in a full-width footer, but its menu must open beside
+  // the button (wrap-content anchor), not beside the footer's start edge.
+  @OptIn(ExperimentalRoborazziApi::class)
+  private fun modelsAddMenuBesideItsButton(dark: Boolean, shape: String) {
+    setContent(dark) { ModelsScreen(ModelsUiState(models = listOf(readyModel)), ModelsActions()) }
+    compose.onNodeWithTag(MODELS_ADD_TAG).performClick()
+    compose.waitForIdle()
+    val window = compose.onRoot().fetchSemanticsNode().boundsInRoot
+    val button = onScreen(compose.onNodeWithTag(MODELS_ADD_TAG))
+    val items = listOf("Search Hugging Face", "Import local file").map { onScreen(compose.onNodeWithText(it)) }
+    val menu = Whole(items.minOf { it.left }, items.minOf { it.top }, items.maxOf { it.right }, items.maxOf { it.bottom })
+    val centre = (button.left + button.right) / 2
+    assertTrue("the menu ($menu) does not reach over the button ($button)", menu.left <= centre && menu.right >= centre)
+    assertTrue("the menu ($menu) ends before the button's end edge ($button)", menu.right >= button.right - 1f)
+    assertTrue("the menu ($menu) leaves the window ($window)", menu.left >= 0f && menu.right <= window.right + 1f)
+    val gap = with(compose.density) { 24.dp.toPx() }
+    assertTrue("the menu ($menu) is not directly above or below the button ($button)", menu.bottom <= button.top + 1f && button.top - menu.bottom <= gap || menu.top >= button.bottom - 1f && menu.top - button.bottom <= gap)
+    captureScreenRoboImage("build/outputs/roborazzi/models_add_menu_${shape}_${suffix(dark)}.png")
+  }
+
+  @Test fun modelsAddMenuOpensBesideItsButtonOnAPhoneLight() = modelsAddMenuBesideItsButton(dark = false, shape = "phone")
+
+  @Test fun modelsAddMenuOpensBesideItsButtonOnAPhoneDark() = modelsAddMenuBesideItsButton(dark = true, shape = "phone")
+
+  @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+  fun modelsAddMenuOpensBesideItsButtonOnATabletLight() = modelsAddMenuBesideItsButton(dark = false, shape = "tablet")
+
+  @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+  fun modelsAddMenuOpensBesideItsButtonOnATabletDark() = modelsAddMenuBesideItsButton(dark = true, shape = "tablet")
 
   // UI-26: while a query is typed the drawer is a search view: the field, the first hit and the
   // message-search row are visible together in the short viewport left above a landscape keyboard.
