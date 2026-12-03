@@ -44,6 +44,17 @@ class TextLine(val nodeId: Int, val text: String, val full: Rect, val ink: Rect,
     get() = shown != null && shown.height >= full.height - LINE_TOLERANCE_PX && shown.width >= full.width - LINE_TOLERANCE_PX
 }
 
+/**
+ * The line shows in full width and down to (or from) exactly the area's top or bottom edge: what it
+ * lacks is what that edge takes of its box, nothing a side or an ancestor above the edge takes too.
+ */
+fun TextLine.cutOnlyBy(area: Rect): Boolean {
+  val shown = shown ?: return false
+  val expectedTop = maxOf(full.top, area.top)
+  val expectedBottom = minOf(full.bottom, area.bottom)
+  return shown.width >= full.width - LINE_TOLERANCE_PX && shown.top <= expectedTop + LINE_TOLERANCE_PX && shown.bottom >= expectedBottom - LINE_TOLERANCE_PX
+}
+
 fun TextLine.describe(): String =
   "\"$text\" box x=${full.left}..${full.right} y=${full.top}..${full.bottom}, glyphs x=${ink.left}..${ink.right}, " +
     (shown?.let { "shown x=${it.left}..${it.right} y=${it.top}..${it.bottom}" } ?: "not shown")
@@ -51,12 +62,13 @@ fun TextLine.describe(): String =
 /**
  * What is wrong with this line in a frame, or null. A line must show whole or not at all, and its
  * glyphs must not lie under [cover] (the pinned control's box); a control that only overlaps the
- * node's box but not the glyphs, as beside a centred label, is no problem. [cutByScrollArea] is set
- * for a line inside a row that the scroll area's own edge cuts (see [rowState]): that is scrolling,
- * not a layout fault, so only that line's cut is excused; its overlap with [cover] is still checked.
+ * node's box but not the glyphs, as beside a centred label, is no problem. [scrollArea] is the
+ * scroll container's layout bounds, set for a line inside a row that the area's own edge cuts (see
+ * [rowState]): that is scrolling, not a layout fault, so exactly the part of the line's cut that the
+ * edge explains is excused (see [cutOnlyBy]); any other cut, and the overlap with [cover], still fail.
  */
-fun TextLine.problem(frame: String, cover: Rect? = null, cutByScrollArea: Boolean = false): String? {
-  if (!cutByScrollArea && !hidden && !whole) return "$frame: a line is cut by an edge: ${describe()}"
+fun TextLine.problem(frame: String, cover: Rect? = null, scrollArea: Rect? = null): String? {
+  if (!hidden && !whole && !(scrollArea != null && cutOnlyBy(scrollArea))) return "$frame: a line is cut by an edge: ${describe()}"
   val glyphs = shownInk
   if (cover != null && !hidden && glyphs != null && glyphs.overlaps(cover)) {
     return "$frame: ${describe()} is under the pinned control at x=${cover.left}..${cover.right} y=${cover.top}..${cover.bottom}"
@@ -139,30 +151,39 @@ fun SemanticsNodeInteraction.assertWhollyVisible(what: String): SemanticsNodeInt
  * not hide any text; it must resolve to exactly one node, so an audit against a matcher that finds
  * nothing fails instead of passing empty.
  */
-fun ComposeContentTestRule.assertFrameIsClean(frame: String, covering: SemanticsMatcher? = null, scrollCutRows: List<Rect> = emptyList()) {
+fun ComposeContentTestRule.assertFrameIsClean(frame: String, covering: SemanticsMatcher? = null, scrollCut: ScrollCut? = null) {
   val cover =
     covering?.let {
       val found = onAllNodes(it, useUnmergedTree = true).fetchSemanticsNodes()
       assertEquals("$frame: the pinned control must match exactly one node", 1, found.size)
       found.single()
     }
-  fun SemanticsNode.subtreeIds(): Set<Int> = setOf(id) + children.flatMap { it.subtreeIds() }
   val coverIds = cover?.subtreeIds().orEmpty()
   val lines = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().flatMap { it.textLines() }
   assertTrue("$frame: no laid-out text on screen at all", lines.isNotEmpty())
   lines.forEach { line ->
     val boxOfCover = cover?.takeIf { line.nodeId !in coverIds }?.boundsInRoot
-    val inScrollCutRow = scrollCutRows.any { line.full.top >= it.top - LINE_TOLERANCE_PX && line.full.bottom <= it.bottom + LINE_TOLERANCE_PX }
-    line.problem(frame, boxOfCover, cutByScrollArea = inScrollCutRow)?.let { throw AssertionError(it) }
+    // Only a line that belongs to a row the scroll area's edge cuts (by node, not by where it sits) is excused, and only from that edge's cut.
+    val inScrollCutRow = scrollCut?.rows?.any { line.nodeId in it.nodeIds } == true
+    line.problem(frame, boxOfCover, scrollArea = scrollCut?.area.takeIf { inScrollCutRow })?.let { throw AssertionError(it) }
   }
 }
+
+private fun SemanticsNode.subtreeIds(): Set<Int> = setOf(id) + children.flatMap { it.subtreeIds() }
+
+/** A selectable row (a picker card) on screen: its layout box, its [RowState], and the ids of its node and everything inside it. */
+class SelectableRow(val full: Rect, val state: RowState, val nodeIds: Set<Int>)
+
+/** The rows that the scroll container's own edge cuts, with that container's layout bounds in the window. */
+class ScrollCut(val area: Rect, val rows: List<SelectableRow>)
 
 /** Where a row stands in a frame (see [rowState]). */
 enum class RowState { WHOLE, HIDDEN, CUT_BY_SCROLL_AREA, CUT }
 
 /**
  * A row's state: [full] is its layout box, [visible] what its ancestors and the window leave of it,
- * [scrollArea] the scrolling container's viewport (null: nothing scrolls, any cut is a fault).
+ * [scrollArea] the scrolling container's own layout bounds, not its clipped bounds (an ancestor that
+ * cuts above the container's edge must not move the edge; null: nothing scrolls, any cut is a fault).
  * CUT_BY_SCROLL_AREA is only a row that crosses the area's top or bottom edge, whose shown part ends
  * exactly at that edge, in full width: a card scrolled half out of view. A row cut anywhere else (a
  * side, the window, a pinned bar over the area) is CUT, a layout fault.
@@ -181,26 +202,36 @@ fun rowState(full: Rect, visible: Rect, scrollArea: Rect?): RowState {
 }
 
 /** The layout box of every selectable row (a picker card) on screen, top to bottom, with its [RowState] in [scrollArea]. */
-fun ComposeContentTestRule.selectableRows(scrollArea: Rect? = null): List<Pair<Rect, RowState>> =
+fun ComposeContentTestRule.selectableRows(scrollArea: Rect? = null): List<SelectableRow> =
   onAllNodes(isSelectable(), useUnmergedTree = true).fetchSemanticsNodes()
     .map { row ->
       val full = Rect(row.positionInRoot.x, row.positionInRoot.y, row.positionInRoot.x + row.size.width, row.positionInRoot.y + row.size.height)
-      full to rowState(full, row.boundsInRoot, scrollArea)
+      SelectableRow(full, rowState(full, row.boundsInRoot, scrollArea), row.subtreeIds())
     }
-    .sortedBy { it.first.top }
+    .sortedBy { it.full.top }
 
 /**
- * Every selectable row shows whole or not at all, except that, when [scrollArea] is given, a row that
- * the scroll area's own top or bottom edge cuts is allowed (scrolling): the rows it returns, so the
- * frame audit can excuse their text lines. A row cut by anything else fails.
+ * The one scroll container's own layout bounds in the window. Not its semantics bounds, which an
+ * ancestor that clips above the container's edge would pull up to its own edge, and with it the edge
+ * that excuses a cut row.
  */
-fun ComposeContentTestRule.assertRowsWhole(frame: String, scrollArea: Rect? = null): List<Rect> {
+fun ComposeContentTestRule.scrollAreaBounds(): Rect {
+  val node = onNode(verticalScroll, useUnmergedTree = true).fetchSemanticsNode()
+  return Rect(node.positionInRoot.x, node.positionInRoot.y, node.positionInRoot.x + node.size.width, node.positionInRoot.y + node.size.height)
+}
+
+/**
+ * Every selectable row shows whole or not at all, except that a row that [scrollArea]'s own top or
+ * bottom edge cuts is allowed (scrolling): the rows it returns, so the frame audit can excuse the
+ * text lines that belong to them. A row cut by anything else fails.
+ */
+fun ComposeContentTestRule.assertRowsWhole(frame: String, scrollArea: Rect): ScrollCut {
   val rows = selectableRows(scrollArea)
   assertTrue("$frame: no selectable row on screen", rows.isNotEmpty())
-  rows.filter { it.second == RowState.CUT }.forEach { (full, _) ->
-    throw AssertionError("$frame: a row is cut by something other than the scroll area: row y=${full.top}..${full.bottom}, scroll area ${scrollArea?.let { "y=${it.top}..${it.bottom}" } ?: "none"}")
+  rows.filter { it.state == RowState.CUT }.forEach {
+    throw AssertionError("$frame: a row is cut by something other than the scroll area: row y=${it.full.top}..${it.full.bottom}, scroll area y=${scrollArea.top}..${scrollArea.bottom}")
   }
-  return rows.filter { it.second == RowState.CUT_BY_SCROLL_AREA }.map { it.first }
+  return ScrollCut(scrollArea, rows.filter { it.state == RowState.CUT_BY_SCROLL_AREA })
 }
 
 /** The one vertical scroll container of a screen. */

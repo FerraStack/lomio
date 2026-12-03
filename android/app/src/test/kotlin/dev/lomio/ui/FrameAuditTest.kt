@@ -1,27 +1,44 @@
 package dev.lomio.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -182,8 +199,145 @@ class FrameAuditTest {
   fun aLineInAScrollCutRowIsExcusedOnlyFromItsCutNotFromTheButton() {
     val half = TextLine(3, "half", Rect(64f, 1850f, 1014f, 1913f), Rect(64f, 1850f, 300f, 1913f), Rect(0f, 90f, 1078f, 1900f))
     assertTrue(half.problem("strict")!!.contains("cut by an edge"))
-    assertNull(half.problem("scrolled", cutByScrollArea = true))
-    assertTrue(half.problem("scrolled", Rect(100f, 1800f, 200f, 1950f), cutByScrollArea = true)!!.contains("under the pinned control"))
+    assertNull(half.problem("scrolled", scrollArea = area))
+    assertTrue(half.problem("scrolled", Rect(100f, 1800f, 200f, 1950f), scrollArea = area)!!.contains("under the pinned control"))
+  }
+
+  @Test
+  fun aLineClippedSidewaysInAnExcusedRowIsStillCut() {
+    // Box x=64..1014, 250 px of its left side clipped away, y inside the area: the vertical excuse says nothing about it.
+    val sideways = TextLine(4, "side", Rect(64f, 1700f, 1014f, 1763f), Rect(64f, 1700f, 300f, 1763f), Rect(314f, 90f, 1078f, 1900f))
+    assertTrue(sideways.problem("sideways", scrollArea = area)!!.contains("cut by an edge"))
+    // The same sideways clip on a line that the bottom edge also cuts: the edge explains only its own part.
+    val both = TextLine(5, "both", Rect(64f, 1850f, 1014f, 1913f), Rect(64f, 1850f, 300f, 1913f), Rect(314f, 90f, 1078f, 1900f))
+    assertTrue(both.problem("both", scrollArea = area)!!.contains("cut by an edge"))
+  }
+
+  @Test
+  fun aLineCutByAnAncestorAboveTheScrollEdgeIsStillCut() {
+    // The area ends at y=1900 but something above it cuts the line at y=1870: not the edge's doing.
+    val line = TextLine(6, "ancestor", Rect(64f, 1850f, 1014f, 1913f), Rect(64f, 1850f, 300f, 1913f), Rect(0f, 90f, 1078f, 1870f))
+    assertTrue(line.problem("ancestor", scrollArea = area)!!.contains("cut by an edge"))
+    // Cut exactly at the edge: excused.
+    assertNull(TextLine(7, "edge", Rect(64f, 1850f, 1014f, 1913f), Rect(64f, 1850f, 300f, 1913f), Rect(0f, 90f, 1078f, 1900f)).problem("edge", scrollArea = area))
+  }
+
+  // --- the same on real layouts: a scroll area at y=90..1900 holding five 400 px selectable cards ---
+
+  private fun Int.px(): Dp = with(compose.density) { this@px.toDp() }
+
+  /**
+   * A bar of 90 px, then the scroll area (1810 px tall, so y=90..1900) inside an ancestor [ancestorPx]
+   * tall that clips it, with five cards of 400 px whose content is [card]. A Download-like button is drawn over
+   * the window from y=[buttonTopPx], when given.
+   */
+  private fun scrollAreaWithCards(ancestorPx: Int = 1810, buttonTopPx: Int? = null, card: @Composable BoxScope.(Int) -> Unit) {
+    compose.setContent {
+      Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+          Spacer(Modifier.height(90.px()))
+          Box(Modifier.fillMaxWidth().height(ancestorPx.px()).clipToBounds()) {
+            Column(Modifier.fillMaxWidth().requiredHeight(1810.px()).verticalScroll(rememberScrollState())) {
+              repeat(5) { i -> Box(Modifier.fillMaxWidth().height(400.px()).selectable(selected = false, onClick = {})) { card(i) } }
+            }
+          }
+        }
+        if (buttonTopPx != null) {
+          Button(onClick = {}, modifier = Modifier.fillMaxWidth().offset { IntOffset(0, buttonTopPx) }.height(130.px())) { Text("Download") }
+        }
+      }
+    }
+    compose.waitForIdle()
+  }
+
+  private fun scrollBy(px: Float) {
+    compose.onNode(verticalScroll, useUnmergedTree = true).performSemanticsAction(SemanticsActions.ScrollBy) { it.invoke(0f, px) }
+    compose.waitForIdle()
+  }
+
+  private fun unmergedLines(): List<TextLine> =
+    compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().flatMap { it.textLines() }
+
+  /** Three 63 px lines, 50 px below the card's top. */
+  private val threeLinesIn: @Composable BoxScope.(Int) -> Unit = { Text("one\ntwo\nthree", Modifier.padding(start = 64.px(), top = 50.px()), style = ROW) }
+
+  @Test
+  fun cardsAndLinesCutByTheScrollAreasOwnTopAndBottomEdgesPass() {
+    scrollAreaWithCards(card = threeLinesIn)
+    val area = compose.scrollAreaBounds()
+    assertEquals(90f, area.top, 0.5f)
+    assertEquals(1900f, area.bottom, 0.5f)
+
+    // Bottom edge: the last card starts at y=1690, its third line (y=1866..1929) is cut at 1900.
+    val bottom = compose.assertRowsWhole("bottom", area)
+    assertEquals(1, bottom.rows.size)
+    assertTrue("a line is really cut here: ${unmergedLines().joinToString("; ") { it.describe() }}", unmergedLines().any { !it.hidden && !it.whole })
+    assertTrue(failure { compose.assertFrameIsClean("bottom, strict") }.contains("cut by an edge"))
+    compose.assertFrameIsClean("bottom", scrollCut = bottom)
+
+    // Top edge too: scrolled by 100 px, the first card (y=-10..390) is cut at 90 and its first line (y=40..103) with it.
+    scrollBy(100f)
+    val both = compose.assertRowsWhole("top and bottom", area)
+    assertEquals(2, both.rows.size)
+    assertTrue(failure { compose.assertFrameIsClean("top, strict") }.contains("cut by an edge"))
+    compose.assertFrameIsClean("top and bottom", scrollCut = both)
+  }
+
+  @Test
+  fun aCardCutByAnAncestorAboveTheScrollAreasEdgeIsAFault() {
+    // The ancestor ends at y=1800, 100 px above the scroll area's own edge at 1900: the semantics bounds of the
+    // scroll area end at 1800 too, and read as its edge they would excuse a card that the ancestor cuts.
+    scrollAreaWithCards(ancestorPx = 1710, card = threeLinesIn)
+    val clipped = compose.onNode(verticalScroll, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    assertEquals("the ancestor clips the scroll area's bounds: $clipped", 1800f, clipped.bottom, 1f)
+    val area = compose.scrollAreaBounds()
+    assertEquals(1900f, area.bottom, 0.5f)
+    assertEquals("read against the clipped bounds the last card would be excused", RowState.CUT_BY_SCROLL_AREA, compose.selectableRows(clipped).last().state)
+    assertEquals("read against the layout bounds it is cut", RowState.CUT, compose.selectableRows(area).last().state)
+    val message = failure { compose.assertRowsWhole("ancestor cut", area) }
+    assertTrue(message, message.contains("something other than the scroll area"))
+  }
+
+  @Test
+  fun aLineClippedSidewaysInsideAnExcusedCardFails() {
+    // The last card is cut by the scroll area's bottom edge (excused); its label is cut on the left side, 250 px of
+    // 350, at y=1740, well above the edge: nothing the edge explains.
+    scrollAreaWithCards {
+      if (it == 4) {
+        Box(Modifier.padding(start = 64.px(), top = 50.px()).width(100.px()).clipToBounds()) { Text("wide label", Modifier.requiredWidth(350.px())) }
+      }
+    }
+    val cut = compose.assertRowsWhole("sideways", compose.scrollAreaBounds())
+    assertEquals(1, cut.rows.size)
+    val message = failure { compose.assertFrameIsClean("sideways", scrollCut = cut) }
+    assertTrue(message, message.contains("cut by an edge") && message.contains("wide label"))
+  }
+
+  // --- the picker audit passes the real Download button ---
+
+  /** The last card's third line is y=1850..1913, shown down to the area's edge at 1900. */
+  private val lastCardLinesLow: @Composable BoxScope.(Int) -> Unit = { i ->
+    if (i == 4) Text("one\ntwo\nthree", Modifier.padding(start = 64.px(), top = 34.px()), style = ROW)
+  }
+
+  @Test
+  fun glyphsUnderTheDownloadButtonOnAScrollCutRowFail() {
+    scrollAreaWithCards(buttonTopPx = 1860, card = lastCardLinesLow)
+    val message = failure { compose.assertPickerFrameIsClean("picker", "Download") }
+    assertTrue(message, message.contains("under the pinned control") && message.contains("three"))
+  }
+
+  @Test
+  fun theSameScrollCutRowWithTheDownloadButtonClearOfItPasses() {
+    scrollAreaWithCards(buttonTopPx = 2100, card = lastCardLinesLow)
+    assertEquals(1, compose.assertPickerFrameIsClean("picker", "Download").rows.size)
+  }
+
+  @Test
+  fun aDownloadButtonThatIsNotThereFailsThePickerAudit() {
+    scrollAreaWithCards(card = lastCardLinesLow)
+    val message = failure { compose.assertPickerFrameIsClean("picker", "Download") }
+    assertTrue(message, message.contains("exactly one node"))
   }
 
   /** A pinned control at x=900..1030, y=2000..2150. */
