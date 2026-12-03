@@ -308,15 +308,16 @@ class UiAuditDeferredTest {
     val card = compose.onNode(isSelectable() and hasText(longTitle))
     card.performScrollTo()
     val cardBox = card.fetchSemanticsNode().boundsInRoot
-    for (text in listOf(longTitle, recommended, fit)) {
+    for ((i, text) in listOf(longTitle, recommended, fit).withIndex()) {
       val node = compose.onNode(hasText(text), useUnmergedTree = true)
       // A card taller than the window is read in parts: bring each text into view first.
       node.performScrollTo()
       node.assertWhollyVisible("$language \"$text\" at ${fontScale}x")
       val box = node.fetchSemanticsNode().boundsInRoot
       assertTrue("$language \"$text\" $box leaves its card $cardBox", box.left >= cardBox.left - 0.5f && box.right <= cardBox.right + 0.5f)
+      // One frame per text, each scrolled until that text is whole: title, tag, fit note.
+      shot("onboarding_option_card_${language}_${fontScale}x_${listOf("title", "tag", "fit")[i]}", dark)
     }
-    shot("onboarding_option_card_${language}_${fontScale}x", dark)
   }
 
   @Test @Config(qualifiers = "en-w320dp-h640dp")
