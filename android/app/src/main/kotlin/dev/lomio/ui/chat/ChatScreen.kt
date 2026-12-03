@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -40,6 +42,10 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.QuestionAnswer
+import androidx.compose.material.icons.outlined.Summarize
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -79,13 +85,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import dev.lomio.domain.ShareAction
+import dev.lomio.domain.ShareDraft
+import dev.lomio.domain.SharedDraft
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -158,6 +169,8 @@ data class ChatUiState(
   val error: String? = null,
   /** A message to scroll to and briefly highlight (opened from search). */
   val scrollToMessageId: String? = null,
+  /** Text shared from another app, sitting in the message field as a draft (never sent by itself). */
+  val sharedDraft: SharedDraft? = null,
   /** What this chat inherits (global, then the loaded model's settings). */
   val genBase: GenerationSettings = GenerationSettings.DEFAULTS,
   /** This chat's own overrides. */
@@ -196,6 +209,8 @@ class ChatActions(
   val onDismissLoadError: () -> Unit = {},
   val onErrorShown: () -> Unit = {},
   val onScrolledToMessage: () -> Unit = {},
+  /** The message field changed (or an instruction chip was tapped) while a shared draft is pending. */
+  val onDraftEdited: (text: String, action: ShareAction?) -> Unit = { _, _ -> },
 )
 
 /** Sentence capitalisation for the message field (the Compose default is none). */
@@ -234,6 +249,18 @@ fun ChatScreen(
       input = ""
     }
   }
+  // A share arrives once: it joins the field (keeping what the user already typed), and a
+  // rotation, which restores `input` itself, must not add it a second time.
+  val draft = state.sharedDraft
+  var appliedShare by rememberSaveable { mutableLongStateOf(0L) }
+  LaunchedEffect(draft?.id) {
+    if (draft == null || draft.id == appliedShare) return@LaunchedEffect
+    appliedShare = draft.id
+    editingRaw = null
+    val merged = ShareDraft.merge(input, draft.text)
+    if (merged != input) input = merged
+    if (merged != draft.text) actions.onDraftEdited(merged, draft.action)
+  }
   // Same for the message-delete dialog: it names a message of the chat it was opened in.
   var deletingRaw by remember { mutableStateOf<Pair<String?, UiMessage>?>(null) }
   val deleting = deletingRaw?.takeIf { it.first == state.conversationId }?.second
@@ -253,6 +280,22 @@ fun ChatScreen(
       actions.onErrorShown()
     }
   }
+
+  // Instruction chips over a shared draft: one is put in front of the text, tapping it again takes it off.
+  val locale = LocalConfiguration.current.locales[0]
+  val prompts = ShareAction.entries.associateWith { sharePrompt(it, locale.getDisplayLanguage(locale)) }
+  val shareChips =
+    draft?.takeIf { state.messages.isEmpty() && editingId == null }?.let { d ->
+      val selected = d.action?.takeIf { input.startsWith(prompts.getValue(it)) }
+      ShareChips(selected) { tapped ->
+        val previous = d.action?.let { prompts.getValue(it) }
+        val next = tapped.takeUnless { it == selected }
+        input =
+          if (next == null) ShareDraft.withoutPrompt(input, previous)
+          else ShareDraft.withPrompt(input, previous, prompts.getValue(next))
+        actions.onDraftEdited(input, next)
+      }
+    }
 
   Scaffold(
     // Move the whole Scaffold (including the snackbar) above the IME. The bottom bar
@@ -334,7 +377,11 @@ fun ChatScreen(
           input = ""
         },
         text = input,
-        onTextChange = { input = it },
+        onTextChange = {
+          input = it
+          if (draft != null) actions.onDraftEdited(it, draft.action)
+        },
+        shareChips = shareChips,
         isGenerating = state.isGenerating,
         canSend = state.modelStatus == ModelStatus.LOADED,
         supportsThinking = state.supportsThinking,
@@ -374,6 +421,7 @@ fun ChatScreen(
             EmptyState(title = state.modelName?.let { stringResource(R.string.chat_loading_model, it) } ?: stringResource(R.string.chat_loading_model_generic)) { CircularProgressIndicator() }
           state.messages.isEmpty() && state.downloadedModels.isEmpty() ->
             EmptyState(title = stringResource(R.string.chat_empty_no_models)) {
+              if (draft != null) DraftKeptNote()
               Button(onClick = actions.onManageModels) {
                 Icon(Icons.Outlined.Download, null)
                 Spacer(Modifier.size(8.dp))
@@ -382,6 +430,7 @@ fun ChatScreen(
             }
           state.messages.isEmpty() && state.modelStatus != ModelStatus.LOADED ->
             EmptyState(title = stringResource(if (state.modelStatus == ModelStatus.FAILED) R.string.chat_model_failed else R.string.chat_load_to_chat)) {
+              if (draft != null) DraftKeptNote()
               state.lastModel?.let { m ->
                 Button(onClick = { actions.onLoadModel(m.id) }) { Text(stringResource(R.string.chat_load_named, m.name)) }
               }
@@ -599,6 +648,7 @@ private fun Composer(
   onSend: () -> Unit,
   onStop: () -> Unit,
   focusRequest: Int = 0,
+  shareChips: ShareChips? = null,
 ) {
   val focus = remember { FocusRequester() }
   val keyboard = LocalSoftwareKeyboardController.current
@@ -639,6 +689,7 @@ private fun Composer(
           attachments.forEachIndexed { i, path -> AttachmentChip(path, i + 1, onRemove = { onRemoveAttachment(path) }) }
         }
       }
+      if (shareChips != null) ShareChipRow(shareChips)
       // The model is picked from the top bar only; the composer row holds per-message toggles.
       if (supportsThinking) {
         FilterChip(
@@ -860,6 +911,69 @@ private fun WarningBanner(
         if (actionLabel != null) TextButton(onClick = onAction, colors = buttonColors) { Text(actionLabel) }
         TextButton(onClick = onDismiss, colors = buttonColors) { Text(stringResource(R.string.action_dismiss)) }
       }
+    }
+  }
+}
+
+/** Under the "no model" prompts, once something shared is waiting in the message field. */
+@Composable
+private fun DraftKeptNote() {
+  Text(
+    stringResource(R.string.share_draft_kept),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    textAlign = TextAlign.Center,
+  )
+}
+
+/** The chips above a shared draft: which instruction is in front of the text, and what a tap does. */
+internal class ShareChips(val selected: ShareAction?, val onToggle: (ShareAction) -> Unit)
+
+@Composable
+private fun sharePrompt(action: ShareAction, language: String): String =
+  when (action) {
+    ShareAction.SUMMARIZE -> stringResource(R.string.share_prompt_summarize)
+    ShareAction.TRANSLATE -> stringResource(R.string.share_prompt_translate, language)
+    ShareAction.EXPLAIN -> stringResource(R.string.share_prompt_explain)
+  }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShareChipRow(chips: ShareChips) {
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = Modifier.fillMaxWidth().testTag("share_chips"),
+  ) {
+    for (action in ShareAction.entries) {
+      val selected = chips.selected == action
+      FilterChip(
+        selected = selected,
+        onClick = { chips.onToggle(action) },
+        label = {
+          Text(
+            stringResource(
+              when (action) {
+                ShareAction.SUMMARIZE -> R.string.share_chip_summarize
+                ShareAction.TRANSLATE -> R.string.share_chip_translate
+                ShareAction.EXPLAIN -> R.string.share_chip_explain
+              }
+            )
+          )
+        },
+        leadingIcon = {
+          Icon(
+            if (selected) Icons.Filled.Done
+            else
+              when (action) {
+                ShareAction.SUMMARIZE -> Icons.Outlined.Summarize
+                ShareAction.TRANSLATE -> Icons.Outlined.Translate
+                ShareAction.EXPLAIN -> Icons.Outlined.QuestionAnswer
+              },
+            null,
+            Modifier.size(16.dp),
+          )
+        },
+      )
     }
   }
 }

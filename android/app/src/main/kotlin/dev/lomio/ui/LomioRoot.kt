@@ -40,6 +40,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.lomio.AppContainer
 import dev.lomio.launch.LaunchAction
+import dev.lomio.launch.SharedContent
 import dev.lomio.BuildConfig
 import dev.lomio.domain.Fit
 import dev.lomio.domain.GpuSupport
@@ -122,6 +123,13 @@ internal fun hfRestorePlan(
     else -> HfRestore.Search(savedQuery, savedSort)
   }
 
+/** The shared text, with a visible note at its end when it was cut to fit the model's context. */
+private fun sharedDraftText(context: Context, shared: SharedContent): String? =
+  shared.text?.let { text ->
+    if (shared.truncated) text + "\n\n" + context.getString(R.string.share_truncated_note, text.length, shared.originalChars)
+    else text
+  }
+
 @Composable
 fun LomioRoot(
   container: AppContainer,
@@ -167,6 +175,8 @@ fun LomioRoot(
     when (launch) {
       is LaunchAction.NewChat -> {
         chatVm.open(null)
+        // From another app: a draft in the message field, never sent from here.
+        launch.shared?.let { chatVm.receiveShare(sharedDraftText(context, it), it.image) }
         if (launch.ask) focusComposer++
       }
       // A pinned shortcut can outlive its chat: fall back to a new one.
@@ -369,6 +379,7 @@ fun LomioRoot(
               onNewChat = { chatVm.open(null) },
               onDelete = chatVm::delete,
               onDismissCrash = chatVm::dismissCrash,
+              onDraftEdited = chatVm::draftEdited,
               onDismissGpuNotice = chatVm::dismissGpuNotice,
               onDismissLoadError = chatVm::dismissLoadError,
               onErrorShown = chatVm::errorShown,

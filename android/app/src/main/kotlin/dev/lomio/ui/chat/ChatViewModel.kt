@@ -28,7 +28,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import dev.lomio.domain.ShareAction
+import dev.lomio.domain.SharedDraft
 import dev.lomio.R
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -39,6 +44,10 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
   private val scrollTarget = MutableStateFlow<String?>(null)
   private val loadError = MutableStateFlow<String?>(null)
   private val dismissedFailure = MutableStateFlow<EngineState.Failed?>(null)
+  /** Text another app shared, waiting in the message field (never sent by itself). */
+  private val sharedDraft = MutableStateFlow<SharedDraft?>(null)
+  private var shareCount = 0L
+
   /** Images picked for the next message (attachment file names). */
   private val pending = MutableStateFlow<List<String>>(emptyList())
   private val local =
@@ -130,12 +139,41 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
         )
       }
       .combine(scrollTarget) { s, target -> s.copy(scrollToMessageId = target) }
+      .combine(sharedDraft) { s, draft -> s.copy(sharedDraft = draft) }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
   fun open(id: String?) {
     conversationId.value = id
     scrollTarget.value = null
+    // A draft belongs to the new chat it was shared into; opening any chat drops it (a share
+    // opens the new chat first and sets its draft after).
+    sharedDraft.value = null
   }
+
+  /**
+   * Content shared from another app: [text] becomes the draft (an image-only share has none, but
+   * its instruction chips still show) and [image] is attached to the next message. Nothing is sent.
+   */
+  fun receiveShare(text: String?, image: Uri?) {
+    sharedDraft.value = SharedDraft(++shareCount, text.orEmpty())
+    if (image != null) attachShared(image)
+  }
+
+  /** The message field changed (or a chip was tapped) while a shared draft is pending. */
+  fun draftEdited(text: String, action: ShareAction?) {
+    sharedDraft.update { d -> d?.copy(text = text, action = action) }
+  }
+
+  /** Like [attach], for a URI another app handed us: only what the provider says is an image gets copied. */
+  private fun attachShared(uri: Uri) =
+    viewModelScope.launch {
+      val mime = withContext(Dispatchers.IO) { runCatching { c.appContext.contentResolver.getType(uri) }.getOrNull() }
+      if (mime?.startsWith("image/") != true) {
+        localError.value = c.text.getString(R.string.err_share_not_image)
+        return@launch
+      }
+      attach(listOf(uri))
+    }
 
   /** Opens a chat on the branch that contains [messageId] and scrolls to it. */
   fun openAt(conversationId: String, messageId: String) =
@@ -159,6 +197,7 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
     val images = pending.value
     if ((text.isBlank() && images.isEmpty()) || c.chatService.isBusy) return
     pending.value = emptyList()
+    sharedDraft.value = null
     viewModelScope.launch { c.chatService.send(ensureConversation(), text, thinking.value, images) }
   }
 

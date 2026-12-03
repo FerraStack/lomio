@@ -401,6 +401,15 @@
     <string name="gpu_crash_notice">The app closed while loading a model on the GPU, so GPU acceleration was turned off.</string>
     <string name="gpu_fallback_notice">GPU acceleration isn\'t working (%1$s). Running on the CPU.</string>
     <string name="err_attach_image">Couldn\'t attach the image</string>
+    <string name="err_share_not_image">That file isn\'t an image, so it wasn\'t attached</string>
+    <string name="share_chip_summarize">Summarize</string>
+    <string name="share_chip_translate">Translate</string>
+    <string name="share_chip_explain">Explain</string>
+    <string name="share_prompt_summarize">Summarize this briefly.</string>
+    <string name="share_prompt_translate">Translate this. Target language: %1$s.</string>
+    <string name="share_prompt_explain">Explain this in simple terms.</string>
+    <string name="share_draft_kept">What you shared is saved as a draft. Choose a model to send it.</string>
+    <string name="share_truncated_note">[Shortened: showing the first %1$d of %2$d characters.]</string>
     <string name="storage_chat_caches">Chat caches</string>
     <string name="storage_chat_caches_sub">Let long chats continue without re-reading them. Clearing only makes the next reply in each chat start slower.</string>
     <string name="storage_cleared_chat_caches">Cleared %1$s of chat caches</string>

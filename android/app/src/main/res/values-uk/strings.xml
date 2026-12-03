@@ -400,6 +400,15 @@
     <string name="gpu_crash_notice">Застосунок закрився під час завантаження моделі на GPU, тому прискорення на GPU вимкнено.</string>
     <string name="gpu_fallback_notice">Прискорення на GPU не працює (%1$s). Модель запущено на CPU.</string>
     <string name="err_attach_image">Не вдалося прикріпити зображення</string>
+    <string name="err_share_not_image">Цей файл не є зображенням, тому його не прикріплено</string>
+    <string name="share_chip_summarize">Стисло</string>
+    <string name="share_chip_translate">Перекласти</string>
+    <string name="share_chip_explain">Пояснити</string>
+    <string name="share_prompt_summarize">Перекажи це стисло.</string>
+    <string name="share_prompt_translate">Переклади це. Мова перекладу: %1$s.</string>
+    <string name="share_prompt_explain">Поясни це простими словами.</string>
+    <string name="share_draft_kept">Те, чим ви поділилися, збережено як чернетку. Виберіть модель, щоб надіслати.</string>
+    <string name="share_truncated_note">[Скорочено: показано перші %1$d із %2$d символів.]</string>
     <string name="storage_chat_caches">Кеш чатів</string>
     <string name="storage_chat_caches_sub">Дає змогу продовжувати довгі чати, не перечитуючи їх. Очищення лише сповільнить початок наступної відповіді в кожному чаті.</string>
     <string name="storage_cleared_chat_caches">Кеш чатів очищено: %1$s</string>
