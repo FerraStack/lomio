@@ -136,7 +136,6 @@ fun ApiServerSection(state: ApiServerUiState, actions: ApiServerActions) {
       )
     }
   }
-  Spacer(Modifier.height(24.dp))
 }
 
 /** Like [SwitchRow], but the whole row is the touch target and one TalkBack item. */
