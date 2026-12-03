@@ -68,7 +68,20 @@ class FrameAuditTest {
     val ROW = TextStyle(fontSize = 16.sp, lineHeight = 24.sp, lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None))
   }
 
-  private fun failure(block: () -> Unit): String = assertThrows(AssertionError::class.java) { block() }.message.orEmpty()
+  /** The message of the AssertionError [block] throws; fails, with [details], when it does not throw one. */
+  private fun failure(details: () -> String = { "" }, block: () -> Unit): String {
+    try {
+      block()
+    } catch (e: AssertionError) {
+      return e.message.orEmpty()
+    }
+    throw AssertionError("expected the audit to fail, but it passed. ${details()}")
+  }
+
+  private fun geometry(): String {
+    val cover = compose.onAllNodes(addButton, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+    return "lines: ${lines().joinToString("; ") { it.describe() }}; button: $cover"
+  }
 
   @Test
   fun anUnclippedFramePasses() {
@@ -118,7 +131,7 @@ class FrameAuditTest {
   @Test
   fun textUnderTheButtonFails() {
     textAndButton(Alignment.BottomEnd)
-    assertTrue(failure { compose.assertFrameIsClean("under the button", covering = addButton) }.contains("under the pinned control"))
+    assertTrue(failure(::geometry) { compose.assertFrameIsClean("under the button", covering = addButton) }.contains("under the pinned control"))
   }
 
   @Test

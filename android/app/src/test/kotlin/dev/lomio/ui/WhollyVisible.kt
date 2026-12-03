@@ -45,13 +45,9 @@ fun SemanticsNode.textLines(): List<TextLine> {
   val clip = boundsInRoot
   val origin = positionInRoot
   return (0 until layout.lineCount).map { i ->
-    val full =
-      Rect(
-        origin.x + layout.getLineLeft(i),
-        origin.y + layout.getLineTop(i),
-        origin.x + layout.getLineRight(i),
-        origin.y + layout.getLineBottom(i),
-      )
+    // Vertically the line's own box; horizontally the node's width (a centered line sits inside it,
+    // and a node clipped on a side shows as a cut either way).
+    val full = Rect(origin.x, origin.y + layout.getLineTop(i), origin.x + size.width, origin.y + layout.getLineBottom(i))
     val visible = full.intersect(clip)
     TextLine(
       node = this,
@@ -62,8 +58,9 @@ fun SemanticsNode.textLines(): List<TextLine> {
   }
 }
 
-private fun TextLine.describe(): String =
-  "\"$text\" laid out at y=${full.top}..${full.bottom}, ${shown?.let { "shown y=${it.top}..${it.bottom}" } ?: "not shown"}"
+fun TextLine.describe(): String =
+  "\"$text\" laid out at x=${full.left}..${full.right} y=${full.top}..${full.bottom}, " +
+    (shown?.let { "shown x=${it.left}..${it.right} y=${it.top}..${it.bottom}" } ?: "not shown")
 
 /**
  * The node is on screen and none of it is cut by a scroll edge or the window. A text is checked
@@ -102,12 +99,14 @@ fun ComposeContentTestRule.assertFrameIsClean(frame: String, covering: Semantics
       assertEquals("$frame: the pinned control must match exactly one node", 1, found.size)
       found.single()
     }
+  fun SemanticsNode.subtreeIds(): Set<Int> = setOf(id) + children.flatMap { it.subtreeIds() }
+  val coverIds = cover?.subtreeIds().orEmpty()
   val lines = onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes().flatMap { it.textLines() }
   assertTrue("$frame: no laid-out text on screen at all", lines.isNotEmpty())
   lines.forEach { line ->
     assertTrue("$frame: a line is cut by an edge: ${line.describe()}", line.hidden || line.whole)
     val shown = line.shown ?: return@forEach
-    if (cover != null && generateSequence(line.node) { it.parent }.none { it.id == cover.id }) {
+    if (cover != null && line.node.id !in coverIds) {
       assertFalse("$frame: ${line.describe()} is under the pinned control at y=${cover.boundsInRoot.top}..${cover.boundsInRoot.bottom}", shown.overlaps(cover.boundsInRoot))
     }
   }
