@@ -32,6 +32,15 @@ class BackStackTest {
   }
 
   @Test
+  fun backNeverPopsTheRootEvenWhenItArrivesTwice() {
+    val stack = mutableStateListOf(Screen.CHAT, Screen.MODELS)
+    stack.popScreen()
+    stack.popScreen()
+    stack.popScreen()
+    assertEquals(listOf(Screen.CHAT), stack.toList())
+  }
+
+  @Test
   fun emptyOrDamagedStackFallsBackToChat() {
     assertEquals(listOf(Screen.CHAT), backStackFromNames(emptyList()))
     assertEquals(listOf(Screen.CHAT), backStackFromNames(listOf("NOPE")))

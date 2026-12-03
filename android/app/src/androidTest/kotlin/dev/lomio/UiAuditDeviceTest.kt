@@ -961,9 +961,13 @@ class UiAuditDeviceTest {
    * answers "Wait", as `scripts/ci/emulator-e2e.sh` does between its steps.
    */
   private fun dismissAnrDialog() {
-    if (Regex("mCurrentFocus=.*Application Not Responding").containsMatchIn(E2eShots.shell("dumpsys window"))) {
-      E2eShots.shell("input keyevent KEYCODE_BACK")
-      SystemClock.sleep(1_000)
+    fun showing() = Regex("mCurrentFocus=.*Application Not Responding").containsMatchIn(E2eShots.shell("dumpsys window"))
+    if (!showing()) return
+    // One Back only, then wait until the dialog is really gone: a second Back would reach the app.
+    E2eShots.shell("input keyevent KEYCODE_BACK")
+    repeat(10) {
+      SystemClock.sleep(500)
+      if (!showing()) return
     }
   }
 

@@ -21,3 +21,12 @@ internal val BackStackSaver: Saver<SnapshotStateList<Screen>, ArrayList<String>>
     save = { ArrayList(backStackToNames(it)) },
     restore = { names -> mutableStateListOf<Screen>().apply { addAll(backStackFromNames(names)) } },
   )
+
+/**
+ * Leaves the screen on top, never the root: a Back that arrives twice (a double tap on a toolbar arrow
+ * is dispatched before the first pop has recomposed) must not empty the stack, whose top is read on
+ * every composition.
+ */
+internal fun MutableList<Screen>.popScreen() {
+  if (size > 1) removeAt(lastIndex)
+}

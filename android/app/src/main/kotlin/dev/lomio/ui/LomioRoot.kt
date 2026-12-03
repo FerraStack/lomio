@@ -140,7 +140,7 @@ fun LomioRoot(
   // Saved: a rotation or a font-size change must not throw the user back to the chat.
   val backStack = rememberSaveable(saver = BackStackSaver) { mutableStateListOf(Screen.CHAT) }
   var settingsModelId by rememberSaveable { mutableStateOf<String?>(null) }
-  val screen = backStack.last()
+  val screen = backStack.lastOrNull() ?: Screen.CHAT
   // The open Hugging Face repo and its search are saved here and reloaded after process death.
   val hfRoute = rememberHfRoute(modelsVm.browser, screen)
   val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -181,7 +181,7 @@ fun LomioRoot(
   BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
   BackHandler(enabled = !drawer.isOpen && backStack.size > 1) {
     if (screen == Screen.HF_SEARCH && hfRoute.back()) return@BackHandler
-    backStack.removeAt(backStack.lastIndex)
+    backStack.popScreen()
   }
 
   val onboardingVm: OnboardingViewModel = viewModel { OnboardingViewModel(container) }
@@ -381,7 +381,7 @@ fun LomioRoot(
           state = state,
           actions =
             SearchActions(
-              onBack = { backStack.removeAt(backStack.lastIndex) },
+              onBack = { backStack.popScreen() },
               onQuery = searchVm::setQuery,
               onOpen = { r ->
                 chatVm.openAt(r.conversationId, r.messageId)
@@ -428,7 +428,7 @@ fun LomioRoot(
           state = state,
           actions =
             hfRoute.actions(
-              onExit = { backStack.removeAt(backStack.lastIndex) },
+              onExit = { backStack.popScreen() },
               onDownload = {
                 askNotificationPermission()
                 modelsVm.download(it)
@@ -444,7 +444,7 @@ fun LomioRoot(
             state = state,
             actions =
               ModelSettingsActions(
-                onBack = { backStack.removeAt(backStack.lastIndex) },
+                onBack = { backStack.popScreen() },
                 onRename = vm::rename,
                 onSystemPrompt = { vm.setSystemPrompt(it) },
                 onGen = { vm.setGeneration(it) },
@@ -498,7 +498,7 @@ fun LomioRoot(
           state = state,
           actions =
             StorageActions(
-              onBack = { backStack.removeAt(backStack.lastIndex) },
+              onBack = { backStack.popScreen() },
               onDelete = storageVm::delete,
               onClearCache = { storageVm.clearCache() },
               onClearChatCaches = { storageVm.clearChatCaches() },
