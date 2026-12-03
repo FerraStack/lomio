@@ -21,6 +21,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -111,8 +112,11 @@ class ShareInEndToEndTest {
   private fun draftShown(text: String, substring: Boolean = false) =
     compose.onAllNodes(hasSetTextAction() and hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty()
 
+  /** The message field: the drawer's search box (off screen, but in the tree) is a text field too. */
+  private fun field() = compose.onNode(hasSetTextAction() and !hasTestTag("drawer_search_input"))
+
   private fun draftText(): String =
-    compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+    field().fetchSemanticsNode().config[SemanticsProperties.EditableText].text
 
   private fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
@@ -158,13 +162,13 @@ class ShareInEndToEndTest {
     start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$big'")
     compose.waitUntil(15_000) { draftShown("lorem ipsum", substring = true) }
     // The status is a line of its own above the draft, on the first screen: displayed, not just present.
-    compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag("share_truncated")).fetchSemanticsNodes().isNotEmpty() }
+    compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("share_truncated")).fetchSemanticsNodes().isNotEmpty() }
     val status = compose.onNodeWithTag("share_truncated")
     status.assertIsDisplayed()
     val window = compose.onRoot().fetchSemanticsNode().boundsInRoot
     val at = status.fetchSemanticsNode().boundsInRoot
     assertTrue("the status ($at) is outside the window ($window)", at.top >= window.top && at.bottom <= window.bottom && at.left >= window.left && at.right <= window.right)
-    assertTrue("the status ($at) sits below the message field", at.bottom <= compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot.top)
+    assertTrue("the status ($at) sits below the message field", at.bottom <= field().fetchSemanticsNode().boundsInRoot.top)
     // The text itself is cut and carries no marker.
     val text = draftText()
     assertTrue("the draft is far shorter than what was sent: ${text.length}", text.length < 6_100)
@@ -343,7 +347,7 @@ class ShareInEndToEndTest {
     compose.waitUntil(15_000) { draftShown(caption) && attachedImages() > 0 }
     compose.onNodeWithText("Translate").performClick()
     compose.waitUntil(5_000) { draftShown("Translate this.", substring = true) }
-    val field = compose.onNode(hasSetTextAction())
+    val field = field()
     field.performTextInputSelection(TextRange(draftText().length))
     field.performTextInput("\n\nmy own edit")
     compose.waitUntil(5_000) { draftShown("my own edit", substring = true) }
