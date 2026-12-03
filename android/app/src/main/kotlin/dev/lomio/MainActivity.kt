@@ -2,6 +2,7 @@ package dev.lomio
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,7 +11,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -54,6 +58,11 @@ class MainActivity : ComponentActivity() {
         onDispose {}
       }
       LomioTheme(themeMode = s.theme, dynamicColor = s.dynamicColor) {
+        // The window behind the system bars (a landscape side bar, the strip the content insets
+        // leave free) takes the app's background, not the system theme's: with the app theme opposite
+        // to the system's, dark glyphs on a dark window or the reverse made the Home button unreadable.
+        val windowBackground = MaterialTheme.colorScheme.background.toArgb()
+        SideEffect { window.setBackgroundDrawable(ColorDrawable(windowBackground)) }
         LomioRoot(container, settingsVm, launch = pending, onLaunchHandled = { launch.value = null })
       }
     }

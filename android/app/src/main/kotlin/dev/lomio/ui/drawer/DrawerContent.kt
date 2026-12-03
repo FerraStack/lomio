@@ -44,6 +44,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -107,7 +109,8 @@ fun DrawerContent(
   DrawerSheet {
     // While a query is typed the drawer is a search view: the field comes first and the hits
     // right below it, so the query and a selectable result stay visible together even when the
-    // IME leaves a short viewport (landscape). Clearing the query brings the navigation back.
+    // IME leaves a short viewport (landscape). The field's clear button (or opening a hit) brings
+    // the navigation back.
     val searching = query.isNotBlank()
     LazyColumn(Modifier.imePadding().padding(horizontal = 12.dp).testTag("drawer_viewport")) {
       if (!searching) {
@@ -138,11 +141,29 @@ fun DrawerContent(
             onValueChange = actions.onSearch,
             placeholder = { Text(stringResource(R.string.drawer_search_chats)) },
             leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            // The way out of the search view: an empty query brings the navigation back.
+            trailingIcon = {
+              if (query.isNotEmpty()) {
+                IconButton(onClick = { actions.onSearch("") }) { Icon(Icons.Outlined.Close, stringResource(R.string.search_clear)) }
+              }
+            },
             singleLine = true,
             shape = RoundedCornerShape(28.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) actions.onOpenSearch(query) }),
             modifier = Modifier.fillMaxWidth().testTag("drawer_search_input"),
+          )
+        }
+      }
+      // Right under the field, before any number of hits.
+      if (searching) {
+        item(key = "search-messages") {
+          NavigationDrawerItem(
+            label = { Text(stringResource(R.string.drawer_search_messages_for, query.trim()), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            icon = { Icon(Icons.AutoMirrored.Outlined.ManageSearch, null) },
+            selected = false,
+            onClick = { actions.onOpenSearch(query) },
+            modifier = Modifier.padding(top = 4.dp),
           )
         }
       }
@@ -169,20 +190,14 @@ fun DrawerContent(
             c,
             selected = c.id == currentChatId && current == Destination.CHAT,
             actions = actions,
+            // Opening a hit ends the search: the query would otherwise hide the navigation for good.
+            onOpen = {
+              if (searching) actions.onSearch("")
+              actions.onOpenChat(c.id)
+            },
             onRename = { renaming = c },
             onDelete = { deleting = c },
             onExport = { exporting = c },
-          )
-        }
-      }
-      if (searching) {
-        item(key = "search-messages") {
-          NavigationDrawerItem(
-            label = { Text(stringResource(R.string.drawer_search_messages_for, query.trim()), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            icon = { Icon(Icons.AutoMirrored.Outlined.ManageSearch, null) },
-            selected = false,
-            onClick = { actions.onOpenSearch(query) },
-            modifier = Modifier.padding(top = 8.dp),
           )
         }
       }
@@ -225,6 +240,7 @@ private fun HistoryRow(
   c: ConversationSummary,
   selected: Boolean,
   actions: DrawerActions,
+  onOpen: () -> Unit,
   onRename: () -> Unit,
   onDelete: () -> Unit,
   onExport: () -> Unit,
@@ -238,7 +254,7 @@ private fun HistoryRow(
         Modifier.fillMaxWidth()
           .clip(RoundedCornerShape(28.dp))
           .combinedClickable(
-            onClick = { actions.onOpenChat(c.id) },
+            onClick = onOpen,
             onLongClick = { menu = true },
             onLongClickLabel = stringResource(R.string.drawer_chat_options),
           ),

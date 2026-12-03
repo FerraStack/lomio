@@ -4,13 +4,24 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.SemanticsNodeInteractionCollection
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
@@ -28,6 +39,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.MessageStatus
+import dev.lomio.data.db.ModelEntity
+import dev.lomio.data.db.ModelSource
+import dev.lomio.data.db.ModelState
 import dev.lomio.data.settings.ThemeMode
 import dev.lomio.domain.UiMessage
 import dev.lomio.launch.LaunchIntents
@@ -105,12 +119,8 @@ class UiAuditDeviceTest {
     withDeviceControls {
       try {
         for (dark in listOf(false, true)) {
-          val theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT
           val suffix = if (dark) "dark" else "light"
-          runBlocking { c.settings.update { it.copy(theme = theme) } }
-          E2eShots.shell("cmd uimode night ${if (dark) "no" else "yes"}")
-          val opposite = if (dark) Configuration.UI_MODE_NIGHT_NO else Configuration.UI_MODE_NIGHT_YES
-          compose.waitUntil(10_000) { (compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == opposite }
+          useThemeAgainstSystem(dark)
           setNavigation(if (dark) "gestural" else "threebutton")
           rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
           openChat(history.id)
@@ -161,6 +171,177 @@ class UiAuditDeviceTest {
         }
       }
     }
+  }
+
+  /**
+   * Every navigation glyph (three buttons, or the gesture handle) keeps 3:1 against its bar on the
+   * saved frame, in portrait and landscape, with the app theme opposite to the system's in both
+   * directions and in both navigation modes. The landscape 3-button side bar is the case that
+   * used to fail: the window behind it followed the system theme, not the app's.
+   */
+  @Test
+  fun navigationGlyphsStayReadableForEveryThemeDirectionAndNavigationMode() {
+    val c = app.container
+    val previous = runBlocking { c.settings.current() }
+    runBlocking { c.settings.update { it.copy(onboardingDone = true, dynamicColor = false) } }
+    val initialNight = E2eShots.shell("cmd uimode night").trim().substringAfterLast(' ')
+    withDeviceControls {
+      try {
+        for (dark in listOf(false, true)) {
+          val suffix = if (dark) "dark" else "light"
+          useThemeAgainstSystem(dark)
+          for (navigation in listOf("threebutton", "gestural")) {
+            setNavigation(navigation)
+            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+            openSettings()
+            capture("e2e_audit_settings_${navigation}_$suffix")
+            rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+            openSettings()
+            capture("e2e_audit_settings_rotated_${navigation}_$suffix")
+          }
+        }
+      } finally {
+        if (initialNight in listOf("yes", "no", "auto")) E2eShots.shell("cmd uimode night $initialNight")
+        runBlocking {
+          c.settings.update { it.copy(theme = previous.theme, dynamicColor = previous.dynamicColor, onboardingDone = previous.onboardingDone) }
+        }
+      }
+    }
+  }
+
+  /**
+   * UI-02 on the real route: the four non-chat text-entry screens (message Search, Hugging Face
+   * search, Settings, Model settings) are opened in MainActivity, so the production `imePadding()`
+   * in LomioRoot is what keeps them clear of the real keyboard. A field is focused, the keyboard
+   * is shown, and the field must sit whole above it; the frame is saved for both themes.
+   */
+  @Test
+  fun everyNonChatTextEntryScreenKeepsItsFieldAboveTheRealKeyboard() {
+    val c = app.container
+    val previous = runBlocking { c.settings.current() }
+    val chat = runBlocking {
+      c.settings.update { it.copy(onboardingDone = true, dynamicColor = false) }
+      c.db.models().upsert(auditModel)
+      c.chats.create(modelId = null, title = "Keyboard check").also { c.chats.addMessage(it.id, MessageRole.USER, "Keyboard check message.") }
+    }
+    withDeviceControls {
+      try {
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+        for (dark in listOf(false, true)) {
+          val suffix = if (dark) "dark" else "light"
+          runBlocking { c.settings.update { it.copy(theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT) } }
+
+          // Hugging Face search (Models -> search icon).
+          showChatScreen(chat.id)
+          openDrawerDestination("Models")
+          compose.onNodeWithContentDescription("Search Hugging Face").performClick()
+          focusAndAssertAboveKeyboard("hf_search", suffix, scroll = false) { it.onFirst() }
+          // Model settings (Models -> tune button of the model card).
+          showChatScreen(chat.id)
+          openDrawerDestination("Models")
+          compose.onNodeWithContentDescription("Settings for ${auditModel.displayName}").performClick()
+          focusAndAssertAboveKeyboard("model_settings", suffix, scroll = true) { it.onLast() }
+          // Settings.
+          showChatScreen(chat.id)
+          openDrawerDestination("Settings")
+          waitForText("Show generation stats")
+          focusAndAssertAboveKeyboard("settings", suffix, scroll = true) { it.onLast() }
+          // Message search, reached through the drawer's search field.
+          showChatScreen(chat.id)
+          openDrawerDestination(null)
+          compose.onNodeWithTag("drawer_search_input").performTextReplacement("Keyboard")
+          compose.onNodeWithText("Search messages for", substring = true).performClick()
+          focusAndAssertAboveKeyboard("search", suffix, scroll = false) { it.onFirst() }
+        }
+      } finally {
+        showChatScreen(chat.id)
+        runBlocking {
+          c.chats.delete(chat.id)
+          c.db.models().delete(auditModel.id)
+          c.settings.update { it.copy(theme = previous.theme, dynamicColor = previous.dynamicColor, onboardingDone = previous.onboardingDone) }
+        }
+      }
+    }
+  }
+
+  private val auditModel =
+    ModelEntity(
+      id = "audit-model",
+      source = ModelSource.LOCAL,
+      displayName = "Audit model 1B",
+      filePath = "/data/local/tmp/none.gguf",
+      sizeBytes = 700_000_000,
+      state = ModelState.READY,
+      bytesDone = 700_000_000,
+      quant = "Q4_K_M",
+      createdAt = 1,
+    )
+
+  /** Back to the chat with the keyboard closed, whatever screen the previous step left. */
+  private fun showChatScreen(chatId: String) {
+    dismissIme()
+    openChat(chatId)
+    waitForText("Keyboard check message.")
+  }
+
+  /** Opens the drawer, leaves any search view and scrolls to [destination] (or to the search field when null), then taps it. */
+  private fun openDrawerDestination(destination: String?) {
+    compose.onNodeWithContentDescription("Open menu").performClick()
+    val drawer = compose.onNodeWithTag("drawer_viewport")
+    if (compose.onAllNodesWithContentDescription("Clear search").fetchSemanticsNodes().isNotEmpty()) {
+      compose.onNodeWithContentDescription("Clear search").performClick()
+    }
+    if (destination == null) {
+      drawer.performScrollToNode(hasTestTag("drawer_search_input"))
+    } else {
+      drawer.performScrollToNode(hasText(destination))
+      compose.onNodeWithText(destination).performClick()
+    }
+  }
+
+  private fun focusAndAssertAboveKeyboard(
+    screen: String,
+    suffix: String,
+    scroll: Boolean,
+    pick: (SemanticsNodeInteractionCollection) -> SemanticsNodeInteraction,
+  ) {
+    val fields = compose.onAllNodes(hasSetTextAction() and !hasAnyAncestor(hasTestTag("drawer_viewport")))
+    compose.waitUntil(10_000) { fields.fetchSemanticsNodes().isNotEmpty() }
+    val field = pick(fields)
+    if (scroll) field.performScrollTo()
+    field.performClick()
+    awaitIme(true)
+    if (scroll) field.performScrollTo()
+    val height = compose.runOnIdle { compose.activity.window.decorView.height }
+    val reached =
+      runCatching {
+        compose.waitUntil(5_000) {
+          val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
+          val b = field.fetchSemanticsNode().boundsInRoot
+          ime > 0 && b.top >= 0f && b.bottom <= height - ime + 1f
+        }
+      }.isSuccess
+    val b = field.fetchSemanticsNode().boundsInRoot
+    val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
+    capture("e2e_audit_${screen}_ime_$suffix", enforceContrast = false)
+    assertTrue("$screen: the focused field $b is under the keyboard (window height $height, keyboard $ime)", reached)
+  }
+
+  /** The app theme [dark]; the system theme is set to the opposite. */
+  private fun useThemeAgainstSystem(dark: Boolean) {
+    runBlocking { app.container.settings.update { it.copy(theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT) } }
+    E2eShots.shell("cmd uimode night ${if (dark) "no" else "yes"}")
+    val opposite = if (dark) Configuration.UI_MODE_NIGHT_NO else Configuration.UI_MODE_NIGHT_YES
+    compose.waitUntil(10_000) { (compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == opposite }
+  }
+
+  private fun openSettings() {
+    awaitStableActivity()
+    if (runCatching { compose.onNodeWithText("Show generation stats").isDisplayed() }.getOrDefault(false)) return
+    compose.onNodeWithContentDescription("Open menu").performClick()
+    compose.onNodeWithTag("drawer_viewport").performScrollToNode(hasText("Settings"))
+    compose.onNodeWithText("Settings").performClick()
+    waitForText("Show generation stats")
   }
 
   @Test
@@ -224,7 +405,12 @@ class UiAuditDeviceTest {
       controller.isAppearanceLightStatusBars = !dark
       controller.isAppearanceLightNavigationBars = !dark
       activity.setContent {
-        LomioTheme(themeMode = theme, dynamicColor = false) { ChatScreen(state(), ChatActions()) }
+        LomioTheme(themeMode = theme, dynamicColor = false) {
+          // As MainActivity does: the window behind the bars follows the app theme.
+          val background = MaterialTheme.colorScheme.background.toArgb()
+          SideEffect { activity.window.setBackgroundDrawable(ColorDrawable(background)) }
+          ChatScreen(state(), ChatActions())
+        }
       }
     }
     fixtureActivity = activity
@@ -270,18 +456,33 @@ class UiAuditDeviceTest {
   }
 
   /**
-   * Waits for the system to draw the navigation glyphs with 3:1 contrast against their bar (it
-   * repaints them a moment after the appearance flags change), then captures the frame. With
-   * [enforceContrast] false the ratio is only logged.
+   * Saves the frame and measures each navigation glyph on that saved file. The system repaints the
+   * glyphs a moment after the appearance flags change, so with [enforceContrast] it re-captures
+   * until every glyph (three buttons, or the gesture handle) has 3:1 against its bar, then fails
+   * with the per-glyph values. Without it (keyboard open) the ratios are only logged.
    */
   private fun capture(name: String, enforceContrast: Boolean = true) {
     val region = navigationRegion()
-    var last = 1.0
-    val reached =
-      runCatching { compose.waitUntil(15_000) { E2eShots.glyphContrast(region).also { last = it } >= 3.0 } }.isSuccess
-    Log.i("UiAuditDevice", "$name: navigation glyph contrast %.2f:1 in $region".format(last))
-    if (enforceContrast) assertTrue("$name: navigation glyph contrast is %.2f:1, below 3:1".format(last), reached)
-    E2eShots.capture(name)
+    val horizontal = insets().getInsets(WindowInsetsCompat.Type.navigationBars()).bottom > 0
+    val tappable = insets().getInsets(WindowInsetsCompat.Type.tappableElement())
+    val expected = if (tappable.left + tappable.right + tappable.bottom > 0) 3 else 1
+    var glyphs = emptyList<Double>()
+    fun ok() = glyphs.size >= expected && glyphs.all { it >= 3.0 }
+    if (enforceContrast) {
+      runCatching {
+        compose.waitUntil(15_000) {
+          glyphs = E2eShots.captureAndMeasure(name, region, horizontal)
+          ok()
+        }
+      }
+    } else {
+      glyphs = E2eShots.captureAndMeasure(name, region, horizontal)
+    }
+    val report = glyphs.joinToString { "%.2f".format(it) }
+    Log.i("UiAuditDevice", "$name: navigation glyph contrast [$report] (expected $expected glyphs) in $region")
+    if (enforceContrast) {
+      assertTrue("$name: navigation glyph contrast [$report]:1 for $expected expected glyphs, each needs 3:1", ok())
+    }
   }
 
   private fun openChat(id: String) {

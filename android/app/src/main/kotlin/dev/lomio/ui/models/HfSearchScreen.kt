@@ -56,7 +56,10 @@ data class HfUiState(
   val sort: HfSort = HfSort.TRENDING,
   val loading: Boolean = false,
   val results: List<HfModel> = emptyList(),
-  val error: String? = null,
+  /** The search failed; shown in the result list, never over an open repo. */
+  val searchError: String? = null,
+  /** The open repo's listing failed; shown in the repo pane only. */
+  val repoError: String? = null,
   /** Non-null when a repo is open. */
   val repo: String? = null,
   val files: List<HfFileRow> = emptyList(),
@@ -112,7 +115,7 @@ private fun SearchPane(state: HfUiState, actions: HfActions) {
   }
   when {
     state.loading -> Centered { CircularProgressIndicator() }
-    state.error != null -> Centered { Text(state.error, color = MaterialTheme.colorScheme.error) }
+    state.searchError != null -> Centered { Text(state.searchError, color = MaterialTheme.colorScheme.error) }
     else ->
       LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         items(state.results, key = { it.id }) { m ->
@@ -140,7 +143,7 @@ private fun SearchPane(state: HfUiState, actions: HfActions) {
 @Composable
 private fun RepoPane(state: HfUiState, actions: HfActions) {
   if (state.filesLoading) return Centered { CircularProgressIndicator() }
-  if (state.error != null) return Centered { Text(state.error, color = MaterialTheme.colorScheme.error) }
+  if (state.repoError != null) return Centered { Text(state.repoError, color = MaterialTheme.colorScheme.error) }
   LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
     item {
       Text(

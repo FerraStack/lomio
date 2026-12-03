@@ -53,10 +53,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -148,6 +151,10 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       actions.onMessageShown()
     }
   }
+  // The Add model button floats over the list: its measured height (it grows with large text and
+  // long translations) is reserved below the last card, so a row brought into view is never under it.
+  var fabHeightPx by remember { mutableIntStateOf(0) }
+  val fabHeight = with(LocalDensity.current) { fabHeightPx.toDp() }
   Scaffold(
     modifier = modifier,
     snackbarHost = { SnackbarHost(snackbar) },
@@ -162,7 +169,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       )
     },
     floatingActionButton = {
-      Column(horizontalAlignment = Alignment.End) {
+      Column(horizontalAlignment = Alignment.End, modifier = Modifier.onSizeChanged { fabHeightPx = it.height }) {
         DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
           DropdownMenuItem(
             text = { Text(stringResource(R.string.models_search_hf)) },
@@ -187,7 +194,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
     // Centered column on wide screens; the whole width still scrolls.
     val side = maxOf(16.dp, (maxWidth - WindowWidths.Readable) / 2)
     LazyColumn(
-      contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 96.dp),
+      contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = maxOf(96.dp, fabHeight + 32.dp)),
       verticalArrangement = Arrangement.spacedBy(12.dp),
       modifier = Modifier.fillMaxSize(),
     ) {

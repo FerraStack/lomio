@@ -209,7 +209,13 @@ fun ChatScreen(
 ) {
   var showPicker by rememberSaveable { mutableStateOf(false) }
   var showMenu by remember { mutableStateOf(false) }
-  var dialog by rememberSaveable { mutableStateOf<String?>(null) } // "rename" | "system" | "gen" | "context" | "export"
+  // "rename" | "system" | "gen" | "context" | "export", tied to the chat it was opened in: after a
+  // switch (drawer, shortcut) the dialog and its draft are gone, so Save can never reach another chat.
+  var dialogRaw by rememberSaveable { mutableStateOf<Pair<String?, String>?>(null) }
+  val dialog = dialogRaw?.takeIf { it.first == state.conversationId }?.second
+  LaunchedEffect(state.conversationId) {
+    if (dialogRaw != null && dialogRaw?.first != state.conversationId) dialogRaw = null
+  }
   var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
   var deleteTitle by rememberSaveable { mutableStateOf("") }
   LaunchedEffect(state.conversationId) {
@@ -225,7 +231,12 @@ fun ChatScreen(
       input = ""
     }
   }
-  var deleting by remember { mutableStateOf<UiMessage?>(null) }
+  // Same for the message-delete dialog: it names a message of the chat it was opened in.
+  var deletingRaw by remember { mutableStateOf<Pair<String?, UiMessage>?>(null) }
+  val deleting = deletingRaw?.takeIf { it.first == state.conversationId }?.second
+  LaunchedEffect(state.conversationId) {
+    if (deletingRaw != null && deletingRaw?.first != state.conversationId) deletingRaw = null
+  }
   val snackbar = remember { SnackbarHostState() }
   // System Photo Picker: no storage permission; we copy what the user picks.
   val pickImages =
@@ -276,25 +287,25 @@ fun ChatScreen(
           }
         },
         actions = {
-          state.contextUsage?.takeIf { it.nearlyFull }?.let { usage -> ContextMeter(usage) { dialog = "context" } }
+          state.contextUsage?.takeIf { it.nearlyFull }?.let { usage -> ContextMeter(usage) { dialogRaw = state.conversationId to "context" } }
           Box {
             IconButton(onClick = { showMenu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.action_more)) }
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-              DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_gen)) }, onClick = { showMenu = false; dialog = "gen" })
+              DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_gen)) }, onClick = { showMenu = false; dialogRaw = state.conversationId to "gen" })
               val canSummarize =
                 !state.isGenerating && state.modelStatus == ModelStatus.LOADED && state.messages.any { it.role == MessageRole.ASSISTANT }
               DropdownMenuItem(
                 text = { Text(stringResource(R.string.chat_menu_summarize)) },
                 enabled = canSummarize,
-                onClick = { showMenu = false; dialog = "context" },
+                onClick = { showMenu = false; dialogRaw = state.conversationId to "context" },
               )
-              DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_system_prompt)) }, onClick = { showMenu = false; dialog = "system" })
+              DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_system_prompt)) }, onClick = { showMenu = false; dialogRaw = state.conversationId to "system" })
               if (state.modelStatus == ModelStatus.LOADED) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_model_settings)) }, onClick = { showMenu = false; actions.onOpenModelSettings() })
               }
-              DropdownMenuItem(text = { Text(stringResource(R.string.action_rename)) }, onClick = { showMenu = false; dialog = "rename" })
+              DropdownMenuItem(text = { Text(stringResource(R.string.action_rename)) }, onClick = { showMenu = false; dialogRaw = state.conversationId to "rename" })
               if (state.conversationId != null) {
-                DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_export)) }, onClick = { showMenu = false; dialog = "export" })
+                DropdownMenuItem(text = { Text(stringResource(R.string.chat_menu_export)) }, onClick = { showMenu = false; dialogRaw = state.conversationId to "export" })
               }
               DropdownMenuItem(text = { Text(stringResource(R.string.chat_new)) }, onClick = { showMenu = false; actions.onNewChat() })
               state.conversationId?.let { id ->
@@ -384,7 +395,7 @@ fun ChatScreen(
                 editingRaw = state.conversationId?.let { it to m.id }
                 input = m.content
               },
-              onDelete = { deleting = it },
+              onDelete = { deletingRaw = state.conversationId to it },
               scrollToId = state.scrollToMessageId,
             )
         }
@@ -395,7 +406,7 @@ fun ChatScreen(
   deleting?.let { m ->
     val user = m.role == MessageRole.USER
     AlertDialog(
-      onDismissRequest = { deleting = null },
+      onDismissRequest = { deletingRaw = null },
       title = { Text(stringResource(if (user) R.string.chat_delete_message_title else R.string.chat_delete_reply_title)) },
       text = {
         Text(
@@ -407,11 +418,11 @@ fun ChatScreen(
         )
       },
       confirmButton = {
-        TextButton(onClick = { deleting = null; actions.onDeleteMessage(m.id) }) {
+        TextButton(onClick = { deletingRaw = null; actions.onDeleteMessage(m.id) }) {
           Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
         }
       },
-      dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.action_cancel)) } },
+      dismissButton = { TextButton(onClick = { deletingRaw = null }) { Text(stringResource(R.string.action_cancel)) } },
     )
   }
 
@@ -449,32 +460,32 @@ fun ChatScreen(
         onChange = actions.onSetGeneration,
         onSaveAsModelDefault = {
           actions.onSaveGenerationAsModelDefault()
-          dialog = null
+          dialogRaw = null
         },
-        onDismiss = { dialog = null },
+        onDismiss = { dialogRaw = null },
       )
     "export" ->
       ExportFormatDialog(
         stringResource(R.string.chat_menu_export),
         onPick = {
-          dialog = null
+          dialogRaw = null
           actions.onExport(it)
         },
-        onDismiss = { dialog = null },
+        onDismiss = { dialogRaw = null },
       )
     "context" ->
       SummarizeDialog(
         usage = state.contextUsage,
         onConfirm = {
-          dialog = null
+          dialogRaw = null
           actions.onSummarize()
         },
-        onDismiss = { dialog = null },
+        onDismiss = { dialogRaw = null },
       )
     "rename" ->
-      TextInputDialog(stringResource(R.string.chat_rename_title), chatTitle(state.title), singleLine = true, onDismiss = { dialog = null }) {
+      TextInputDialog(stringResource(R.string.chat_rename_title), chatTitle(state.title), singleLine = true, onDismiss = { dialogRaw = null }) {
         actions.onRename(it)
-        dialog = null
+        dialogRaw = null
       }
     "system" ->
       TextInputDialog(
@@ -482,10 +493,10 @@ fun ChatScreen(
         state.systemPrompt.orEmpty(),
         singleLine = false,
         hint = stringResource(R.string.chat_system_prompt_hint),
-        onDismiss = { dialog = null },
+        onDismiss = { dialogRaw = null },
       ) {
         actions.onSetSystemPrompt(it)
-        dialog = null
+        dialogRaw = null
       }
   }
 }

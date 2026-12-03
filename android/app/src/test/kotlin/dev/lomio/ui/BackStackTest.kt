@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.saveable.SaverScope
 import org.junit.Assert.assertEquals
 import dev.lomio.data.hf.HfModel
+import dev.lomio.data.hf.HfSort
 import dev.lomio.ui.models.HfUiState
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -46,12 +47,25 @@ class BackStackTest {
 
   @Test
   fun restoredRepoRouteReloadsItsRepo() {
-    assertEquals(HfRestore.Repo("a/b"), hfRestorePlan(Screen.HF_SEARCH, HfUiState(), "a/b"))
+    assertEquals(HfRestore.Repo("a/b", "", HfSort.TRENDING), hfRestorePlan(Screen.HF_SEARCH, HfUiState(), "a/b"))
+  }
+
+  /** A non-default search survives with the repo: Back from the restored repo must show it. */
+  @Test
+  fun restoredRepoRouteKeepsTheNonDefaultSearch() {
+    assertEquals(
+      HfRestore.Repo("a/b", "qwen coder", HfSort.DOWNLOADS),
+      hfRestorePlan(Screen.HF_SEARCH, HfUiState(), "a/b", "qwen coder", HfSort.DOWNLOADS),
+    )
+    assertEquals(
+      HfRestore.Search("qwen coder", HfSort.LIKES),
+      hfRestorePlan(Screen.HF_SEARCH, HfUiState(), null, "qwen coder", HfSort.LIKES),
+    )
   }
 
   @Test
   fun restoredSearchRouteWithoutRepoReloadsSearch() {
-    assertEquals(HfRestore.Search, hfRestorePlan(Screen.HF_SEARCH, HfUiState(), null))
+    assertEquals(HfRestore.Search("", HfSort.TRENDING), hfRestorePlan(Screen.HF_SEARCH, HfUiState(), null))
   }
 
   @Test

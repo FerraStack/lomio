@@ -53,6 +53,7 @@ import dev.lomio.ui.drawer.Destination
 import dev.lomio.ui.drawer.DrawerActions
 import dev.lomio.ui.drawer.DrawerContent
 import dev.lomio.ui.models.HfActions
+import dev.lomio.data.hf.HfSort
 import dev.lomio.ui.models.HfSearchScreen
 import dev.lomio.ui.models.HfUiState
 import dev.lomio.ui.models.ModelsActions
@@ -91,21 +92,31 @@ private fun Screen.destination() =
     Screen.STORAGE -> Destination.MODELS
   }
 
-/** What a restored Hugging Face route must reload because its view model came back empty. */
+/**
+ * What a restored Hugging Face route must reload because its view model came back empty. The
+ * search the user had typed (query and sort) comes back with it, so Back from a restored repo
+ * lands on the same list and not on the default Trending one.
+ */
 internal sealed interface HfRestore {
   data object None : HfRestore
 
-  data object Search : HfRestore
+  data class Search(val query: String, val sort: HfSort) : HfRestore
 
-  data class Repo(val repo: String) : HfRestore
+  data class Repo(val repo: String, val query: String, val sort: HfSort) : HfRestore
 }
 
-internal fun hfRestorePlan(screen: Screen, state: HfUiState, savedRepo: String?): HfRestore =
+internal fun hfRestorePlan(
+  screen: Screen,
+  state: HfUiState,
+  savedRepo: String?,
+  savedQuery: String = "",
+  savedSort: HfSort = HfSort.TRENDING,
+): HfRestore =
   when {
     screen != Screen.HF_SEARCH -> HfRestore.None
     state.repo != null || state.results.isNotEmpty() -> HfRestore.None
-    savedRepo != null -> HfRestore.Repo(savedRepo)
-    else -> HfRestore.Search
+    savedRepo != null -> HfRestore.Repo(savedRepo, savedQuery, savedSort)
+    else -> HfRestore.Search(savedQuery, savedSort)
   }
 
 @Composable
@@ -128,6 +139,9 @@ fun LomioRoot(
   var settingsModelId by rememberSaveable { mutableStateOf<String?>(null) }
   // The open Hugging Face repo, kept so a restored screen can load it again after process death.
   var hfRepo by rememberSaveable { mutableStateOf<String?>(null) }
+  // ...and the search it came from (the sort as its enum name).
+  var hfQuery by rememberSaveable { mutableStateOf("") }
+  var hfSortName by rememberSaveable { mutableStateOf(HfSort.TRENDING.name) }
   val screen = backStack.last()
   val drawer = rememberDrawerState(DrawerValue.Closed)
   val scope = rememberCoroutineScope()
@@ -159,9 +173,16 @@ fun LomioRoot(
   }
   // After process death the restored Hugging Face route has an empty view model: reload it.
   LaunchedEffect(Unit) {
-    when (val plan = hfRestorePlan(screen, modelsVm.hf.value, hfRepo)) {
-      is HfRestore.Repo -> openRepo(plan.repo)
-      HfRestore.Search -> modelsVm.startSearch()
+    val sort = HfSort.entries.firstOrNull { it.name == hfSortName } ?: HfSort.TRENDING
+    when (val plan = hfRestorePlan(screen, modelsVm.hf.value, hfRepo, hfQuery, sort)) {
+      is HfRestore.Repo -> {
+        modelsVm.restoreSearch(plan.query, plan.sort)
+        openRepo(plan.repo)
+      }
+      is HfRestore.Search -> {
+        modelsVm.restoreSearch(plan.query, plan.sort)
+        modelsVm.startSearch()
+      }
       HfRestore.None -> Unit
     }
   }
@@ -431,8 +452,8 @@ fun LomioRoot(
           actions =
             HfActions(
               onBack = { if (!hfBack()) backStack.removeAt(backStack.lastIndex) },
-              onQuery = modelsVm::setQuery,
-              onSort = modelsVm::setSort,
+              onQuery = { hfQuery = it; modelsVm.setQuery(it) },
+              onSort = { hfSortName = it.name; modelsVm.setSort(it) },
               onOpenRepo = ::openRepo,
               onDownload = {
                 askNotificationPermission()

@@ -63,6 +63,7 @@ import dev.lomio.ui.bench.BenchProfile
 import dev.lomio.ui.bench.BenchUiState
 import dev.lomio.ui.bench.BenchmarkScreen
 import dev.lomio.ui.chat.COMPOSER_KEYBOARD_OPTIONS
+import dev.lomio.ui.components.LocalPermanentDrawer
 import dev.lomio.ui.drawer.Destination
 import dev.lomio.ui.drawer.DrawerActions
 import dev.lomio.ui.drawer.DrawerContent
@@ -233,6 +234,65 @@ class UiAuditTest {
     assertTrue("a stale edit was submitted into the other chat: $edits", edits.isEmpty())
     assertEquals(listOf("A new question"), sends)
   }
+
+  private fun switchToChatTwo(selected: androidx.compose.runtime.MutableState<ChatUiState>) {
+    compose.runOnIdle {
+      selected.value =
+        selected.value.copy(conversationId = "c2", title = "Planning the trip", messages = listOf(UiMessage("b1", MessageRole.USER, "Plan the orchard")))
+    }
+    compose.waitForIdle()
+  }
+
+  // The message-delete dialog names a message of the chat it was opened in. A shortcut switch must
+  // close it; confirming afterwards must not reach the other chat. Same chat: Delete still works.
+  @Test
+  fun messageDeleteDialogClosesOnChatSwitchAndStillDeletesInItsChat() {
+    val selected = mutableStateOf(chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply))
+    val deleted = mutableListOf<String>()
+    setContent(dark = false) { ChatScreen(selected.value, ChatActions(onDeleteMessage = { deleted += it })) }
+    fun openMessageDelete() {
+      compose.onNodeWithText("Plan the garden beds").performTouchInput { longClick() }
+      compose.onNodeWithText("Delete").performClick()
+      compose.onNodeWithText("Delete message?").assertIsDisplayed()
+    }
+    openMessageDelete()
+    switchToChatTwo(selected)
+    compose.onNodeWithText("Delete message?").assertDoesNotExist()
+    assertTrue("nothing may be deleted by a dialog of another chat: $deleted", deleted.isEmpty())
+    // Back in the original chat the dialog stays closed, and a new one still deletes its message.
+    compose.runOnIdle { selected.value = chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply) }
+    compose.waitForIdle()
+    compose.onNodeWithText("Delete message?").assertDoesNotExist()
+    openMessageDelete()
+    compose.onAllNodesWithText("Delete").onLast().performClick()
+    compose.waitForIdle()
+    assertEquals(listOf("q1"), deleted)
+  }
+
+  // System prompt and Rename dialogs keep a draft; saving after a switch wrote it into the other chat.
+  private fun textDialogClosesOnSwitch(menuItem: String, dialogTitle: String) {
+    val selected = mutableStateOf(chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply))
+    val renames = mutableListOf<String>()
+    val prompts = mutableListOf<String>()
+    setContent(dark = false) {
+      ChatScreen(selected.value, ChatActions(onRename = { renames += it }, onSetSystemPrompt = { prompts += it }))
+    }
+    compose.onNodeWithContentDescription("More").performClick()
+    compose.onNodeWithText(menuItem, substring = true).performClick()
+    compose.onNodeWithText(dialogTitle).assertIsDisplayed()
+    switchToChatTwo(selected)
+    compose.onNodeWithText(dialogTitle).assertDoesNotExist()
+    compose.onNodeWithText("Save").assertDoesNotExist()
+    assertTrue("a draft from the other chat was saved: $renames $prompts", renames.isEmpty() && prompts.isEmpty())
+    // Switching back must not resurrect the stale dialog either.
+    compose.runOnIdle { selected.value = chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply) }
+    compose.waitForIdle()
+    compose.onNodeWithText(dialogTitle).assertDoesNotExist()
+  }
+
+  @Test fun renameDialogClosesOnChatSwitch() = textDialogClosesOnSwitch("Rename", "Rename chat")
+
+  @Test fun systemPromptDialogClosesOnChatSwitch() = textDialogClosesOnSwitch("System prompt", "System prompt (this chat)")
 
   @Test fun deleteChatAsksFirstLight() = deleteChat(dark = false)
 
@@ -548,10 +608,10 @@ class UiAuditTest {
     }
     compose.onNodeWithText(pausedLabel, substring = true).assertIsDisplayed()
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_paused_large_font_${suffix(dark)}.png")
-    // Scroll to the very end: the status and both actions of the last card must be whole and
-    // above the Add model button (the list keeps room for it below the last card).
+    // Bring the queued row into view the way assistive technology and focus do (no extra swipes):
+    // its status and both actions must be whole and above the Add model button, which reserves its
+    // own measured height below the last card.
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(queuedLabel))
-    compose.onNode(hasScrollAction()).performTouchInput { repeat(3) { swipeUp() } }
     compose.waitForIdle()
     val rootHeight = compose.onRoot().fetchSemanticsNode().boundsInRoot.height
     val status = compose.onNodeWithText(queuedLabel).fetchSemanticsNode().boundsInRoot
@@ -605,6 +665,68 @@ class UiAuditTest {
 
   @Test @Config(qualifiers = "en-w800dp-h240dp")
   fun drawerSearchKeepsQueryAndHitTogetherDark() = drawerSearch(dark = true)
+
+  // UI-26 follow-up: really type a query, find message search right under the field, leave the
+  // search view with the clear button, and open a hit; the navigation must be back each time.
+  private fun drawerSearchTypedExitAndSelect(dark: Boolean, permanent: Boolean) {
+    val query = mutableStateOf("")
+    val opened = mutableListOf<String>()
+    setContent(dark) {
+      val drawer: @Composable () -> Unit = {
+        DrawerContent(
+          Destination.CHAT,
+          null,
+          query.value,
+          listOf(HistoryBucket.TODAY to listOf(orchard)),
+          DrawerActions(onSearch = { query.value = it }, onOpenChat = { opened += it }),
+        )
+      }
+      if (permanent) CompositionLocalProvider(LocalPermanentDrawer provides true) { drawer() } else drawer()
+    }
+    val field = compose.onNodeWithTag("drawer_search_input")
+    compose.onNodeWithText("Settings").assertExists()
+    compose.onNodeWithContentDescription("Clear search").assertDoesNotExist()
+
+    field.performTextInput("Orchard")
+    compose.waitForIdle()
+    compose.onNodeWithText("Settings").assertDoesNotExist()
+    val messages = compose.onNodeWithText("Search messages for", substring = true)
+    val hit = compose.onNodeWithText("Orchard notes")
+    for ((what, node) in listOf("query field" to field, "message search" to messages, "first hit" to hit)) assertWhole(what, node)
+    val f = field.fetchSemanticsNode().boundsInRoot
+    val m = messages.fetchSemanticsNode().boundsInRoot
+    val h = hit.fetchSemanticsNode().boundsInRoot
+    assertTrue("message search sits right under the field, above the hits: $f $m $h", m.top >= f.bottom && m.bottom <= h.top)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/drawer_search_typed_${if (permanent) "permanent_" else ""}${suffix(dark)}.png")
+
+    // Exit: the clear button empties the query and brings every destination back.
+    compose.onNodeWithContentDescription("Clear search").performClick()
+    compose.waitForIdle()
+    assertEquals("", query.value)
+    compose.onNodeWithText("New chat").assertExists()
+    compose.onNodeWithText("Settings").assertExists()
+
+    // Select: opening a hit ends the search too.
+    field.performTextInput("Orchard")
+    compose.waitForIdle()
+    hit.performClick()
+    compose.waitForIdle()
+    assertEquals(listOf("o1"), opened)
+    assertEquals("", query.value)
+    compose.onNodeWithText("Settings").assertExists()
+  }
+
+  @Test @Config(qualifiers = "en-w640dp-h240dp")
+  fun drawerSearchTypedExitAndSelectOnAShortPhoneLight() = drawerSearchTypedExitAndSelect(dark = false, permanent = false)
+
+  @Test @Config(qualifiers = "en-w640dp-h240dp")
+  fun drawerSearchTypedExitAndSelectOnAShortPhoneDark() = drawerSearchTypedExitAndSelect(dark = true, permanent = false)
+
+  @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+  fun drawerSearchTypedExitAndSelectOnATabletLight() = drawerSearchTypedExitAndSelect(dark = false, permanent = true)
+
+  @Test @Config(qualifiers = RobolectricDeviceQualifiers.MediumTablet)
+  fun drawerSearchTypedExitAndSelectOnATabletDark() = drawerSearchTypedExitAndSelect(dark = true, permanent = true)
 
   @Test
   fun drawerNavigationReturnsWhenTheQueryIsCleared() {

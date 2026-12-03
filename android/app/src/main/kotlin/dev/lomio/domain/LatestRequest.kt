@@ -1,1 +1,22 @@
-[?1049h[22;0;0t[1;24r(B[m[4l[?7h[?25l[H[2JКожні 1,0 с: awk '{printf "%.1f Вт\n", $… cboyxd: чт, 03-гру-2026 01:07:02 +0200[2;68Hin 0,077s (0)[2;80H[3d0.0 Вт[4d[24;1H[?12l[?25h[?1049l[23;0;0t[?1l>
+package dev.lomio.domain
+
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Guard for "only the newest request may write its answer".
+ *
+ * [start] hands out a token and invalidates every earlier one; [cancel] invalidates all of them
+ * without starting a new request (the user left the surface). A coroutine checks [isCurrent] with
+ * its own token after each suspension, right before it writes into shared state.
+ */
+class LatestRequest {
+  private val latest = AtomicLong(0)
+
+  fun start(): Long = latest.incrementAndGet()
+
+  fun cancel() {
+    latest.incrementAndGet()
+  }
+
+  fun isCurrent(token: Long): Boolean = latest.get() == token
+}
