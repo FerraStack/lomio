@@ -10,6 +10,9 @@ import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.GenerationSettings
 
 import android.net.Uri
+import android.os.Bundle
+import androidx.lifecycle.SavedStateHandle
+import androidx.savedstate.SavedStateRegistry
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.AppContainer
@@ -29,21 +32,38 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import dev.lomio.data.ImageRejected
 import dev.lomio.R
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ChatViewModel(private val c: AppContainer) : ViewModel() {
+class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = SavedStateHandle()) : ViewModel() {
   private val conversationId = MutableStateFlow<String?>(null)
   private val thinking = MutableStateFlow(true)
   private val localError = MutableStateFlow<String?>(null)
   private val scrollTarget = MutableStateFlow<String?>(null)
   private val loadError = MutableStateFlow<String?>(null)
   private val dismissedFailure = MutableStateFlow<EngineState.Failed?>(null)
-  /** Images picked for the next message (attachment file names). */
-  private val pending = MutableStateFlow<List<String>>(emptyList())
+
+  /**
+   * The one owner of the unsent extras: text another app shared (never sent by itself) and the
+   * images picked for the next message. Saved with [handle], so it survives process death.
+   */
+  private val draft = Draft(handle.get<Bundle>(DRAFT_KEY), AppDraftFiles(c)) { localError.value = it }
+
+  init {
+    handle.setSavedStateProvider(
+      DRAFT_KEY,
+      object : SavedStateRegistry.SavedStateProvider {
+        override fun saveState(): Bundle = draft.save()
+      },
+    )
+  }
+
   private val local =
-    combine(thinking, localError, loadError, dismissedFailure, pending) { think, err, loadErr, dismissed, images ->
+    combine(thinking, localError, loadError, dismissedFailure, draft.images) { think, err, loadErr, dismissed, images ->
       Local(think, err, loadErr, dismissed, images)
     }
 
@@ -132,11 +152,37 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
         )
       }
       .combine(scrollTarget) { s, target -> s.copy(scrollToMessageId = target) }
+      .combine(draft.shared) { s, shared -> s.copy(sharedDraft = shared) }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
   fun open(id: String?) {
+    select(id)
+    // A draft belongs to the new chat it was made for: opening any chat ends it, and an image
+    // still being copied for it is dropped when it finishes.
+    draft.clear()
+  }
+
+  private fun select(id: String?) {
     conversationId.value = id
     scrollTarget.value = null
+  }
+
+  /**
+   * Content shared from another app: [text] becomes a draft of its own and [image] is attached to
+   * the next message. An image-only share gets its draft (empty text, instruction chips) once the
+   * image has landed; a refused image leaves none. Nothing is sent.
+   */
+  fun receiveShare(text: String?, truncated: Boolean, image: Uri?) {
+    // A new chat holding the share, in one step: no frame shows the new chat empty first.
+    select(null)
+    when {
+      !text.isNullOrEmpty() -> {
+        draft.startShared(SharedDraft(text, truncated))
+        if (image != null) viewModelScope.launch { draft.attach(listOf(image), checkType = true) }
+      }
+      image != null -> viewModelScope.launch { draft.startSharedImage(image) }
+      else -> draft.clear()
+    }
   }
 
   /** Opens a chat on the branch that contains [messageId] and scrolls to it. */
@@ -158,25 +204,19 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
 
   fun send(text: String) {
     // Cheap synchronous checks first so a double tap can't create a second, empty chat.
-    val images = pending.value
+    val images = draft.images.value
     if ((text.isBlank() && images.isEmpty()) || c.chatService.isBusy) return
-    pending.value = emptyList()
+    // The draft is sent: it ends here, and an image still being copied for it is dropped.
+    draft.clear()
     viewModelScope.launch { c.chatService.send(ensureConversation(), text, thinking.value, images) }
   }
 
   /** Copies picked images into app storage and adds them to the next message. */
-  fun attach(uris: List<Uri>) =
-    viewModelScope.launch {
-      for (uri in uris.take((MAX_ATTACHMENTS - pending.value.size).coerceAtLeast(0))) {
-        runCatching { c.attachments.import(c.appContext.contentResolver, uri) }
-          .onSuccess { name -> pending.value = (pending.value + name).take(MAX_ATTACHMENTS) }
-          .onFailure { localError.value = it.message ?: c.text.getString(R.string.err_attach_image) }
-      }
-    }
+  fun attach(uris: List<Uri>) = viewModelScope.launch { draft.attach(uris) }
 
   /** @param path absolute path as shown in [ChatUiState.attachments]. */
   fun removeAttachment(path: String) {
-    pending.value = pending.value.filter { c.chats.attachmentPath(it) != path }
+    draft.images.value.firstOrNull { c.chats.attachmentPath(it) == path }?.let(draft::remove)
   }
 
   fun edit(messageId: String, text: String) {
@@ -281,7 +321,8 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
   )
 
   companion object {
-    const val MAX_ATTACHMENTS = 4
+    /** The [SavedStateHandle] key the draft is saved under. */
+    private const val DRAFT_KEY = "draft"
   }
 
   private data class ModelBits(
@@ -293,4 +334,23 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
     val gpuNotice: String?,
     val exitNotice: ExitNotice?,
   )
+}
+
+/** [DraftFiles] on the app's attachment store and its words. */
+private class AppDraftFiles(private val c: AppContainer) : DraftFiles {
+  override suspend fun import(uri: Uri): String = c.attachments.import(c.appContext.contentResolver, uri)
+
+  override suspend fun typeOf(uri: Uri): String? =
+    withContext(Dispatchers.IO) { c.appContext.contentResolver.getType(uri) }
+
+  override fun discard(name: String) = c.attachments.delete(name)
+
+  override fun notAnImage(): String = c.text.getString(R.string.err_share_not_image)
+
+  override fun couldntAttach(cause: Exception): String =
+    when (cause) {
+      is ImageRejected.TooBig -> c.text.getString(R.string.err_image_too_big, cause.limit / (1024 * 1024))
+      is ImageRejected.TooLarge -> c.text.getString(R.string.err_image_too_large)
+      else -> cause.message ?: c.text.getString(R.string.err_attach_image)
+    }
 }

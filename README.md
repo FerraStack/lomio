@@ -29,6 +29,14 @@ personas ("Pals"), the marketplace, voice and other extras.
 - Chat: streaming Markdown with highlighted code blocks and a Copy button, a collapsible
   reasoning block for thinking models, Stop, Regenerate, edit-and-resend, and per-chat system
   prompts.
+- Share into Lomio: share text, a link or one image from any app, or select text and choose
+  *Ask Lomio*. A new chat opens with it as a draft (never sent for you) and Summarize /
+  Translate / Explain chips; with no model yet, the draft waits while you pick one (it also
+  survives first-run onboarding, a rotation and the system recreating the app). Each share is a
+  draft of its own, and opening an existing chat shows none of it. Shared text is untrusted:
+  control characters are dropped, it's cut to about 6 KB (about 2,400 tokens) with a status line
+  above the draft, and only `content://` images are accepted, copied only if the provider says the
+  file is an image, at most 25 MB of encoded data and 16,384 px a side.
 - History: a drawer with date-grouped chats, full-text search, pin, rename and delete.
 - Export chats as Markdown (readable) or JSON (everything, importable) through the system file
   picker, per chat or all at once; import JSON exports.
@@ -249,6 +257,15 @@ ccache.
    - runs `ShortcutsEndToEndTest`: the latest-chat shortcut opens that chat, and the Quick
      Settings tile (added and clicked with `cmd statusbar`) opens a new chat with the message
      field focused
+   - runs `ShareInEndToEndTest`: fires `am start -W -a android.intent.action.SEND` and
+     `PROCESS_TEXT` (each start must exit 0 with "Status: ok", stderr included) and checks the
+     text lands as an unsent draft with the chips; an oversized text is cut with a status line
+     on the first screen; a shared image is attached, a fake one and an over-sized one are
+     refused and leave no copy; intents sent straight at the activity with the wrong type, a
+     `file://` or `http://` image, or wrongly typed extras change nothing (a valid share sent
+     after them marks the end); the share survives first-run onboarding, a rotation and a
+     recreation from saved state (from the chat and from the Models screen), and a fresh share
+     afterwards still replaces it
    - runs `SplitModelTest`, over the network: downloads llama.cpp's own 3-part split test model
      (stories15M Q8_0, 26 MB, pinned commit) through the real download job, checks it's one
      model on Storage and in the list, loads it through the first part and gets a reply

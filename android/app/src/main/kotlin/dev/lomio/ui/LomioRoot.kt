@@ -36,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.lomio.AppContainer
@@ -130,7 +131,7 @@ fun LomioRoot(
   launch: LaunchAction? = null,
   onLaunchHandled: () -> Unit = {},
 ) {
-  val chatVm: ChatViewModel = viewModel { ChatViewModel(container) }
+  val chatVm: ChatViewModel = viewModel { ChatViewModel(container, createSavedStateHandle()) }
   val modelsVm: ModelsViewModel = viewModel { ModelsViewModel(container.modelsDeps) }
   val drawerVm: DrawerViewModel = viewModel { DrawerViewModel(container) }
   val benchVm: BenchViewModel = viewModel { BenchViewModel(container) }
@@ -166,7 +167,9 @@ fun LomioRoot(
   LaunchedEffect(launch) {
     when (launch) {
       is LaunchAction.NewChat -> {
-        chatVm.open(null)
+        // From another app: a new chat with a draft in the message field, never sent from here.
+        val shared = launch.shared
+        if (shared != null) chatVm.receiveShare(shared.text, shared.truncated, shared.image) else chatVm.open(null)
         if (launch.ask) focusComposer++
       }
       // A pinned shortcut can outlive its chat: fall back to a new one.
@@ -258,7 +261,9 @@ fun LomioRoot(
   val s0 = settings
   if (s0 != null && !s0.onboardingDone && allModels != null && (allModels!!.isEmpty() || onboardingStarted)) {
     val state by onboardingVm.state.collectAsStateWithLifecycle()
-    val done = { chatVm.open(null); navigate(Screen.CHAT) }
+    // Onboarding ends on the chat as it is: a share that opened the app before it (its draft is in
+    // the chat view model) must still be there, once, so this never opens another chat.
+    val done = { navigate(Screen.CHAT) }
     if (state.step != OnboardingStep.WELCOME) BackHandler { onboardingVm.back() }
     OnboardingScreen(
       state = state,
