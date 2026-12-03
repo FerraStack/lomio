@@ -97,27 +97,38 @@ fun HfSearchScreen(state: HfUiState, actions: HfActions, modifier: Modifier = Mo
 
 @Composable
 private fun SearchPane(state: HfUiState, actions: HfActions) {
-  OutlinedTextField(
-    value = state.query,
-    onValueChange = actions.onQuery,
-    placeholder = { Text(stringResource(R.string.hf_search_hint)) },
-    leadingIcon = { Icon(Icons.Outlined.Search, null) },
-    singleLine = true,
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-  )
-  Row(
-    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    HfSort.entries.forEach { s ->
-      FilterChip(selected = s == state.sort, onClick = { actions.onSort(s) }, label = { Text(stringResource(s.labelRes())) })
+  // One scrolling list holds the field, the sort chips and the results: with the keyboard up in a
+  // short window (landscape) a pinned field and chip row left no room for the results at all, so the
+  // last result could not be reached. The field is focused, so the list keeps it composed while the
+  // results scroll under the keyboard's edge.
+  LazyColumn(Modifier.fillMaxSize()) {
+    item(key = "query") {
+      OutlinedTextField(
+        value = state.query,
+        onValueChange = actions.onQuery,
+        placeholder = { Text(stringResource(R.string.hf_search_hint)) },
+        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      )
     }
-  }
-  when {
-    state.loading -> Centered { CircularProgressIndicator() }
-    state.searchError != null -> Centered { Text(state.searchError, color = MaterialTheme.colorScheme.error) }
-    else ->
-      LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+    item(key = "sort") {
+      Row(
+        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        HfSort.entries.forEach { s ->
+          FilterChip(selected = s == state.sort, onClick = { actions.onSort(s) }, label = { Text(stringResource(s.labelRes())) })
+        }
+      }
+    }
+    when {
+      state.loading -> item(key = "loading") { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+      state.searchError != null ->
+        item(key = "error") {
+          Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Text(state.searchError, color = MaterialTheme.colorScheme.error) }
+        }
+      else ->
         items(state.results, key = { it.id }) { m ->
           Column(Modifier.fillMaxWidth().clickable { actions.onOpenRepo(m.id) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -136,7 +147,7 @@ private fun SearchPane(state: HfUiState, actions: HfActions) {
           }
           HorizontalDivider()
         }
-      }
+    }
   }
 }
 
