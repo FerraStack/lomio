@@ -198,7 +198,6 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
         ) {
           Text(stringResource(R.string.ms_reset_defaults), color = MaterialTheme.colorScheme.error)
         }
-        Spacer(Modifier.size(16.dp))
       }
     }
   }

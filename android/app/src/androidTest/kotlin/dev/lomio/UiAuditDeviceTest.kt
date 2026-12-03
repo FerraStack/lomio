@@ -897,6 +897,7 @@ class UiAuditDeviceTest {
     if (judge) {
       runCatching {
         compose.waitUntil(15_000) {
+          dismissAnrDialog()
           glyphs = E2eShots.captureAndMeasure(name, region, horizontal, slots)
           ok()
         }
@@ -955,11 +956,24 @@ class UiAuditDeviceTest {
     compose.waitUntil(10_000) { insets().isVisible(WindowInsetsCompat.Type.ime()) == visible }
 
   /**
+   * The busy CI emulator's launcher (it draws the three-button bar) sometimes stops responding, and its
+   * "isn't responding" dialog then dims the app, takes the keyboard's focus and washes out the bar. Back
+   * answers "Wait", as `scripts/ci/emulator-e2e.sh` does between its steps.
+   */
+  private fun dismissAnrDialog() {
+    if (Regex("mCurrentFocus=.*Application Not Responding").containsMatchIn(E2eShots.shell("dumpsys window"))) {
+      E2eShots.shell("input keyevent KEYCODE_BACK")
+      SystemClock.sleep(1_000)
+    }
+  }
+
+  /**
    * Runs [tap] (a click on a text field) and waits for the keyboard. The emulator's keyboard
    * sometimes ignores a tap on a field that was just replaced; if it has not appeared after five
    * seconds, ask for it through the window's controller, as the field's own focus handling does.
    */
   private fun tapAndAwaitIme(tap: () -> Unit) {
+    dismissAnrDialog()
     tap()
     val shown = runCatching { compose.waitUntil(5_000) { insets().isVisible(WindowInsetsCompat.Type.ime()) } }.isSuccess
     if (!shown) {
