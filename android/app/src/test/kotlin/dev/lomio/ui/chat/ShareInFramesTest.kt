@@ -134,7 +134,7 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
       onNodeWithText(label).assertWhollyVisible("chip $label")
       onNodeWithText(label).assertTouchHeightIsEqualTo(48.dp)
     }
-    field().assertWhollyVisible("message field")
+    assertBoxWhollyVisible("message field", field())
     send().assertWhollyVisible("Send")
     val fieldRect = rectOf(field())
     val sendRect = rectOf(send())
@@ -170,7 +170,7 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
       val note = onNodeWithText(s(R.string.share_draft_kept))
       note.assertWhollyVisible("draft kept note")
       onNodeWithText(s(R.string.chat_browse_models)).assertWhollyVisible("Browse models")
-      field().assertWhollyVisible("message field")
+      assertBoxWhollyVisible("message field", field())
       send().assertIsNotEnabled()
       assertTrue(rectOf(note).bottom <= rectOf(field()).top)
     }
