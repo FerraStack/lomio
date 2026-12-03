@@ -199,6 +199,64 @@ class DraftTest {
     assertEquals(4, files.stored.size) // the rest were never copied
   }
 
+  // ---- A share that lands nothing leaves no draft ----
+
+  @Test
+  fun aRefusedImageOnlyShareLeavesNoDraftButStillSaysWhy() = runTest {
+    val d = draft()
+    d.startShared(SharedDraft("an earlier share"))
+    files.types[a] = "text/plain"
+    d.startSharedImage(a)
+    assertNull(d.shared.value)
+    assertEquals(emptyList<String>(), d.images.value)
+    assertEquals(listOf("not an image"), errors)
+  }
+
+  @Test
+  fun anUnreadableImageOnlyShareLeavesNoDraftButStillSaysWhy() = runTest {
+    val d = draft()
+    files.failing += a
+    d.startSharedImage(a)
+    assertNull(d.shared.value)
+    assertEquals(emptyList<String>(), d.images.value)
+    assertEquals(listOf("couldn't: unreadable"), errors)
+    assertTrue(files.stored.isEmpty())
+  }
+
+  @Test
+  fun anImageOnlyShareThatLandsGetsItsEmptyDraftWithItsChips() = runTest {
+    val d = draft()
+    d.startSharedImage(a)
+    assertEquals("", d.shared.value!!.text)
+    assertEquals(1, d.images.value.size)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun anImageOnlyShareThatFinishesAfterTheDraftEndedMakesNoDraft() = runTest {
+    val d = draft()
+    val gate = CompletableDeferred<Unit>().also { files.importGate[a] = it }
+    later { d.startSharedImage(a) }
+    d.clear() // the user opened an existing chat while the image was being copied
+    gate.complete(Unit)
+    assertNull(d.shared.value)
+    assertEquals(emptyList<String>(), d.images.value)
+    assertEquals(1, files.discarded.size)
+  }
+
+  @Test
+  fun aRefusedImageWithACaptionKeepsTheCaptionDraft() = runTest {
+    val d = draft()
+    val caption = SharedDraft("the caption")
+    d.startShared(caption)
+    files.types[a] = "text/plain"
+    d.attach(listOf(a), checkType = true)
+    assertSame(caption, d.shared.value)
+    assertEquals("the caption", d.shared.value!!.text)
+    assertEquals(emptyList<String>(), d.images.value)
+    assertEquals(listOf("not an image"), errors)
+  }
+
   // ---- Saved and restored together ----
 
   @Test

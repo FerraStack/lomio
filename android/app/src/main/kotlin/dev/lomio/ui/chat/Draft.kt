@@ -55,20 +55,31 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
     shared.value = draft
   }
 
+  /**
+   * A share that is only an image: its draft (empty text, instruction chips) exists once the image
+   * has landed. A refused or unreadable image leaves no draft, only the error [onError] reports.
+   */
+  suspend fun startSharedImage(uri: Uri) {
+    clear()
+    val owner = generation
+    if (attach(listOf(uri), checkType = true) > 0 && owner == generation) shared.value = SharedDraft("")
+  }
+
   fun remove(name: String) = images.update { it - name }
 
   /**
    * Imports [uris] as images for the next message. With [checkType] (content another app handed
    * over) only what the provider declares as an image is copied. Each step that waits re-checks
-   * that the draft it started for is still the current one.
+   * that the draft it started for is still the current one. Returns how many images were kept.
    */
-  suspend fun attach(uris: List<Uri>, checkType: Boolean = false) {
+  suspend fun attach(uris: List<Uri>, checkType: Boolean = false): Int {
     val owner = generation
+    var kept = 0
     for (uri in uris) {
-      if (images.value.size >= MAX_IMAGES) return
+      if (images.value.size >= MAX_IMAGES) return kept
       if (checkType) {
         val type = try { files.typeOf(uri) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-        if (owner != generation) return
+        if (owner != generation) return kept
         if (type?.startsWith("image/") != true) {
           onError(files.notAnImage())
           continue
@@ -85,10 +96,12 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
         }
       if (owner != generation || images.value.size >= MAX_IMAGES) {
         files.discard(name)
-        return
+        return kept
       }
       images.update { it + name }
+      kept++
     }
+    return kept
   }
 
   fun save(): Bundle =

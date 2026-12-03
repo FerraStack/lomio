@@ -166,15 +166,21 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
   }
 
   /**
-   * Content shared from another app: [text] becomes a draft of its own (an image-only share has
-   * none, but its instruction chips still show) and [image] is attached to the next message.
-   * Nothing is sent.
+   * Content shared from another app: [text] becomes a draft of its own and [image] is attached to
+   * the next message. An image-only share gets its draft (empty text, instruction chips) once the
+   * image has landed; a refused image leaves none. Nothing is sent.
    */
   fun receiveShare(text: String?, truncated: Boolean, image: Uri?) {
     // A new chat holding the share, in one step: no frame shows the new chat empty first.
     select(null)
-    draft.startShared(SharedDraft(text.orEmpty(), truncated))
-    if (image != null) viewModelScope.launch { draft.attach(listOf(image), checkType = true) }
+    when {
+      !text.isNullOrEmpty() -> {
+        draft.startShared(SharedDraft(text, truncated))
+        if (image != null) viewModelScope.launch { draft.attach(listOf(image), checkType = true) }
+      }
+      image != null -> viewModelScope.launch { draft.startSharedImage(image) }
+      else -> draft.clear()
+    }
   }
 
   /** Opens a chat on the branch that contains [messageId] and scrolls to it. */
