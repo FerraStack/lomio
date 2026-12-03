@@ -34,6 +34,7 @@ import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.StopReason
 import dev.lomio.ui.assertFrameIsClean
 import dev.lomio.ui.assertWhollyVisible
+import dev.lomio.ui.capturePickerPhoneFrames
 import dev.lomio.ui.chat.ChatActions
 import dev.lomio.ui.chat.ChatScreen
 import dev.lomio.ui.chat.ChatUiState
@@ -196,15 +197,23 @@ class LocaleScreenshotTest {
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingWelcome() = shoot("ru_onboarding_1_welcome") { OnboardingScreen(onboarding, OnboardingActions()) }
 
-  // The picker is captured in a window tall enough for the whole list: at phone size the list scrolls,
-  // so some card always runs under the pinned download button with its title half cut.
-  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPick() = shootPick("ru", dark = false)
+  // Phone frames: the heading with the first cards, and the end of the list (see capturePickerPhoneFrames).
+  @Test @Config(qualifiers = "+ru") fun ruOnboardingPick() = shootPick("ru", dark = false)
 
-  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickDark() = shootPick("ru", dark = true)
+  @Test @Config(qualifiers = "+ru") fun ruOnboardingPickDark() = shootPick("ru", dark = true)
 
-  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPick() = shootPick("uk", dark = false)
+  @Test @Config(qualifiers = "+uk") fun ukOnboardingPick() = shootPick("uk", dark = false)
 
-  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickDark() = shootPick("uk", dark = true)
+  @Test @Config(qualifiers = "+uk") fun ukOnboardingPickDark() = shootPick("uk", dark = true)
+
+  // Overview: the same picker in a window tall enough for the whole list, all seven cards in one frame.
+  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickAll() = shootPickAll("ru", dark = false)
+
+  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickAllDark() = shootPickAll("ru", dark = true)
+
+  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickAll() = shootPickAll("uk", dark = false)
+
+  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickAllDark() = shootPickAll("uk", dark = true)
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingDownload() = shootDownload("ru", dark = false)
 
@@ -242,8 +251,19 @@ class LocaleScreenshotTest {
     compose.onNodeWithText(skip).assertWhollyVisible(skip)
   }
 
-  /** The unscrolled picker, heading first, in a window tall enough for it: all seven cards, the note and both buttons, none cut. */
+  /** The phone-size picker: heading and first cards, then the end of the list, each frame audited line by line. */
   private fun shootPick(language: String, dark: Boolean) {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(language, context.resources.configuration.locales[0].language)
+    setScreen(dark) { OnboardingScreen(pickState, OnboardingActions()) }
+    val mode = if (dark) "dark" else "light"
+    compose.capturePickerPhoneFrames(context, language, pickState) { suffix ->
+      compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick${suffix}_$mode.png")
+    }
+  }
+
+  /** The whole picker in a window tall enough for it: all seven cards, the note and both buttons, none cut. */
+  private fun shootPickAll(language: String, dark: Boolean) {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals(language, context.resources.configuration.locales[0].language)
     setScreen(dark) { OnboardingScreen(pickState, OnboardingActions()) }
@@ -251,7 +271,7 @@ class LocaleScreenshotTest {
     val note = context.getString(R.string.onboarding_pick_note)
     compose.onNodeWithText(note).assertWhollyVisible(note)
     compose.assertFrameIsClean("$language pick, whole list")
-    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_${if (dark) "dark" else "light"}.png")
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_all_${if (dark) "dark" else "light"}.png")
   }
 
   /** The projector counts in the total: weights done and part of the projector, from the real catalog values. */

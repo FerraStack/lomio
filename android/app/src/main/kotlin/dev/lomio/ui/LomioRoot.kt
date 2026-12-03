@@ -95,7 +95,7 @@ fun LomioRoot(
   onLaunchHandled: () -> Unit = {},
 ) {
   val chatVm: ChatViewModel = viewModel { ChatViewModel(container) }
-  val modelsVm: ModelsViewModel = viewModel { ModelsViewModel(container) }
+  val modelsVm: ModelsViewModel = viewModel { ModelsViewModel(container.modelsDeps) }
   val drawerVm: DrawerViewModel = viewModel { DrawerViewModel(container) }
   val benchVm: BenchViewModel = viewModel { BenchViewModel(container) }
   val searchVm: SearchViewModel = viewModel { SearchViewModel(container) }

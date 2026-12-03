@@ -3,7 +3,6 @@ package dev.lomio.ui.models
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.lomio.AppContainer
 import dev.lomio.data.hf.HfFile
 import dev.lomio.data.hf.HfSort
 import dev.lomio.domain.MemoryFit
@@ -26,21 +25,21 @@ import dev.lomio.data.download.InsufficientStorageException
 import dev.lomio.ui.components.Format
 
 @OptIn(FlowPreview::class)
-class ModelsViewModel(private val c: AppContainer) : ViewModel() {
+class ModelsViewModel(private val d: ModelsDeps) : ViewModel() {
   private val message = MutableStateFlow<String?>(null)
-  private val route = HfRepoRoute(c.models)
+  private val route = HfRepoRoute(d.models)
 
   val state: StateFlow<ModelsUiState> =
-    combine(c.models.observeModels(), c.modelManager.activeModelId, c.modelManager.engineState, message) {
+    combine(d.models.observeModels(), d.activeModelId, d.engineState, message) {
         models, activeId, engine, msg ->
         val loadingPath = (engine as? EngineState.Loading)?.path
         modelsUiState(
           library = models,
-          starters = c.recommended,
+          starters = d.recommended,
           activeId = activeId,
           loadingPath = loadingPath,
-          memory = c.memory.current(),
-          importedLabel = c.text.getString(R.string.models_imported_file),
+          memory = d.memory.current(),
+          importedLabel = d.text.getString(R.string.models_imported_file),
           message = msg,
         )
       }
@@ -48,35 +47,35 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
 
   fun load(id: String) =
     viewModelScope.launch {
-      when (val r = c.modelManager.load(id)) {
-        is LoadOutcome.Loaded -> message.value = c.text.getString(R.string.models_loaded_msg, r.info.description)
+      when (val r = d.load(id)) {
+        is LoadOutcome.Loaded -> message.value = d.text.getString(R.string.models_loaded_msg, r.info.description)
         is LoadOutcome.Failed -> message.value = r.message
         is LoadOutcome.NeedsConfirmation -> Unit // app-wide confirmation dialog
       }
     }
 
-  fun unload() = viewModelScope.launch { c.modelManager.unload() }
+  fun unload() = viewModelScope.launch { d.unload() }
 
   fun delete(id: String) =
     viewModelScope.launch {
-      if (c.modelManager.activeModelId.value == id) c.modelManager.unload()
-      c.models.delete(id)
+      if (d.activeModelId.value == id) d.unload()
+      d.models.delete(id)
     }
 
-  fun pause(id: String) = viewModelScope.launch { c.models.pause(id) }
+  fun pause(id: String) = viewModelScope.launch { d.models.pause(id) }
 
-  fun resume(id: String) = viewModelScope.launch { c.models.resume(id) }
+  fun resume(id: String) = viewModelScope.launch { d.models.resume(id) }
 
   fun import(uri: Uri) =
     viewModelScope.launch {
-      message.value = c.text.getString(R.string.models_importing)
+      message.value = d.text.getString(R.string.models_importing)
       message.value =
-        runCatching { c.models.importLocal(uri) }
+        runCatching { d.models.importLocal(uri) }
           .fold(
-            { c.text.getString(R.string.models_imported_msg, it.displayName) },
+            { d.text.getString(R.string.models_imported_msg, it.displayName) },
             { e ->
-              if (e is InsufficientStorageException) c.text.getString(R.string.err_no_space, Format.bytes(e.needed), Format.bytes(e.free))
-              else c.text.getString(R.string.models_import_failed, e.message.orEmpty())
+              if (e is InsufficientStorageException) d.text.getString(R.string.err_no_space, Format.bytes(e.needed), Format.bytes(e.free))
+              else d.text.getString(R.string.models_import_failed, e.message.orEmpty())
             },
           )
     }
@@ -112,22 +111,23 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
         if (debounce) delay(350)
         _hf.update { it.copy(loading = true, error = null) }
         val s = _hf.value
-        runCatching { c.hfClient.search(s.query, s.sort) }
+        runCatching { d.hfClient.search(s.query, s.sort) }
           .onSuccess { r -> _hf.update { it.copy(loading = false, results = r) } }
-          .onFailure { e -> _hf.update { it.copy(loading = false, error = e.message ?: c.text.getString(R.string.hf_search_failed)) } }
+          .onFailure { e -> _hf.update { it.copy(loading = false, error = e.message ?: d.text.getString(R.string.hf_search_failed)) } }
       }
   }
 
-  fun openRepo(repo: String) {
+  fun openRepo(repo: String): Job {
+    route.close()
     _hf.update { it.copy(repo = repo, files = emptyList(), projector = null, filesLoading = true, error = null) }
-    viewModelScope.launch {
-      runCatching { c.hfClient.ggufFiles(repo) }
+    return viewModelScope.launch {
+      runCatching { d.hfClient.ggufFiles(repo) }
         .onSuccess { files ->
-          val mem = c.memory.current()
-          val existing = c.models.all().mapNotNull { m -> m.hfFile?.let { m.hfRepo to it } }.toSet()
+          val mem = d.memory.current()
+          val existing = d.models.all().mapNotNull { m -> m.hfFile?.let { m.hfRepo to it } }.toSet()
           // A repo with an mmproj file is a vision model: the projector downloads with any quant,
           // and projector files are not rows of their own.
-          val listing = route.listing(files)
+          val listing = route.open(files)
           val projector = listing.projector
           _hf.update {
             it.copy(
@@ -145,31 +145,35 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
             )
           }
         }
-        .onFailure { e -> _hf.update { it.copy(filesLoading = false, error = e.message ?: c.text.getString(R.string.hf_list_failed)) } }
+        .onFailure { e -> _hf.update { it.copy(filesLoading = false, error = e.message ?: d.text.getString(R.string.hf_list_failed)) } }
     }
   }
 
   /** Back inside the HF screen: repo → search. Returns false when the screen should close. */
   fun hfBack(): Boolean {
     if (_hf.value.repo == null) return false
+    route.close()
     _hf.update { it.copy(repo = null, files = emptyList(), error = null) }
     return true
   }
 
-  fun downloadRecommended(r: RecommendedModel) = download(r.toHfFile(), r.toProjectorFile())
+  /** A starter card's Download: the weights and the projector the catalog entry pins. */
+  fun downloadRecommended(r: RecommendedModel) = queue(r.toHfFile()) { route.download(r) }
 
-  /** [mmproj] is given for a starter model; files from an open repo listing bring the repo's projector instead. */
-  fun download(file: HfFile, mmproj: HfFile? = null) =
+  /** A file row of the open repository: the weights and that repository's projector. */
+  fun download(file: HfFile) = queue(file) { route.download(file) }
+
+  private fun queue(file: HfFile, enqueue: suspend () -> Unit) =
     viewModelScope.launch {
-      runCatching { route.download(file, starterProjector = mmproj, repoProjector = _hf.value.projector) }
+      runCatching { enqueue() }
         .onSuccess {
           _hf.update { s -> s.copy(files = s.files.map { if (it.file == file) it.copy(alreadyAdded = true) else it }) }
-          message.value = c.text.getString(R.string.models_downloading_msg, file.fileName)
+          message.value = d.text.getString(R.string.models_downloading_msg, file.fileName)
         }
         .onFailure { e ->
           message.value =
-            if (e is InsufficientStorageException) c.text.getString(R.string.err_no_space, Format.bytes(e.needed), Format.bytes(e.free))
-            else e.message ?: c.text.getString(R.string.models_download_failed)
+            if (e is InsufficientStorageException) d.text.getString(R.string.err_no_space, Format.bytes(e.needed), Format.bytes(e.free))
+            else e.message ?: d.text.getString(R.string.models_download_failed)
         }
     }
 

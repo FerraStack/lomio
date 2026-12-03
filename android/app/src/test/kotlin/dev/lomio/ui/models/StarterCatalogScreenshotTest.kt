@@ -44,7 +44,7 @@ import org.robolectric.annotation.GraphicsMode
  * Every frame is a screen whose list ends in view (a page of two starters, or the Bonsai record in
  * each of its states), so the floating "Add model" button only ever covers the empty padding below
  * the last card, and [assertFrameIsClean] checks that text range by text range before each capture.
- * The Bonsai record is the real thing: queued through [HfRepoRoute] and finished through
+ * The Bonsai record is the real thing: queued through [HfRepoRoute.download] for a starter and finished through
  * [ModelRepository.withMetadata], and the screen state comes from [modelsUiState], so its starter
  * card says "Added" exactly when the library holds the record.
  */
@@ -78,7 +78,7 @@ class StarterCatalogScreenshotTest {
       // the GGUF header (llama_ftype 41) applied; the record's label is cleared first so the Ready
       // label can only come from that header.
       val repository = ModelRepository(context, db, RecordingScheduler(context), GgufReader { ggufHeader(41) })
-      val queued = runBlocking { HfRepoRoute(repository).download(bonsai.toHfFile(), bonsai.toProjectorFile(), repoProjector = null) }
+      val queued = runBlocking { HfRepoRoute(repository).download(bonsai) }
       assertEquals("Q2_0", queued.quant)
       val downloading = queued.copy(state = ModelState.DOWNLOADING, bytesDone = bonsai.sizeBytes + projector.sizeBytes * 2 / 5)
       val file = tmp.newFile(bonsai.file)
@@ -100,7 +100,7 @@ class StarterCatalogScreenshotTest {
 
       val addLabel = context.getString(R.string.models_add)
       val addButton = hasClickAction() and hasAnyDescendant(hasText(addLabel))
-      fun audit(frame: String) = compose.assertFrameIsClean("$language $mode $frame", covering = addButton, ownText = setOf(addLabel))
+      fun audit(frame: String) = compose.assertFrameIsClean("$language $mode $frame", covering = addButton)
       fun capture(name: String) = compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_${name}_$mode.png")
 
       // The whole list, two starters a page; no record, so every card offers the download.

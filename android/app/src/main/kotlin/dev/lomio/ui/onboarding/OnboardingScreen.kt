@@ -216,7 +216,7 @@ private fun Feature(icon: ImageVector, title: String, body: String) {
 @Composable
 private fun ColumnScope.Pick(state: OnboardingUiState, actions: OnboardingActions) {
   Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(24.dp))
     Text(stringResource(R.string.onboarding_pick_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)) {
       Icon(Icons.Outlined.Memory, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
@@ -230,14 +230,15 @@ private fun ColumnScope.Pick(state: OnboardingUiState, actions: OnboardingAction
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       state.options.forEachIndexed { i, o -> OptionCard(o, selected = i == state.selected, recommended = i == state.recommendedIndex()) { actions.onSelect(i) } }
     }
-    Text(
-      stringResource(R.string.onboarding_pick_note),
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(top = 16.dp),
-    )
     Spacer(Modifier.height(16.dp))
   }
+  // The note belongs to the Download button, so it stays in view next to it instead of at the end of the list.
+  Text(
+    stringResource(R.string.onboarding_pick_note),
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+  )
   val pick = state.options.getOrNull(state.selected)
   Button(
     onClick = actions.onDownload,
