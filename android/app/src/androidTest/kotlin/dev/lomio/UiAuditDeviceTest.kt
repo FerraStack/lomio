@@ -473,7 +473,8 @@ class UiAuditDeviceTest {
             // Settings.
             showChatScreen(chat.id)
             openDrawerDestination("Settings")
-            waitForText("Show generation stats")
+            // Present, not displayed: in a short window the first screen of Settings does not reach it.
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Show generation stats").fetchSemanticsNodes().isNotEmpty() }
             focusAndAssertClearOfKeyboard("settings", suffix, scroll = true, listLast = "") { it.onLast() }
             // Message search, reached through the drawer's search field.
             showChatScreen(chat.id)
