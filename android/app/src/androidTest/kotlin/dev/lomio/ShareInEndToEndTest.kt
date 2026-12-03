@@ -11,7 +11,10 @@ import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -394,16 +397,27 @@ class ShareInEndToEndTest {
     val image = pngImage("lomio-share-models.png", 64, 48)
     try {
       val draft = makeADraft(image)
-      compose.onNodeWithText("Browse models").performClick()
-      compose.waitUntil(15_000) { shown("Add model") } // the Models screen
+      // Straight to the button's click action: the keyboard of the edit above may still cover the button.
+      compose.onNodeWithText("Browse models").performSemanticsAction(SemanticsActions.OnClick)
+      onModels()
 
       recreate(processDeath = true)
       // Still on Models; back to the chat, and the draft is whole.
-      compose.waitUntil(15_000) { shown("Add model") } // the Models screen
+      onModels()
       instrumentation.runOnMainSync { compose.activity.onBackPressedDispatcher.onBackPressed() }
       assertTheWholeDraft(draft)
     } finally {
       instrumentation.targetContext.contentResolver.delete(image, null, null)
+    }
+  }
+
+  /** Waits for the Models screen (its Add model button); a frame is kept if it never comes. */
+  private fun onModels() {
+    try {
+      compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("models-add")).fetchSemanticsNodes().isNotEmpty() }
+    } catch (e: ComposeTimeoutException) {
+      E2eShots.capture("e2e_share_debug_models")
+      throw e
     }
   }
 
