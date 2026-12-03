@@ -4,23 +4,22 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
-import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import dev.lomio.R
 import dev.lomio.ui.components.Format
 import dev.lomio.ui.models.RecommendedModel
 import dev.lomio.ui.onboarding.OnboardingActions
 import dev.lomio.ui.onboarding.OnboardingScreen
 import dev.lomio.ui.onboarding.OnboardingUiState
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
@@ -30,19 +29,21 @@ private const val PICKER = "picker"
 private fun RecommendedModel.pickerTexts(language: String) = listOf(title, note(language), "${Format.bytes(totalBytes)} · $quant")
 
 /**
- * The picker's two phone-width frames, both in the window's own layout (the normal viewport: the
- * screen is never given another height, so the heading, the scroll area and the pinned note and
- * buttons sit where they do on the phone), each showing only whole rows.
+ * The picker's two phone-width frames, both of the real screen as a user sees it: the whole catalog,
+ * in the window's own layout (1078x2399 on the audited device; the screen is never given another
+ * height, so the heading, the scroll area and the pinned note and buttons sit where they do on the phone).
  *
- * A list that scrolls cuts some card at a scroll edge at almost every offset, and at this viewport
- * no offset leaves both edges between two cards (the scroll area is about 1900 px, the cards are 280
- * to 340 px with a 27 px gap, so five cards fall short of it and six overshoot). So each frame is a
- * window of the real catalog taken from the full-window card positions: the first frame holds the
- * cards that fit whole under the heading and the RAM line, the second the last cards that do. The
- * whole list at once is the tall overview next to these (see the picker "all" captures). Each frame
- * passes [assertRowsWhole] and [assertFrameIsClean] with the pinned note and buttons before
- * [capture] gets the frame's node and "" for the first frame, "_end" for the second (no second frame
- * when the whole catalog fits the window).
+ * - First frame: the list at its natural top (not scrolled).
+ * - Second frame: scrolled to the very end, so the last card is whole at the bottom of the scroll area.
+ *
+ * At this viewport a card is almost always cut by the scroll area's other edge (the bottom in the first
+ * frame, the top in the second): that is scrolling, not a layout fault. The audit excuses exactly that,
+ * and only that: a row (and the text lines inside it) that crosses the scroll area's own top or bottom edge
+ * and ends at it in full width (see [rowState]). Every other row, and every other text, must be whole or
+ * out of view, and a row cut anywhere else (a side, the window, a pinned bar over the area) fails.
+ * Each frame passes [assertRowsWhole] and [assertFrameIsClean] with the pinned note and buttons before
+ * [capture] gets the frame's node and "" for the first frame, "_end" for the second. The whole list at
+ * once is the tall overview next to these (the picker "all" captures).
  *
  * @param theme wraps the screen in the test's theme, locale and layout direction
  */
@@ -53,52 +54,55 @@ fun ComposeContentTestRule.capturePickerPhoneFrames(
   theme: @Composable (@Composable () -> Unit) -> Unit,
   capture: (SemanticsNodeInteraction, String) -> Unit,
 ) {
-  var shown by mutableStateOf(state)
-  setContent { theme { Box(Modifier.testTag(PICKER).fillMaxSize()) { OnboardingScreen(shown, OnboardingActions()) } } }
+  setContent { theme { Box(Modifier.testTag(PICKER).fillMaxSize()) { OnboardingScreen(state, OnboardingActions()) } } }
   waitForIdle()
 
-  // The full-window layout: where the scroll area ends and where each card sits.
+  fun scroller() = onNode(verticalScroll, useUnmergedTree = true)
   val fullHeight = onNodeWithTag(PICKER).fetchSemanticsNode().size.height
-  val viewBottom = onNode(verticalScroll, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
-  val rows =
-    onAllNodes(isSelectable(), useUnmergedTree = true).fetchSemanticsNodes()
-      .map { Rect(it.positionInRoot.x, it.positionInRoot.y, it.positionInRoot.x + it.size.width, it.positionInRoot.y + it.size.height) }
-      .sortedBy { it.top }
-  val count = state.options.size
-  assertEquals("$language picker: one row per starter", count, rows.size)
-  assertTrue("$language picker: the scroll area ends inside the window", viewBottom < fullHeight)
+  val scrollArea = scroller().fetchSemanticsNode().boundsInRoot
+  assertTrue("$language picker: the scroll area ends inside the window", scrollArea.bottom < fullHeight)
+  val models = state.options.map { it.model }
+  assertEquals("$language picker: one row per starter", models.size, selectableRows(scrollArea).size)
 
   val heading = context.getString(R.string.onboarding_pick_title)
   val ram = context.getString(R.string.onboarding_pick_ram, context.getString(R.string.onboarding_ram_gb, state.ramGb))
+  val pinned =
+    listOf(
+      context.getString(R.string.onboarding_pick_note),
+      context.getString(R.string.onboarding_download_size, Format.bytes(models[state.selected].totalBytes)),
+      context.getString(R.string.onboarding_skip),
+    )
 
-  /** The window of cards [from] until [to] of the catalog, as the screen shows them in this layout. */
-  fun frame(name: String, from: Int, to: Int, suffix: String) {
-    val window = state.options.subList(from, to)
-    val selected = if (state.selected in from until to) state.selected - from else 0
-    runOnIdle { shown = state.copy(options = window, selected = selected) }
-    waitForIdle()
+  fun scrollOffset() = scroller().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value().roundToInt()
+
+  /** Audits and captures the current frame: whole cards (and the heading, when in view) read whole; edge cards cut by the scroll area are excused. */
+  fun frame(name: String, headingInView: Boolean, suffix: String) {
     val label = "$language picker $name"
     assertEquals("$label: the layout is the window's own", fullHeight, onNodeWithTag(PICKER).fetchSemanticsNode().size.height)
-    val pinned =
-      listOf(
-        context.getString(R.string.onboarding_pick_note),
-        context.getString(R.string.onboarding_download_size, Format.bytes(window[selected].model.totalBytes)),
-        context.getString(R.string.onboarding_skip),
-      )
-    val texts = listOf(heading, ram) + window.flatMap { it.model.pickerTexts(language) } + pinned
+    val rows = selectableRows(scrollArea)
+    assertEquals("$label: one row per starter", models.size, rows.size)
+    val scrollCut = assertRowsWhole(label, scrollArea)
+    assertTrue("$label: at most one card is cut at each edge of the scroll area, found ${scrollCut.size}", scrollCut.size <= 2)
+    val whole = rows.indices.filter { rows[it].second == RowState.WHOLE }
+    assertTrue("$label: at least two whole cards in view", whole.size >= 2)
+    val texts = (if (headingInView) listOf(heading, ram) else emptyList()) + whole.flatMap { models[it].pickerTexts(language) } + pinned
     texts.forEach { onNodeWithText(it).assertWhollyVisible("$label: $it") }
-    assertEquals("$label: one row per card of the window", window.size, onAllNodes(isSelectable(), useUnmergedTree = true).fetchSemanticsNodes().size)
-    assertRowsWhole(label)
-    assertFrameIsClean(label)
+    assertFrameIsClean(label, scrollCutRows = scrollCut)
     capture(onNodeWithTag(PICKER), suffix)
   }
 
-  // First frame: every card that ends inside the scroll area, so the area's bottom edge is not inside a card.
-  val first = rows.takeWhile { it.bottom <= viewBottom + LINE_TOLERANCE_PX }.size
-  assertTrue("$language picker: at least two cards fit the window under the heading", first >= 2)
-  frame("top", 0, first, "")
+  // First frame: the natural top.
+  assertEquals("$language picker: not scrolled", 0, scrollOffset())
+  assertEquals("$language picker: the first card is whole at the top", RowState.WHOLE, selectableRows(scrollArea).first().second)
+  frame("top", headingInView = true, suffix = "")
 
-  // Second frame: the last cards that fit whole once the cards before them are left out (the heading stays).
-  val last = (0 until count).first { rows.last().bottom - (rows[it].top - rows[0].top) <= viewBottom + LINE_TOLERANCE_PX }
-  if (last > 0) frame("end", last, count, "_end")
+  // Second frame: scrolled to the very end of the list.
+  val range = scroller().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+  val end = range.maxValue().roundToInt()
+  assertTrue("$language picker: the catalog is longer than the window (scrolls by $end px)", end > 0)
+  scroller().performSemanticsAction(SemanticsActions.ScrollBy) { it.invoke(0f, (end - scrollOffset()).toFloat()) }
+  waitForIdle()
+  assertEquals("$language picker: scrolled to the end", end, scrollOffset())
+  assertEquals("$language picker: the last card is whole at the bottom", RowState.WHOLE, selectableRows(scrollArea).last().second)
+  frame("end", headingInView = false, suffix = "_end")
 }

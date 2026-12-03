@@ -689,7 +689,7 @@ class ScreenshotTest {
 
   @Test fun onboardingPickDark() = shootPicker(dark = true)
 
-  /** The English picker with a pick other than the recommendation (Bonsai): two phone-width frames ending on whole rows, each audited line by line. */
+  /** The English picker with a pick other than the recommendation (Bonsai): the full catalog in two phone-width frames (natural top, scrolled to the end), each audited line by line; only a card cut by the scroll area's own edge is excused. */
   private fun shootPicker(dark: Boolean) {
     val state = onboarding.copy(step = OnboardingStep.PICK, selected = 0)
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()

@@ -150,6 +150,42 @@ class FrameAuditTest {
     assertNotNull(line.problem("0.8 px of a line in view"))
   }
 
+  // --- rows cut by the scroll area: scrolling is excused, nothing else is ---
+
+  /** A scroll area at y=90..1900 in the window; a card is x=64..1014 wide. */
+  private val area = Rect(0f, 90f, 1078f, 1900f)
+
+  private fun card(top: Float, bottom: Float) = Rect(64f, top, 1014f, bottom)
+
+  @Test
+  fun aCardScrolledHalfOutAtTheAreasBottomOrTopIsExcused() {
+    // Bottom: the card runs on past y=1900 and is shown down to it. Top: it starts above y=90 and is shown from it.
+    assertEquals(RowState.CUT_BY_SCROLL_AREA, rowState(card(1700f, 2000f), Rect(0f, 90f, 1078f, 1900f), area))
+    assertEquals(RowState.CUT_BY_SCROLL_AREA, rowState(card(-60f, 300f), Rect(0f, 90f, 1078f, 1900f), area))
+    assertEquals(RowState.WHOLE, rowState(card(400f, 700f), Rect(0f, 90f, 1078f, 1900f), area))
+    assertEquals(RowState.HIDDEN, rowState(card(2000f, 2300f), Rect(0f, 90f, 1078f, 1900f), area))
+  }
+
+  @Test
+  fun aCardCutAnywhereElseIsAFault() {
+    // Cut by something below the area's edge (a bar over the area): it ends at y=1800, not at the area's edge.
+    assertEquals(RowState.CUT, rowState(card(1700f, 2000f), Rect(0f, 90f, 1078f, 1800f), area))
+    // Cut on a side: the full width does not show.
+    assertEquals(RowState.CUT, rowState(card(400f, 700f), Rect(0f, 90f, 600f, 1900f), area))
+    // A card cut inside the area, shorter than its box, though it crosses no edge.
+    assertEquals(RowState.CUT, rowState(card(1000f, 1500f), Rect(0f, 90f, 1078f, 1400f), area))
+    // Nothing scrolls: any cut is a fault.
+    assertEquals(RowState.CUT, rowState(card(1700f, 2000f), Rect(0f, 90f, 1078f, 1900f), null))
+  }
+
+  @Test
+  fun aLineInAScrollCutRowIsExcusedOnlyFromItsCutNotFromTheButton() {
+    val half = TextLine(3, "half", Rect(64f, 1850f, 1014f, 1913f), Rect(64f, 1850f, 300f, 1913f), Rect(0f, 90f, 1078f, 1900f))
+    assertTrue(half.problem("strict")!!.contains("cut by an edge"))
+    assertNull(half.problem("scrolled", cutByScrollArea = true))
+    assertTrue(half.problem("scrolled", Rect(100f, 1800f, 200f, 1950f), cutByScrollArea = true)!!.contains("under the pinned control"))
+  }
+
   /** A pinned control at x=900..1030, y=2000..2150. */
   private val cover = Rect(900f, 2000f, 1030f, 2150f)
 

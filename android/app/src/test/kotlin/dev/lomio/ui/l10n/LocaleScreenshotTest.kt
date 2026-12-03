@@ -201,7 +201,7 @@ class LocaleScreenshotTest {
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingWelcome() = shoot("ru_onboarding_1_welcome") { OnboardingScreen(onboarding, OnboardingActions()) }
 
-  // Phone frames: the heading with the first cards, and the end of the list (see capturePickerPhoneFrames).
+  // Phone frames of the full catalog at the window's own size: the natural top, and scrolled to the very end (see capturePickerPhoneFrames).
   @Test @Config(qualifiers = "+ru") fun ruOnboardingPick() = shootPick("ru", dark = false)
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingPickDark() = shootPick("ru", dark = true)
@@ -256,8 +256,8 @@ class LocaleScreenshotTest {
   }
 
   /**
-   * The phone-width picker: heading and first cards, then the end of the list, each frame ending on
-   * whole rows and audited line by line (see capturePickerPhoneFrames).
+   * The phone-width picker: the full catalog at its natural top, then scrolled to the very end, each
+   * audited line by line; only a card cut by the scroll area's own edge is excused (see capturePickerPhoneFrames).
    */
   private fun shootPick(language: String, dark: Boolean, rtl: Boolean = false, name: String = "${language}_onboarding_2_pick") {
     val context = ApplicationProvider.getApplicationContext<Context>()
