@@ -178,7 +178,7 @@ class FrameAuditTest {
   private fun textAndButton(textAt: Alignment) {
     compose.setContent {
       Box(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("covered by the button", Modifier.align(textAt))
+        Text("covered", Modifier.align(textAt), style = ROW)
         ExtendedFloatingActionButton(onClick = {}, modifier = Modifier.align(Alignment.BottomEnd), text = { Text("Add") }, icon = {})
       }
     }
