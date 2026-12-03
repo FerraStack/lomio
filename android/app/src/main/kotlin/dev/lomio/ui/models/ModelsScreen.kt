@@ -2,6 +2,7 @@ package dev.lomio.ui.models
 
 import dev.lomio.ui.components.DrawerMenuButton
 import dev.lomio.ui.components.WindowWidths
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 
 import androidx.compose.foundation.clickable
@@ -166,10 +167,13 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       )
     },
     bottomBar = {
-      Column(
-        horizontalAlignment = Alignment.End,
+      // The footer row reserves the space; the button and its menu share one wrap-content anchor,
+      // so the popup opens beside the button, not the full-width footer.
+      Box(
+        contentAlignment = Alignment.CenterEnd,
         modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
       ) {
+       Box {
         DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
           DropdownMenuItem(
             text = { Text(stringResource(R.string.models_search_hf)) },
@@ -187,6 +191,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
           icon = { Icon(Icons.Outlined.Add, null) },
           text = { Text(stringResource(R.string.models_add)) },
         )
+       }
       }
     },
   ) { padding ->

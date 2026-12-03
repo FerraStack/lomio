@@ -1,7 +1,8 @@
 package dev.lomio.ui.bench
 
 import dev.lomio.ui.components.DrawerMenuButton
-import dev.lomio.ui.components.readableWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 
@@ -73,8 +74,11 @@ fun BenchmarkScreen(
       )
     },
   ) { padding ->
+    // The outer column is the scrolling window; the tagged inner column is the readable text column,
+    // so the tag measures the capped width and not the window.
+    Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).readableWidth(720.dp).testTag(BENCH_CONTENT_TAG).padding(16.dp),
+      Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag(BENCH_CONTENT_TAG).padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
@@ -110,6 +114,7 @@ fun BenchmarkScreen(
         Text(stringResource(R.string.bench_system_info), style = MaterialTheme.typography.titleSmall)
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
+    }
     }
   }
 }

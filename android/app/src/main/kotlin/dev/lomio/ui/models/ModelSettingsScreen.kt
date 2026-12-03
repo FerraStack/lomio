@@ -62,7 +62,7 @@ import dev.lomio.ui.settings.OverridableSlider
 import dev.lomio.ui.settings.OverridableSwitch
 import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
-import dev.lomio.ui.components.readableWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.platform.testTag
 import dev.lomio.R
 import androidx.annotation.StringRes
@@ -150,8 +150,11 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
       )
     },
   ) { padding ->
+    // The outer column is the scrolling window; the tagged inner column is the readable text column,
+    // so the tag measures the capped width and not the window.
+    Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).readableWidth(720.dp).testTag(MODEL_SETTINGS_CONTENT_TAG).padding(horizontal = 16.dp),
+      Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag(MODEL_SETTINGS_CONTENT_TAG).padding(horizontal = 16.dp),
       verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       if (state.needsReload) ReloadBanner(state.name, actions.onReload)
@@ -193,6 +196,7 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
         Text(stringResource(R.string.ms_reset_defaults), color = MaterialTheme.colorScheme.error)
       }
       Spacer(Modifier.size(16.dp))
+    }
     }
   }
 
