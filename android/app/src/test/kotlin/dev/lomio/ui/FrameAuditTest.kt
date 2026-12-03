@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -237,7 +237,7 @@ class FrameAuditTest {
         Column(Modifier.fillMaxSize()) {
           Spacer(Modifier.height(90.px()))
           Box(Modifier.fillMaxWidth().height(ancestorPx.px()).clipToBounds()) {
-            Column(Modifier.fillMaxWidth().requiredHeight(1810.px()).verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).height(1810.px()).verticalScroll(rememberScrollState())) {
               repeat(5) { i -> Box(Modifier.fillMaxWidth().height(400.px()).selectable(selected = false, onClick = {})) { card(i) } }
             }
           }
