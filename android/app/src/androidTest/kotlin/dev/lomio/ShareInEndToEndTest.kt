@@ -236,7 +236,11 @@ class ShareInEndToEndTest {
 
       share(fake)
       compose.waitUntil(15_000) { shown("That file isn't an image, so it wasn't attached") }
-      // The refusal is on screen right now: this is the frame of it.
+      // The refusal is on screen, and so is the new share's own draft (no image, but its chips and note):
+      // wait for the message to finish fading in, then this is the frame of it.
+      compose.waitUntil(5_000) { shown("Summarize") && shown("What you shared is saved as a draft. Choose a model to send it.") }
+      Thread.sleep(600)
+      assertTrue("the refusal is still shown", shown("That file isn't an image, so it wasn't attached"))
       E2eShots.capture("e2e_share_5_image_rejected")
       assertEquals("the refused file must not leave an attachment", 0, attachedImages())
       noChatWasCreated()
