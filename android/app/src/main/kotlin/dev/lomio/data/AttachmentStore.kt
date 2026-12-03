@@ -65,8 +65,15 @@ class AttachmentStore(private val dir: File, private val clock: () -> Long = Sys
   suspend fun import(resolver: ContentResolver, uri: Uri, limits: ImportLimits = ImportLimits()): String =
     importFrom({ resolver.openInputStream(uri) }, limits)
 
-  /** [import] for any source: [open] returns the stream to read (null when there is none). */
-  suspend fun importFrom(open: () -> InputStream?, limits: ImportLimits = ImportLimits()): String =
+  /**
+   * [import] for any source: [open] returns the stream to read (null when there is none), and
+   * [decode] turns the checked file into the bitmap to store (the platform decoder by default).
+   */
+  suspend fun importFrom(
+    open: () -> InputStream?,
+    limits: ImportLimits = ImportLimits(),
+    decode: (File) -> Bitmap = { decodeScaled(it) },
+  ): String =
     withContext(Dispatchers.IO) {
       dir.mkdirs()
       // A named file (swept like any orphan if the process dies here): the decoder needs to seek.
@@ -74,19 +81,10 @@ class AttachmentStore(private val dir: File, private val clock: () -> Long = Sys
       try {
         val input = open() ?: throw IOException("Couldn't read the image")
         input.use { copyBounded(it, source, limits.maxBytes) }
+        checkHeader(source, limits)
         val bitmap =
           try {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(source)) { decoder, info, _ ->
-              val (w, h) = info.size.width to info.size.height
-              if (w > limits.maxSidePx || h > limits.maxSidePx || w.toLong() * h > limits.maxPixels) {
-                throw ImageRejected.TooLarge(w, h)
-              }
-              decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-              val (tw, th) = fitInside(w, h, MAX_SIDE_PX)
-              decoder.setTargetSize(tw, th)
-            }
-          } catch (e: ImageRejected) {
-            throw e
+            decode(source)
           } catch (e: Exception) {
             throw IOException("Couldn't read the image (${e.message})", e)
           }
@@ -95,6 +93,15 @@ class AttachmentStore(private val dir: File, private val clock: () -> Long = Sys
         source.delete()
       }
     }
+
+  /** Reads only the header of [file]: unreadable or over the dimension limits throws, no pixel is decoded. */
+  private fun checkHeader(file: File, limits: ImportLimits) {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    val (w, h) = bounds.outWidth to bounds.outHeight
+    if (w <= 0 || h <= 0) throw IOException("Couldn't read the image (not a supported image)")
+    if (w > limits.maxSidePx || h > limits.maxSidePx || w.toLong() * h > limits.maxPixels) throw ImageRejected.TooLarge(w, h)
+  }
 
   /** Reads [input] into [to], giving up (and deleting it) as soon as more than [max] bytes arrive. */
   private fun copyBounded(input: InputStream, to: File, max: Long) {
@@ -170,6 +177,14 @@ class AttachmentStore(private val dir: File, private val clock: () -> Long = Sys
     const val MAX_SOURCE_SIDE_PX = 16_384
     const val MAX_SOURCE_PIXELS = 210_000_000L
     private const val COPY_BUFFER = 64 * 1024
+
+    /** Decodes [file] with the platform decoder (EXIF rotation applied, HEIC/WebP/PNG converted), at most [MAX_SIDE_PX] a side. */
+    private fun decodeScaled(file: File): Bitmap =
+      ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val (w, h) = fitInside(info.size.width, info.size.height, MAX_SIDE_PX)
+        decoder.setTargetSize(w, h)
+      }
 
     fun fitInside(w: Int, h: Int, max: Int): Pair<Int, Int> {
       if (w <= max && h <= max) return w to h

@@ -64,7 +64,9 @@ class AttachmentStoreTest {
   @Test
   fun anOrdinaryImageIsImportedScaledWithAThumbnailAndNoTemporaryCopy() = runTest {
     val store = AttachmentStore(tmp.root)
-    val name = store.importFrom({ ByteArrayInputStream(png(3000, 1500)) })
+    // (Robolectric has no working platform ImageDecoder: the decode step is the plain bitmap decoder here;
+    // the real one runs in the emulator test.)
+    val name = store.importFrom({ ByteArrayInputStream(png(3000, 1500)) }, decode = { BitmapFactory.decodeFile(it.path) })
     val stored = BitmapFactory.decodeFile(store.file(name).path)
     assertEquals(1024, stored.width)
     assertEquals(512, stored.height)
@@ -93,7 +95,7 @@ class AttachmentStoreTest {
     }
     assertEquals(emptyList<String>(), leftovers())
     // Exactly at the limit is fine.
-    val name = store.importFrom({ ByteArrayInputStream(data) }, ImportLimits(maxBytes = data.size.toLong()))
+    val name = store.importFrom({ ByteArrayInputStream(data) }, ImportLimits(maxBytes = data.size.toLong()), decode = { BitmapFactory.decodeFile(it.path) })
     assertTrue(store.file(name).exists())
   }
 
@@ -111,7 +113,7 @@ class AttachmentStoreTest {
       runBlocking { store.importFrom({ ByteArrayInputStream(square) }, ImportLimits(maxPixels = 299L * 300)) }
     }
     assertEquals(emptyList<String>(), leftovers())
-    assertTrue(store.file(store.importFrom({ ByteArrayInputStream(square) }, ImportLimits(maxPixels = 300L * 300))).exists())
+    assertTrue(store.file(store.importFrom({ ByteArrayInputStream(square) }, ImportLimits(maxPixels = 300L * 300), decode = { BitmapFactory.decodeFile(it.path) })).exists())
   }
 
   @Test

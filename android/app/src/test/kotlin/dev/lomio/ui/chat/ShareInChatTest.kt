@@ -82,8 +82,8 @@ class ShareInChatTest {
   private fun InLanguage(tag: String, content: @Composable () -> Unit) {
     val base = LocalContext.current
     val config = Configuration(base.resources.configuration).apply { setLocale(Locale.forLanguageTag(tag)) }
-    val context = base.createConfigurationContext(config)
-    CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides config, LocalResources provides context.resources) {
+    val resources = base.createConfigurationContext(config).resources
+    CompositionLocalProvider(LocalConfiguration provides config, LocalResources provides resources) {
       content()
     }
   }
