@@ -31,9 +31,11 @@ code in this repository; edit the SVGs by hand if the mark ever changes.
 - `icon-512.png`, rendered from `icon.svg`, byte-identical to the proposal's render;
 - `fastlane/metadata/android/en-US/images/icon.png`, a copy of `icon-512.png`.
 
-`tools/verify.sh` (also needs ImageMagick) renders the committed VectorDrawables back to an image
-through `tools/vd2svg.py`, a separate reader of the XML, and compares it with `icon-512.png`. It
-fails on a visible mismatch.
+`tools/verify.sh` (also needs ImageMagick) renders the committed VectorDrawables back to images
+through `tools/vd2svg.py`, a separate reader of the XML. It compares the background + foreground
+render with `icon-512.png` and the monochrome layer with `ic_launcher_monochrome.svg`, and fails on
+a visible mismatch in either. `vd2svg.py` also rejects any drawable element or attribute it cannot
+render (for example `fillAlpha` or a `<group>`), so such a change cannot pass unnoticed.
 
 The adaptive-icon wiring (`mipmap-anydpi-v26/ic_launcher.xml` and `ic_launcher_round.xml`)
 points at the three drawables and includes the `monochrome` layer.
