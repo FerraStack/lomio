@@ -2,6 +2,7 @@ package dev.lomio.data
 
 import dev.lomio.data.hf.HfApiException
 import dev.lomio.data.hf.HfClient
+import dev.lomio.data.hf.HfListingLimitException
 import dev.lomio.data.hf.HfLimits
 import dev.lomio.data.hf.TokenCheck
 import java.io.IOException
@@ -207,11 +208,88 @@ class HfClientHardeningTest {
     assertEquals(99, files.single().sizeBytes)
   }
 
+  private fun gguf(name: String, size: Long = 100) = """{"type":"file","path":"$name","size":$size}"""
+
   @Test
-  fun listingKeepsAtMostTheLimitOfFiles() = runTest {
-    val entries = (1..HfLimits.MAX_FILES + 500).joinToString(",") { """{"type":"file","path":"m$it.gguf","size":$it}""" }
-    tree("[$entries]")
+  fun aListingOverTheLimitIsRefusedWithAMessageNotCutOff() = runTest {
+    tree("[" + (1..HfLimits.MAX_FILES + 1).joinToString(",") { gguf("m$it.gguf", it.toLong()) } + "]")
+    try {
+      client().ggufFiles("o/r")
+      fail("a listing over the limit was cut off silently")
+    } catch (e: HfListingLimitException) {
+      assertTrue(e.message!!.contains("${HfLimits.MAX_FILES}"))
+    }
+    // Exactly at the limit is fine.
+    tree("[" + (1..HfLimits.MAX_FILES).joinToString(",") { gguf("m$it.gguf", it.toLong()) } + "]")
     assertEquals(HfLimits.MAX_FILES, client().ggufFiles("o/r").size)
+  }
+
+  @Test
+  fun aProjectorListedAfterTwoThousandWeightsIsNotSilentlyDropped() = runTest {
+    // 1,999 weights, then the projector last (and largest): with the old cut-off of 2,000 files taken
+    // before anything else looked at the list, the projector fell off the end and the model lost vision.
+    val weights = (1..HfLimits.MAX_FILES - 1).joinToString(",") { gguf("w$it-Q4_K_M.gguf", it.toLong()) }
+    tree("[$weights,${gguf("mmproj-F16.gguf", 999_999)}]")
+    val files = client().ggufFiles("o/r")
+    assertEquals(HfLimits.MAX_FILES, files.size)
+    assertEquals("mmproj-F16.gguf", dev.lomio.data.hf.Projectors.pick(files)?.path)
+    // One more file and the listing is refused rather than the projector being the one to go.
+    tree("[$weights,${gguf("w-extra-Q4_K_M.gguf", 5)},${gguf("mmproj-F16.gguf", 999_999)}]")
+    try {
+      client().ggufFiles("o/r")
+      fail("the late projector was dropped without a word")
+    } catch (e: HfListingLimitException) {
+      // explicit
+    }
+  }
+
+  @Test
+  fun theShardsOfASplitModelAreNeverSplitAtTheLimit() = runTest {
+    val singles = { n: Int -> (1..n).joinToString(",") { gguf("s$it-Q4_K_M.gguf", it.toLong()) } }
+    fun parts(n: Int) = (1..n).joinToString(",") { gguf("big-Q8_0-%05d-of-%05d.gguf".format(it, n), 1_000_000L + it) }
+    // A group that fits entirely inside the limit comes out whole.
+    tree("[${singles(HfLimits.MAX_FILES - 3)},${parts(3)}]")
+    val whole = dev.lomio.data.hf.Shards.group(client().ggufFiles("o/r")).single { it.isSplit }
+    assertEquals(3, whole.parts.size)
+    // A group that straddles the limit is refused as a listing, not delivered as a first part whose
+    // other parts are "missing".
+    tree("[${singles(HfLimits.MAX_FILES - 2)},${parts(3)}]")
+    try {
+      client().ggufFiles("o/r")
+      fail("a shard group was split at the limit")
+    } catch (e: HfListingLimitException) {
+      // explicit
+    }
+  }
+
+  @Test(timeout = 60_000)
+  fun aDenseReplyUnderTheByteLimitIsStillBoundedByEntriesAndNotMaterialised() = runTest {
+    // About 5.5 MB of tiny entries: under the 8 MiB reply limit, yet 150,000 entries.
+    val dense = (1..150_000).joinToString(",") { """{"type":"file","path":"d$it.txt"}""" }
+    assertTrue(dense.length < HfLimits.MAX_BODY_BYTES)
+    tree("[$dense,${gguf("a.gguf")}]")
+    try {
+      client().ggufFiles("o/r")
+      fail("a listing of 150,000 entries was accepted")
+    } catch (e: HfListingLimitException) {
+      assertTrue(e.message!!.contains("${HfLimits.MAX_TREE_ENTRIES}"))
+    }
+    // A dense reply under the entry limit is read, and what it holds is kept.
+    val under = (1..HfLimits.MAX_TREE_ENTRIES - 2).joinToString(",") { """{"type":"directory","path":"d$it"}""" }
+    tree("[$under,${gguf("a.gguf", 7)},${gguf("b.gguf", 5)}]")
+    assertEquals(listOf("b.gguf", "a.gguf"), client().ggufFiles("o/r").map { it.path })
+  }
+
+  @Test
+  fun aFileWithoutAUsableSizeIsNotOfferedForDownload() = runTest {
+    // No size at all, zero, and an lfs record whose size is zero: nothing to check a download against.
+    tree(
+      """[{"type":"file","path":"nosize.gguf"},
+         {"type":"file","path":"zero.gguf","size":0},
+         {"type":"file","path":"lfszero.gguf","size":134,"lfs":{"oid":"abc","size":0}},
+         {"type":"file","path":"ok.gguf","size":134,"lfs":{"oid":"abc","size":4096}}]"""
+    )
+    assertEquals(listOf("ok.gguf"), client().ggufFiles("o/r").map { it.path })
   }
 
   @Test

@@ -28,8 +28,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The "why did the app close last time" notice on the chat screen, in English, Russian and
- * Ukrainian (the longest strings), light and dark. Each frame checks that the real, localized text
+ * The "why did the app close last time" notice on the chat screen: all three notices (low memory,
+ * native crash, ANR) in English, Russian and Ukrainian (the longest strings), light and dark: 18
+ * frames, each one a test, so a missing combination is a missing test. Each frame checks that the real, localized text
  * is wholly visible and that Dismiss reaches the actions; the PNGs are what CI posts on the PR.
  */
 @RunWith(AndroidJUnit4::class)
@@ -87,6 +88,10 @@ class ExitNoticeScreenshotTest {
 
   @Test fun enNativeCrashLight() = shoot("en", ExitNotice.NATIVE_CRASH, dark = false)
 
+  @Test fun enNativeCrashDark() = shoot("en", ExitNotice.NATIVE_CRASH, dark = true)
+
+  @Test fun enAnrLight() = shoot("en", ExitNotice.ANR, dark = false)
+
   @Test fun enAnrDark() = shoot("en", ExitNotice.ANR, dark = true)
 
   @Test @Config(qualifiers = "+ru") fun ruLowMemoryLight() = shoot("ru", ExitNotice.LOW_MEMORY, dark = false)
@@ -95,6 +100,10 @@ class ExitNoticeScreenshotTest {
 
   @Test @Config(qualifiers = "+ru") fun ruNativeCrashLight() = shoot("ru", ExitNotice.NATIVE_CRASH, dark = false)
 
+  @Test @Config(qualifiers = "+ru") fun ruNativeCrashDark() = shoot("ru", ExitNotice.NATIVE_CRASH, dark = true)
+
+  @Test @Config(qualifiers = "+ru") fun ruAnrLight() = shoot("ru", ExitNotice.ANR, dark = false)
+
   @Test @Config(qualifiers = "+ru") fun ruAnrDark() = shoot("ru", ExitNotice.ANR, dark = true)
 
   @Test @Config(qualifiers = "+uk") fun ukLowMemoryLight() = shoot("uk", ExitNotice.LOW_MEMORY, dark = false)
@@ -102,6 +111,10 @@ class ExitNoticeScreenshotTest {
   @Test @Config(qualifiers = "+uk") fun ukLowMemoryDark() = shoot("uk", ExitNotice.LOW_MEMORY, dark = true)
 
   @Test @Config(qualifiers = "+uk") fun ukNativeCrashLight() = shoot("uk", ExitNotice.NATIVE_CRASH, dark = false)
+
+  @Test @Config(qualifiers = "+uk") fun ukNativeCrashDark() = shoot("uk", ExitNotice.NATIVE_CRASH, dark = true)
+
+  @Test @Config(qualifiers = "+uk") fun ukAnrLight() = shoot("uk", ExitNotice.ANR, dark = false)
 
   @Test @Config(qualifiers = "+uk") fun ukAnrDark() = shoot("uk", ExitNotice.ANR, dark = true)
 

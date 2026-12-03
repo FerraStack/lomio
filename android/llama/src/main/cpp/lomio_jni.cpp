@@ -448,6 +448,25 @@ Prompt tokenize_prompt(Session * s, const common_chat_prompt & rendered, const s
     return out;
 }
 
+// The integer types read_gguf_int understands. Every other type (string, float, bool, array of
+// arrays) has no integer reading.
+bool gguf_is_integer(gguf_type t) {
+    switch (t) {
+        case GGUF_TYPE_UINT8: case GGUF_TYPE_INT8:
+        case GGUF_TYPE_UINT16: case GGUF_TYPE_INT16:
+        case GGUF_TYPE_UINT32: case GGUF_TYPE_INT32:
+        case GGUF_TYPE_UINT64: case GGUF_TYPE_INT64:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Reads an integer (or the maximum of an integer array) into `out`; leaves `out` alone, never
+// aborts, when the key is missing or holds anything else. ggml's gguf_get_* accessors GGML_ASSERT
+// on a type mismatch, and an assert is abort(): a hostile file must never reach one, so the type
+// is checked BEFORE any accessor that asserts on it is called (gguf_get_arr_data asserts the
+// element type is not a string; gguf_get_val_data asserts the value is not a string).
 void read_gguf_int(const gguf_context * g, const std::string & key, jlong & out) {
     const int64_t id = gguf_find_key(g, key.c_str());
     if (id < 0) return;
@@ -468,14 +487,15 @@ void read_gguf_int(const gguf_context * g, const std::string & key, jlong & out)
     if (type == GGUF_TYPE_ARRAY) {
         // e.g. per-layer head_count_kv: report the maximum
         const gguf_type at = gguf_get_arr_type(g, id);
+        if (!gguf_is_integer(at)) return; // strings, floats, bools: no integer reading
         const size_t n = gguf_get_arr_n(g, id);
+        if (n == 0) return;
         const void * data = gguf_get_arr_data(g, id);
-        // A string/array/float array has no integer reading; an empty one has no data pointer.
-        if (data == nullptr || n == 0) return;
+        if (data == nullptr) return;
         int64_t best = -1;
         for (size_t i = 0; i < n; ++i) best = std::max(best, scalar(at, data, i));
         out = best;
-    } else {
+    } else if (gguf_is_integer(type)) {
         out = scalar(type, gguf_get_val_data(g, id), 0);
     }
 }

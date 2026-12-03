@@ -61,6 +61,25 @@ class HttpHardeningTest {
   }
 
   @Test
+  fun framingThatIsNotCompleteIsABadRequest() {
+    // Ends right after the zero chunk: the empty line that terminates the body never came.
+    assertEquals(400, statusOf(chunked("5\r\nhello\r\n0\r\n")))
+    assertEquals(400, statusOf(chunked("5\r\nhello\r\n0")))
+    assertEquals(400, statusOf(chunked("5\r\nhello\r\n0\r\nX-T: v\r\n")))
+    // Ends inside or before the CRLF that follows a chunk's data.
+    assertEquals(400, statusOf(chunked("5\r\nhello")))
+    assertEquals(400, statusOf(chunked("5\r\nhello\r")))
+    assertEquals(400, statusOf(chunked("5\r\nhello\r\n")))
+  }
+
+  @Test
+  fun bytesWhereTheLineBreakAfterAChunkBelongsAreABadRequest() {
+    assertEquals(400, statusOf(chunked("5\r\nhelloXX0\r\n\r\n")))
+    assertEquals(400, statusOf(chunked("5\r\nhello\rX0\r\n\r\n")))
+    assertEquals(400, statusOf(chunked("5\r\nhello0\r\n\r\n")))
+  }
+
+  @Test
   fun endlessTrailersAreCutOffLikeEndlessHeaders() {
     val trailers = "X-T: v\r\n".repeat(20_000)
     assertEquals(431, statusOf(chunked("0\r\n$trailers\r\n")))

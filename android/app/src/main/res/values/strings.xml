@@ -203,6 +203,7 @@
     <string name="dl_access_denied">Access denied (HTTP %1$d). Gated model? Add a Hugging Face token in Settings.</string>
     <string name="dl_not_found">File not found on Hugging Face (HTTP 404).</string>
     <string name="dl_corrupt">Downloaded file is corrupt (checksum mismatch). Try again.</string>
+    <string name="dl_size_unknown">No usable size for %1$s: it can\'t be downloaded safely. Open the repository again to refresh the list.</string>
     <string name="dl_channel">Model downloads</string>
     <string name="dl_notification_title">Downloading %1$s</string>
     <string name="dl_starting">Starting…</string>

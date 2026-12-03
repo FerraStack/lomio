@@ -202,6 +202,7 @@
     <string name="dl_access_denied">Доступ заборонено (HTTP %1$d). Модель з обмеженим доступом? Додайте токен Hugging Face у налаштуваннях.</string>
     <string name="dl_not_found">Файл не знайдено на Hugging Face (HTTP 404).</string>
     <string name="dl_corrupt">Завантажений файл пошкоджено (контрольна сума не збіглася). Спробуйте ще раз.</string>
+    <string name="dl_size_unknown">Немає придатного розміру для %1$s: безпечно завантажити його не вдається. Відкрийте репозиторій ще раз, щоб оновити список.</string>
     <string name="dl_channel">Завантаження моделей</string>
     <string name="dl_notification_title">Завантажуємо %1$s</string>
     <string name="dl_starting">Починаємо…</string>

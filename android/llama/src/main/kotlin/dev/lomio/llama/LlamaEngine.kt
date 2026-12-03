@@ -30,6 +30,7 @@ class LlamaEngine(
   private val gpuKernelCacheDir: String? = null,
   /** Per-chat KV caches on disk; null disables the prompt cache. */
   val promptCache: PromptCache? = null,
+  private val native: NativeModelApi = NativeModelApi.Real,
 ) : InferenceEngine {
   private val dispatcher: CoroutineDispatcher =
     Executors.newSingleThreadExecutor { r -> Thread(r, "lomio-llama").apply { isDaemon = true } }
@@ -51,48 +52,49 @@ class LlamaEngine(
 
   override suspend fun load(path: String, params: LoadParams): ModelInfo =
     withContext(dispatcher) {
-      refuseCorruptFiles(path, params)
-      // ggml-opencl caches compiled kernels there (the default, the temp dir, isn't writable).
-      gpuKernelCacheDir?.let { runCatching { Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", it, false) } }
-      NativeBridge.ensureInitialized(nativeLibDir)
-      freeCurrent()
-      _state.value = EngineState.Loading(path)
+      // Every file llama.cpp will open (all parts of a split model, the projector) is opened and
+      // checked as one set first. A corrupt one is refused here with a reason, before native code
+      // sees any of them.
+      val pinned =
+        try {
+          PinnedFiles.open(File(path), params.mmprojPath?.let(::File))
+        } catch (e: InvalidModelFileException) {
+          // A failed load never leaves the previous model behind: like every other failure it
+          // releases it, so the engine, the manager's active id and the native handle agree.
+          freeCurrent()
+          _state.value = EngineState.Failed(path, e.message.orEmpty())
+          throw e
+        }
       try {
-        handle =
-          NativeBridge.nativeLoad(
-            path.toByteArray(),
-            params.nCtx,
-            params.nThreads,
-            params.nBatch,
-            params.nGpuLayers,
-            params.useMmap,
-            params.chatTemplate?.takeIf { it.isNotBlank() }?.toByteArray(),
-            params.mmprojPath?.toByteArray(),
-          )
-        val info = readInfo(handle)
-        loadedPath = path
-        loadedInfo = info
-        _state.value = EngineState.Loaded(path, info)
-        info
-      } catch (e: Throwable) {
-        handle = 0L
-        _state.value = EngineState.Failed(path, e.message ?: e.toString())
-        throw e
+        // ggml-opencl caches compiled kernels there (the default, the temp dir, isn't writable).
+        gpuKernelCacheDir?.let { runCatching { Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", it, false) } }
+        native.ensureInitialized(nativeLibDir)
+        freeCurrent()
+        _state.value = EngineState.Loading(path)
+        var loaded = 0L
+        try {
+          // The names must still lead to the files that were checked, right before native code
+          // opens them and again once it has: a download moving a new file into place in between
+          // is refused, never loaded.
+          pinned.requireUnchanged()
+          loaded = native.load(path, params)
+          pinned.requireUnchanged()
+          val info = readInfo(loaded)
+          handle = loaded
+          loadedPath = path
+          loadedInfo = info
+          _state.value = EngineState.Loaded(path, info)
+          info
+        } catch (e: Throwable) {
+          if (loaded != 0L) runCatching { native.free(loaded) }
+          handle = 0L
+          _state.value = EngineState.Failed(path, e.message ?: e.toString())
+          throw e
+        }
+      } finally {
+        pinned.close()
       }
     }
-
-  /**
-   * A corrupt or truncated model or projector file is refused here with a reason, before llama.cpp
-   * (native code, where a bad length field is a crash) sees it. The state becomes Failed like any
-   * other load error, so the chat screen shows the reason.
-   */
-  private fun refuseCorruptFiles(path: String, params: LoadParams) {
-    val problem =
-      GgufHeader.check(File(path)) ?: params.mmprojPath?.let { GgufHeader.check(File(it)) } ?: return
-    val error = InvalidModelFileException(problem)
-    _state.value = EngineState.Failed(path, error.message.orEmpty())
-    throw error
-  }
 
   override suspend fun unload() {
     NativeBridge.nativeStopIfLoaded(opIds.get())
@@ -255,7 +257,7 @@ class LlamaEngine(
   private fun freeCurrent() {
     if (handle != 0L) {
       saveCurrentCache(handle)
-      NativeBridge.nativeFree(handle)
+      native.free(handle)
       handle = 0L
     }
     cacheKey = null
@@ -267,7 +269,7 @@ class LlamaEngine(
   private fun readInfo(h: Long): ModelInfo {
     val longs = LongArray(7)
     val strings = arrayOfNulls<ByteArray>(5)
-    NativeBridge.nativeModelInfo(h, longs, strings)
+    native.modelInfo(h, longs, strings)
     return ModelInfo(
       description = strings[0]?.decodeToString().orEmpty(),
       architecture = strings[1]?.decodeToString(),
@@ -311,12 +313,17 @@ private fun DoubleArray.toStats() =
 object Gguf {
   /** Returns null if [path] is not a readable GGUF file. */
   fun read(path: String): GgufMetadata? {
-    // The header is checked in Kotlin first: a hostile length field never reaches the native parser.
-    if (GgufHeader.check(File(path)) != null) return null
+    val file = File(path)
+    // The header is checked in Kotlin first: a hostile length field, an array that would need
+    // gigabytes, or a tensor that isn't all there never reaches the native parser.
+    val before = try { FileIdentity.of(file) } catch (e: java.io.IOException) { return null }
+    if (GgufHeader.check(file) != null) return null
     NativeBridge.ensureLoaded()
     val longs = LongArray(10)
     val strings = arrayOfNulls<ByteArray>(4)
     if (!NativeBridge.nativeReadGguf(path.toByteArray(), longs, strings)) return null
+    // The name must still lead to the file that was checked.
+    if (try { FileIdentity.of(file) } catch (e: java.io.IOException) { null } != before) return null
     fun int(i: Int): Int? = longs[i].takeIf { it >= 0 }?.toInt()
     return GgufMetadata(
       architecture = strings[0]?.decodeToString(),

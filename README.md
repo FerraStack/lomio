@@ -177,12 +177,18 @@ How the parts work:
 - **Why the last run ended.** On Android 11+ the first foreground after a kill reads the system's
   own exit history (`ApplicationExitInfo`) and shows one dismissible notice for a low-memory kill,
   a native crash (in llama.cpp) or an ANR. A swipe-away, force stop or normal exit says nothing.
-  The newest handled exit is remembered, so each is shown once. Nothing leaves the device.
-- **Untrusted input.** GGUF headers (checked in Kotlin before llama.cpp opens a file: counts and
-  lengths bounded by the file's size, tensor offsets inside it), Hugging Face replies (size,
-  nesting, repo ids, paths, sizes), chat exports (size, nesting, id collisions), downloads (never
-  more bytes than announced) and local API requests are parsed as hostile; a bad one is refused with
-  a message. Lomio has no archive extraction.
+  Handled exits are remembered by identity (process, time and reason, never by comparing times), so
+  each is shown once and a device clock set back can't hide a new one. Nothing leaves the device.
+- **Untrusted input.** GGUF files (every part of a split model and the projector are opened and
+  checked in Kotlin as one set before llama.cpp opens them: counts and lengths bounded by the
+  file's size, the metadata llama.cpp would allocate bounded to 256 MiB at its peak, every tensor
+  entirely inside the file by ggml's own type sizes; the files llama.cpp then loads must still be
+  those very files, or the load is refused and released), Hugging Face replies (decoded one entry
+  at a time; a listing over 2,000 GGUF files is refused, never cut), chat exports (every database
+  row measured whole against the cursor window, id collisions), downloads (a size is required and
+  never exceeded; the finished file must pass the GGUF check too) and local API requests (strict
+  chunked framing) are parsed as hostile; a bad one is refused with a message. Lomio has no
+  archive extraction.
 - **Storage.** Models live in `noBackupFilesDir`. Backup and device-transfer rules exclude the
   models and the settings; the HF token is stored only as Keystore-encrypted ciphertext.
 

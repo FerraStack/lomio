@@ -4,12 +4,15 @@ import dev.lomio.domain.JsonDepth
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.decodeToSequence
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -146,7 +149,11 @@ object GgufNames {
 }
 
 /** A reply from the Hub that Lomio refuses: too large, not the expected JSON, or carrying unsafe values. */
-class HfApiException(message: String) : IOException(message)
+open class HfApiException(message: String) : IOException(message)
+
+/** A repository lists more than Lomio shows: refused as a whole, so no part of a model is silently left out. */
+class HfListingLimitException(repo: String) :
+  HfApiException("$repo lists more than ${HfLimits.MAX_FILES} GGUF files (or ${HfLimits.MAX_TREE_ENTRIES} entries): too many to show")
 
 /**
  * What a Hub reply may contain before Lomio refuses it. The Hub is trusted to be the Hub, but its
@@ -160,8 +167,15 @@ object HfLimits {
   /** Models kept from one search reply, however many it holds. */
   const val MAX_MODELS = 200
 
-  /** GGUF files kept from one repository listing. */
+  /**
+   * GGUF files one repository listing may hold (weights, split parts and projectors together). A
+   * listing over it is refused with a message, not cut off: a cut would drop whatever came last
+   * (the projector, the rest of a split model) without telling anyone.
+   */
   const val MAX_FILES = 2_000
+
+  /** Entries of one tree reply looked at, of any kind; a listing past it is not a model repository. */
+  const val MAX_TREE_ENTRIES = 100_000
 
   const val MAX_PATH_CHARS = 512
   const val MAX_FIELD_CHARS = 128
@@ -270,19 +284,42 @@ class HfClient(
         .addPathSegment(sha ?: revision)
         .addQueryParameter("recursive", "true")
         .build()
-    val entries = decode<List<ApiTreeEntry>>(get(url), "file list")
-    return entries
-      .asSequence()
-      .filter { it.type == "file" && it.path.endsWith(".gguf", ignoreCase = true) }
-      // The path becomes a file name and a URL: a path that escapes the repo is dropped, not cleaned.
-      .filter { HfLimits.isSafeRepoPath(it.path) }
-      .map { HfFile(repo, it.path, it.lfs?.size ?: it.size ?: 0, it.lfs?.oid, sha) }
-      // A negative or absurd size, or a hash that is not a short printable token, is a corrupt entry.
-      .filter { it.sizeBytes in 0..HfLimits.MAX_FILE_BYTES }
-      .filter { f -> f.sha256 == null || (f.sha256.length <= HfLimits.MAX_FIELD_CHARS && f.sha256.none { it <= ' ' || it == '\u007F' }) }
-      .take(HfLimits.MAX_FILES)
-      .toList()
-      .sortedBy { it.sizeBytes }
+    return ggufFilesIn(repo, sha, get(url))
+  }
+
+  /**
+   * The GGUF files of a tree reply, smallest first. The reply is decoded one entry at a time, so
+   * what is held is the GGUF files found, never the whole listing; looking at more than
+   * [HfLimits.MAX_TREE_ENTRIES] entries or keeping more than [HfLimits.MAX_FILES] files is an
+   * [HfListingLimitException], not a silent cut.
+   */
+  @OptIn(ExperimentalSerializationApi::class)
+  private fun ggufFilesIn(repo: String, sha: String?, text: String): List<HfFile> {
+    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a file list reply that is nested too deeply")
+    val found = ArrayList<HfFile>()
+    var seen = 0
+    try {
+      for (e in json.decodeToSequence(text.byteInputStream(), ApiTreeEntry.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)) {
+        if (++seen > HfLimits.MAX_TREE_ENTRIES) throw HfListingLimitException(repo)
+        if (e.type != "file" || !e.path.endsWith(".gguf", ignoreCase = true)) continue
+        // The path becomes a file name and a URL: a path that escapes the repo is dropped, not cleaned.
+        if (!HfLimits.isSafeRepoPath(e.path)) continue
+        // A size that is missing, zero, negative or absurd is a corrupt entry: without the true size the
+        // download can't tell the file from a stream that never ends, so the file isn't offered at all.
+        val size = e.lfs?.size ?: e.size ?: 0L
+        if (size !in 1..HfLimits.MAX_FILE_BYTES) continue
+        // A hash that is not a short printable token is a corrupt entry too.
+        val oid = e.lfs?.oid
+        if (oid != null && (oid.length > HfLimits.MAX_FIELD_CHARS || oid.any { it <= ' ' || it == '\u007F' })) continue
+        if (found.size >= HfLimits.MAX_FILES) throw HfListingLimitException(repo)
+        found += HfFile(repo, e.path, size, oid, sha)
+      }
+    } catch (e: HfApiException) {
+      throw e
+    } catch (e: IllegalArgumentException) { // SerializationException is one
+      throw HfApiException("Hugging Face sent a file list reply Lomio can't read")
+    }
+    return found.sortedBy { it.sizeBytes }
   }
 
   private fun requireRepo(repo: String) {

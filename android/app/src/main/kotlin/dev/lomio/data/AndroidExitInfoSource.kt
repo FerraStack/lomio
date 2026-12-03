@@ -21,7 +21,7 @@ class AndroidExitInfoSource(private val context: Context) : ExitInfoSource {
     // null package = this app; pid 0 = every process. Never throws for our own package, but a
     // vendor ROM may, and a missing notice must not cost the user the app.
     return runCatching {
-        am.getHistoricalProcessExitReasons(null, 0, max).map { ExitRecord(it.timestamp, it.reason) }
+        am.getHistoricalProcessExitReasons(null, 0, max).map { ExitRecord(it.timestamp, it.reason, it.pid) }
       }
       .getOrDefault(emptyList())
   }

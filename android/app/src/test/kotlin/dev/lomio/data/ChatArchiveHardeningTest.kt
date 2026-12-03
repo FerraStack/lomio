@@ -3,6 +3,7 @@ package dev.lomio.data
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.data.db.LomioDatabase
+import dev.lomio.data.db.MessageRole
 import dev.lomio.data.transfer.ArchiveException
 import dev.lomio.data.transfer.ChatArchive
 import java.io.ByteArrayInputStream
@@ -166,22 +167,96 @@ class ChatArchiveHardeningTest {
     assertTrue(repo.messages("loop").isNotEmpty())
   }
 
+  /** The stored size of one message row, as the importer measures it. */
+  private fun bytesOf(vararg texts: String?) = texts.sumOf { ChatArchive.utf8Size(it) + 16 }
+
   @Test
-  fun aFieldAtTheLimitIsStoredAndReadBack() = runTest {
-    val big = "é".repeat(ChatArchive.MAX_FIELD_CHARS)
-    ChatArchive(db).importJson(export(chat("big", message("m", content = big))))
+  fun aRowJustUnderTheBudgetIsStoredAndReadBack() = runTest {
+    // Three-byte characters: the budget is bytes of the whole row, not characters of one field.
+    val fixed = bytesOf("m", "c", null, "user", "", null, "COMPLETE", null, null)
+    val big = "€".repeat(((ChatArchive.MAX_ROW_BYTES - fixed) / 3).toInt())
+    ChatArchive(db).importJson(export(chat("c", message("m", content = big))))
     assertEquals(big.length, ChatRepository(db).message("m")!!.content.length)
   }
 
   @Test
-  fun aFieldPastTheLimitIsRefusedBecauseTheRowCouldNotBeReadBack() = runTest {
-    // A row over the database cursor window (2 MB) throws when read: the chat would never open again.
-    val big = "x".repeat(ChatArchive.MAX_FIELD_CHARS + 1)
+  fun aRowOverTheBudgetIsRefusedBecauseItCouldNotBeReadBackAndNothingIsKept() = runTest {
+    // A row over the database cursor window (2 MiB) throws when read: the chat would never open again.
+    val big = "x".repeat(ChatArchive.MAX_ROW_BYTES + 1)
     assertEquals(ChatArchive.TOO_LARGE, assertRefused(export(chat("c", message("m", content = big)))).message)
     assertEquals(ChatArchive.TOO_LARGE, assertRefused(export(chat("c", message("m")).replace("t-c", big))).message)
     assertEquals(ChatArchive.TOO_LARGE, assertRefused(export(chat("c", """{"id":"m","role":"user","content":"x","reasoning":"$big","createdAt":1}"""))).message)
-    // Nothing of the refused file was kept.
     assertEquals(null, ChatRepository(db).message("m"))
+    assertEquals(null, db.conversations().get("c"))
+  }
+
+  @Test
+  fun anIdParentOrLeafTooBigForTheRowIsRefusedAsAWholeFileEvenWithShortContent() = runTest {
+    val id = "i".repeat(2 * 1024 * 1024) // 2 MiB: fits the archive cap, not a cursor window
+    // The message id, its parent link, the chat's leaf and the chat's own id.
+    val files =
+      listOf(
+        export(chat("c", message("ok"), message(id))),
+        export(chat("c", message("ok"), message("m2", parent = id))),
+        export(chat("c", message("ok")).replace(""""createdAt":1,"updatedAt""", """"leafId":"$id","createdAt":1,"updatedAt""")),
+        export(chat(id, message("ok"))),
+      )
+    for (f in files) assertEquals(ChatArchive.TOO_LARGE, assertRefused(f).message)
+    // Atomic: the valid first message of each refused file was not kept either.
+    assertEquals(null, ChatRepository(db).message("ok"))
+    assertEquals(null, db.conversations().get("c"))
+  }
+
+  @Test
+  fun aLaterBadRowRefusesTheWholeFileIncludingEarlierGoodChats() = runTest {
+    val big = "x".repeat(ChatArchive.MAX_ROW_BYTES)
+    assertEquals(ChatArchive.TOO_LARGE, assertRefused(export(chat("good", message("g1")), chat("bad", message("b1", content = big)))).message)
+    assertEquals(null, db.conversations().get("good"))
+    assertEquals(null, ChatRepository(db).message("g1"))
+  }
+
+  @Test
+  fun aPromptOfTwoHundredThousandAndOneCharactersSurvivesARealExportAndImport() = runTest {
+    // What the send path stores: no length limit, 200,001 characters of ordinary text.
+    val prompt = "Привіт, світе! ".repeat(14_000).take(200_001)
+    assertEquals(200_001, prompt.length)
+    val chats = ChatRepository(db)
+    val conversation = chats.create(null)
+    chats.addMessage(conversation.id, MessageRole.USER, prompt)
+    chats.addMessage(conversation.id, MessageRole.ASSISTANT, "ok", modelId = null)
+    val text = ChatArchive(db).exportJson()
+
+    // A second, empty database: the file travels to another phone.
+    val other = LomioDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    try {
+      val result = ChatArchive(other).importJson(text)
+      assertEquals(1, result.imported)
+      val back = other.messages().list(conversation.id)
+      assertEquals(listOf(prompt, "ok"), back.map { it.content })
+      assertEquals(db.messages().list(conversation.id).map { it.id }, back.map { it.id })
+      // And it exports again to the same content: the round trip is stable.
+      assertEquals(text.length, ChatArchive(other).exportJson().length)
+    } finally {
+      other.close()
+    }
+  }
+
+  @Test
+  fun everyMessageTheAppCanWriteInOneRowIsAccepted() = runTest {
+    // A user prompt, a long reply with its reasoning and a stats record, at 3 bytes a character.
+    val body = "€".repeat(200_000)
+    val chats = ChatRepository(db)
+    val c = chats.create(null)
+    chats.addMessage(c.id, MessageRole.USER, body)
+    val reply = chats.addMessage(c.id, MessageRole.ASSISTANT, body)
+    db.messages().finish(reply.id, body, body, dev.lomio.data.db.MessageStatus.COMPLETE, null)
+    val text = ChatArchive(db).exportJson()
+    val other = LomioDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    try {
+      assertEquals(1, ChatArchive(other).importJson(text).imported)
+    } finally {
+      other.close()
+    }
   }
 
   // --- fuzzing with fixed seeds ---

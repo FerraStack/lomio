@@ -80,11 +80,44 @@ class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long =
     const val MAX_IMPORT_BYTES = 64L * 1024 * 1024
 
     /**
-     * Longest title, prompt, message or reasoning text taken in. A database row over the 2 MB cursor
-     * window cannot be read back (the chat would never open); 200,000 characters is 800 KB at worst
-     * and far above any reply a phone model writes.
+     * Most bytes of text one database row may hold. Android reads a row through a 2 MiB cursor
+     * window, and a row that doesn't fit throws when read: the chat would never open again. The whole
+     * row counts (ids, parent, text, reasoning, stats), not one field, so an id of 2 MiB over a one-word
+     * message is as unreadable as a 2 MiB message. The limit sits under the window and above what
+     * Lomio itself writes: a prompt of any length a chat can usefully send (a 200,001-character one
+     * is 600 KB at most) is exported and imports again.
      */
-    const val MAX_FIELD_CHARS = 200_000
+    const val MAX_ROW_BYTES = 1_572_864
+
+    /** Longest id (the app's own are 36-character UUIDs). */
+    const val MAX_ID_CHARS = 256
+
+    /** What each column costs beside its text in a cursor window (type tag, offset, terminator). */
+    private const val COLUMN_OVERHEAD = 16
+
+    /** Bytes [s] takes in UTF-8, counted without encoding it (a lone surrogate counts as 3, the worst case). */
+    internal fun utf8Size(s: String?): Long {
+      if (s == null) return 0
+      var n = 0L
+      var i = 0
+      while (i < s.length) {
+        val c = s[i]
+        when {
+          c.code < 0x80 -> n += 1
+          c.code < 0x800 -> n += 2
+          Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1]) -> {
+            n += 4
+            i++
+          }
+          else -> n += 3
+        }
+        i++
+      }
+      return n
+    }
+
+    /** Bytes the columns [texts] take in a cursor window. */
+    private fun rowBytes(vararg texts: String?): Long = texts.sumOf { utf8Size(it) + COLUMN_OVERHEAD }
 
     /**
      * Reads an export from [input], refusing more than [max] bytes. The size is checked as the bytes
@@ -182,12 +215,18 @@ class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long =
     if (file.format != ArchiveFile.FORMAT) throw ArchiveException(NOT_LOMIO)
     if (file.version > 1) throw ArchiveException(NEWER_VERSION)
     if (file.version < 1) throw ArchiveException(NOT_LOMIO)
-    val tooLong =
-      file.conversations.any { c ->
-        listOfNotNull(c.title, c.systemPrompt, c.generationJson).any { it.length > MAX_FIELD_CHARS } ||
-          c.messages.any { m -> listOfNotNull(m.content, m.reasoning, m.statsJson).any { it.length > MAX_FIELD_CHARS } }
+    // Every row that would be written is measured first, as it would be stored (ids and links
+    // included): one that couldn't be read back refuses the whole file before anything is written.
+    for (c in file.conversations) {
+      val conversationRow = rowBytes(c.id, c.title, c.systemPrompt, c.generationJson, c.leafId)
+      if (conversationRow > MAX_ROW_BYTES) throw ArchiveException(TOO_LARGE)
+      if (listOfNotNull(c.id, c.leafId).any { it.length > MAX_ID_CHARS }) throw ArchiveException(TOO_LARGE)
+      for (m in c.messages) {
+        if (listOfNotNull(m.id, m.parentId).any { it.length > MAX_ID_CHARS }) throw ArchiveException(TOO_LARGE)
+        val messageRow = rowBytes(m.id, c.id, m.parentId, m.role, m.content, m.reasoning, m.status, m.model, m.statsJson)
+        if (messageRow > MAX_ROW_BYTES) throw ArchiveException(TOO_LARGE)
       }
-    if (tooLong) throw ArchiveException(TOO_LARGE)
+    }
     var imported = 0
     var skipped = 0
     db.withTransaction {

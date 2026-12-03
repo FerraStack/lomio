@@ -17,6 +17,9 @@ enum class GgufProblem(val message: String) {
   BAD_TYPE("The header uses an unknown value type."),
   BAD_ALIGNMENT("The header declares an invalid alignment."),
   BAD_TENSOR("A tensor entry is invalid."),
+  METADATA_TOO_LARGE("The model's metadata is too large to read safely on this device."),
+  BAD_SPLIT("The parts of this split model don't match each other."),
+  CHANGED("A model file changed while it was being loaded."),
 }
 
 /** Thrown where a file the user picked is refused because its header is corrupt. */
@@ -41,8 +44,23 @@ object GgufHeader {
   /** ggml's GGML_MAX_DIMS. */
   const val MAX_DIMS = 4
 
-  /** Highest ggml_type id accepted; ggml defines about 40 today. */
-  const val MAX_TENSOR_TYPE = 255
+  /**
+   * Most memory the native reader may need for a file's metadata (keys, values, arrays, tensor
+   * table), as an estimate of its PEAK: ggml reads an array into a vector and then copies it into
+   * the key/value table, so each value counts twice. Ordinary vocabularies (a quarter million
+   * tokens and a million merges) estimate well under 100 MiB; a 512 MiB array of numbers would
+   * need about 1 GiB, which is refused here, before any native code allocates it.
+   */
+  const val MAX_METADATA_BYTES = 256L shl 20
+
+  /** Native bytes per key/value entry beyond its key and value (ggml's gguf_kv), peak. */
+  private const val KV_OVERHEAD = 256L
+
+  /** Native bytes per tensor entry (ggml's gguf_tensor_info holds a whole ggml_tensor), peak. */
+  private const val TENSOR_OVERHEAD = 512L
+
+  /** One std::string in a vector: the object, a heap block for long ones and allocator slack. */
+  private const val STRING_OVERHEAD = 64L
 
   /** Array of arrays is not something ggml reads; a value of nesting this deep is hostile. */
   private const val MAX_ARRAY_NESTING = 1
@@ -65,23 +83,33 @@ object GgufHeader {
   private const val T_INT64 = 11
   private const val T_FLOAT64 = 12
 
+  /** What the check learned: the first [problem] (null if the header is sound) and how many files the model is split into. */
+  class Inspection(val problem: GgufProblem?, val splitCount: Int = 1)
+
   /** Null if [file]'s header is sound, else the first problem found. */
-  fun check(file: File): GgufProblem? =
-    try {
-      file.inputStream().buffered(64 * 1024).use { check(it, file.length()) }
-    } catch (e: IOException) {
-      GgufProblem.UNREADABLE
-    }
+  fun check(file: File): GgufProblem? = inspect(file).problem
 
   /** [check] on a stream of [totalSize] bytes (the whole file's length; the stream may be positioned at 0 only). */
-  fun check(input: InputStream, totalSize: Long): GgufProblem? =
+  fun check(input: InputStream, totalSize: Long): GgufProblem? = inspect(input, totalSize).problem
+
+  fun inspect(file: File): Inspection =
     try {
-      validate(Reader(input, totalSize))
-      null
+      file.inputStream().buffered(64 * 1024).use { inspect(it, file.length()) }
+    } catch (e: IOException) {
+      Inspection(GgufProblem.UNREADABLE)
+    }
+
+  /**
+   * [check] that also reports `split.count`, the number of files llama.cpp will open for this model
+   * (it derives their names from the first file's name and this key, not from the folder).
+   */
+  fun inspect(input: InputStream, totalSize: Long): Inspection =
+    try {
+      Inspection(null, validate(Reader(input, totalSize)))
     } catch (e: Invalid) {
-      e.problem
+      Inspection(e.problem)
     } catch (e: EOFException) {
-      GgufProblem.TRUNCATED
+      Inspection(GgufProblem.TRUNCATED)
     }
 
   private class Invalid(val problem: GgufProblem) : RuntimeException(problem.message, null, false, false)
@@ -97,6 +125,16 @@ object GgufHeader {
       get() = size - pos
 
     private val scratch = ByteArray(8)
+
+    /** Estimated peak native bytes the metadata read so far needs; see [MAX_METADATA_BYTES]. */
+    private var metadataBytes = 0L
+
+    fun charge(bytes: Long) {
+      if (bytes < 0 || bytes > MAX_METADATA_BYTES - metadataBytes) fail(GgufProblem.METADATA_TOO_LARGE)
+      metadataBytes += bytes
+    }
+
+    fun u16(): Long = bytes(2).let { le(2) }
 
     fun u32(): Long = bytes(4).let { le(4) }
 
@@ -160,7 +198,8 @@ object GgufHeader {
       else -> -1
     }
 
-  private fun validate(r: Reader) {
+  /** Walks the whole header; returns the model's `split.count` (1 when absent or invalid). */
+  private fun validate(r: Reader): Int {
     if (r.size < 24) fail(GgufProblem.TOO_SMALL)
     if (r.u32() != MAGIC) fail(GgufProblem.BAD_MAGIC)
     val version = r.u32()
@@ -172,50 +211,85 @@ object GgufHeader {
     if (nTensors < 0 || nKv < 0) fail(GgufProblem.BAD_COUNT)
     if (nKv > r.remaining / MIN_KV_BYTES) fail(GgufProblem.BAD_COUNT)
     if (nTensors > r.remaining / MIN_TENSOR_BYTES) fail(GgufProblem.BAD_COUNT)
+    // The tensor table is materialized natively before anything else is read.
+    r.charge(nTensors * TENSOR_OVERHEAD)
 
     var alignment = DEFAULT_ALIGNMENT
+    var splitCount = 1
     for (i in 0 until nKv) {
       val keyLen = r.u64()
       if (keyLen < 1 || keyLen > MAX_KEY_BYTES || keyLen > r.remaining) fail(GgufProblem.BAD_LENGTH)
       val key = r.readSmall(keyLen.toInt())
       val type = r.u32()
       if (type !in 0..T_FLOAT64.toLong()) fail(GgufProblem.BAD_TYPE)
-      if (type.toInt() == T_UINT32 && key.contentEquals(ALIGNMENT_KEY)) {
+      r.charge(KV_OVERHEAD + 2 * keyLen)
+      if (key.contentEquals(ALIGNMENT_KEY)) {
+        // ggml refuses any other type for this key; say so here instead of at the native reader.
+        if (type.toInt() != T_UINT32) fail(GgufProblem.BAD_ALIGNMENT)
         alignment = r.u32()
         if (alignment < 1 || alignment > MAX_ALIGNMENT || alignment and (alignment - 1) != 0L) {
           fail(GgufProblem.BAD_ALIGNMENT)
         }
+      } else if (type.toInt() == T_UINT16 && key.contentEquals(SPLIT_COUNT_KEY)) {
+        splitCount = r.u16().toInt().coerceAtLeast(1)
       } else {
         skipValue(r, type.toInt(), nesting = 0)
       }
     }
 
-    var maxOffset = 0L
+    // Tensor entries. ggml lays tensors out back to back in the data section, each padded to the
+    // alignment, so a tensor's offset is the sum of the padded sizes before it; its extent is
+    // what its type and shape need.
+    var expectedOffset = 0L
+    var dataEnd = 0L // end of the last tensor's bytes, relative to the start of the data section
     for (i in 0 until nTensors) {
       val nameLen = r.u64()
       if (nameLen < 1 || nameLen > MAX_TENSOR_NAME_BYTES || nameLen > r.remaining) fail(GgufProblem.BAD_LENGTH)
       r.skip(nameLen)
       val nDims = r.u32()
       if (nDims < 1 || nDims > MAX_DIMS) fail(GgufProblem.BAD_TENSOR)
-      var elements = 1L
-      for (d in 0 until nDims) {
+      val dims = LongArray(MAX_DIMS) { 1L }
+      for (d in 0 until nDims.toInt()) {
         val dim = r.u64()
         if (dim < 0) fail(GgufProblem.BAD_TENSOR) // a value with the top bit set reads as negative
-        if (dim != 0L && elements > Long.MAX_VALUE / dim) fail(GgufProblem.BAD_TENSOR)
-        elements *= dim
+        dims[d] = dim
       }
       val ggmlType = r.u32()
-      if (ggmlType > MAX_TENSOR_TYPE) fail(GgufProblem.BAD_TENSOR)
       val offset = r.u64()
-      if (offset < 0) fail(GgufProblem.BAD_TENSOR)
-      if (offset > maxOffset) maxOffset = offset
+      val bytes = tensorBytes(dims, ggmlType) ?: fail(GgufProblem.BAD_TENSOR)
+      if (offset != expectedOffset) fail(GgufProblem.BAD_TENSOR)
+      if (bytes > Long.MAX_VALUE - (alignment - 1)) fail(GgufProblem.BAD_TENSOR)
+      val padded = (bytes + alignment - 1) / alignment * alignment
+      if (padded > Long.MAX_VALUE - expectedOffset) fail(GgufProblem.BAD_TENSOR)
+      dataEnd = offset + bytes
+      expectedOffset += padded
     }
 
-    // The tensor data starts at the next multiple of the alignment after the header, and every
-    // tensor starts inside it: a download cut short fails here, not when llama.cpp maps it.
+    // The tensor data starts at the next multiple of the alignment after the header and the last
+    // tensor must end inside the file: a download cut short fails here, not when llama.cpp maps it.
     val dataStart = (r.pos + alignment - 1) / alignment * alignment
     if (dataStart > r.size) fail(GgufProblem.TRUNCATED)
-    if (nTensors > 0 && maxOffset >= r.size - dataStart) fail(GgufProblem.TRUNCATED)
+    if (nTensors > 0 && dataEnd > r.size - dataStart) fail(GgufProblem.TRUNCATED)
+    return splitCount
+  }
+
+  /**
+   * Bytes of a tensor of shape [dims] (unused dimensions are 1) and ggml type [ggmlType]: rows of
+   * `ne0 / blockSize` blocks of `typeSize` bytes, times the other dimensions. Null for a type ggml
+   * does not know, a row that is not a whole number of blocks, or a size that overflows.
+   */
+  internal fun tensorBytes(dims: LongArray, ggmlType: Long): Long? {
+    if (ggmlType < 0 || ggmlType >= TYPE_SIZES.size) return null
+    val blockSize = BLOCK_SIZES[ggmlType.toInt()].toLong()
+    val typeSize = TYPE_SIZES[ggmlType.toInt()].toLong()
+    if (blockSize == 0L || dims[0] % blockSize != 0L) return null
+    return try {
+      var n = Math.multiplyExact(dims[0] / blockSize, typeSize)
+      for (d in 1 until dims.size) n = Math.multiplyExact(n, dims[d])
+      n
+    } catch (e: ArithmeticException) {
+      null
+    }
   }
 
   private fun skipValue(r: Reader, type: Int, nesting: Int) {
@@ -223,6 +297,7 @@ object GgufHeader {
       T_STRING -> {
         val len = r.u64()
         if (len < 0 || len > r.remaining) fail(GgufProblem.BAD_LENGTH)
+        r.charge(2 * (len + STRING_OVERHEAD))
         r.skip(len)
       }
       T_ARRAY -> {
@@ -235,6 +310,8 @@ object GgufHeader {
         if (size > 0) {
           // count * size without overflow, compared with what is left in the file.
           if (count > r.remaining / size) fail(GgufProblem.TRUNCATED)
+          // Read into a vector, then copied into the table: twice the bytes at the peak.
+          r.charge(2 * count * size)
           r.skip(count * size)
         } else {
           // Strings: each has at least its 8-byte length.
@@ -256,4 +333,24 @@ object GgufHeader {
   /** `general.alignment`; ggml accepts any power of two, real files use 32. A cap stops absurd values. */
   private const val MAX_ALIGNMENT = 1L shl 20
   private val ALIGNMENT_KEY = "general.alignment".toByteArray(Charsets.US_ASCII)
+  private val SPLIT_COUNT_KEY = "split.count".toByteArray(Charsets.US_ASCII)
+
+  // ggml_type ids 0..43 of the pinned llama.cpp (ggml/include/ggml.h, GGML_TYPE_COUNT = 44) and
+  // their elements per block and bytes per block (ggml/src/ggml.c type_traits, ggml-common.h with
+  // QK_K = 256). Block size 0 marks an id ggml no longer reads (removed types) or never had.
+  //            F32 F16 Q4_0 Q4_1 -  -  Q5_0 Q5_1 Q8_0 Q8_1 Q2_K Q3_K Q4_K Q5_K Q6_K Q8_K
+  //            IQ2_XXS IQ2_XS IQ3_XXS IQ1_S IQ4_NL IQ3_S IQ2_S IQ4_XS I8 I16 I32 I64 F64 IQ1_M BF16
+  //            - - - TQ1_0 TQ2_0 - - - MXFP4 NVFP4 Q1_0 Q2_0 F8_E4M3
+  private val BLOCK_SIZES =
+    intArrayOf(
+      1, 1, 32, 32, 0, 0, 32, 32, 32, 32, 256, 256, 256, 256, 256, 256,
+      256, 256, 256, 256, 32, 256, 256, 256, 1, 1, 1, 1, 1, 256, 1,
+      0, 0, 0, 256, 256, 0, 0, 0, 32, 64, 128, 64, 1,
+    )
+  private val TYPE_SIZES =
+    intArrayOf(
+      4, 2, 18, 20, 0, 0, 22, 24, 34, 36, 84, 110, 144, 176, 210, 292,
+      66, 74, 98, 50, 18, 110, 82, 136, 1, 2, 4, 8, 8, 56, 2,
+      0, 0, 0, 54, 66, 0, 0, 0, 17, 36, 18, 18, 1,
+    )
 }

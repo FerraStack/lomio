@@ -14,6 +14,7 @@ import dev.lomio.data.GgufReader
 import dev.lomio.data.ModelRepository
 import dev.lomio.data.StorageRepository
 import dev.lomio.data.db.LomioDatabase
+import dev.lomio.data.download.DownloadDeps
 import dev.lomio.data.download.DownloadGate
 import dev.lomio.data.download.DownloadScheduler
 import dev.lomio.data.download.ResumableDownloader
@@ -45,11 +46,11 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 private val Context.apiServerStore by preferencesDataStore(name = "api_server")
 
 /** Manual DI: one instance per process, created by [LomioApp]. */
-class AppContainer(context: Context) {
+class AppContainer(context: Context) : DownloadDeps {
   val appContext: Context = context.applicationContext
 
   /** Strings for code outside Compose (view models, workers, services), in the app's language. */
-  val text: Resources
+  override val text: Resources
     get() = appContext.resources
 
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -60,19 +61,19 @@ class AppContainer(context: Context) {
       .readTimeout(60, TimeUnit.SECONDS)
       .build()
 
-  val db: LomioDatabase = LomioDatabase.create(appContext)
-  val settings = SettingsRepository(appContext.dataStore)
+  override val db: LomioDatabase = LomioDatabase.create(appContext)
+  override val settings = SettingsRepository(appContext.dataStore)
 
   @Volatile private var hfToken: String? = null
-  val hfClient = HfClient(http, token = { hfToken })
-  val downloader = ResumableDownloader(http)
+  override val hfClient = HfClient(http, token = { hfToken })
+  override val downloader = ResumableDownloader(http)
   val downloads = DownloadScheduler(appContext)
-  val downloadGate = DownloadGate()
+  override val downloadGate = DownloadGate()
 
   /** The starter models (assets/recommended_models.json), read once at startup. */
   val recommended: List<RecommendedModel> = RecommendedCatalog.load(appContext)
 
-  val models = ModelRepository(appContext, db, downloads, GgufReader { Gguf.read(it) })
+  override val models = ModelRepository(appContext, db, downloads, GgufReader { Gguf.read(it) })
   val storage =
     StorageRepository(
       modelsDir = { models.modelsDir },

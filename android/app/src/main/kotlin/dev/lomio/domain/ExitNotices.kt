@@ -16,8 +16,16 @@ enum class ExitNotice {
   ANR,
 }
 
-/** One entry of the system's exit history (`ApplicationExitInfo`): when and why a process ended. */
-data class ExitRecord(val timestampMs: Long, val reason: Int)
+/**
+ * One entry of the system's exit history (`ApplicationExitInfo`): when and why a process ended.
+ * [pid] tells two exits at the same millisecond apart; with [timestampMs] and [reason] it names one
+ * exit for good, whatever the device clock does afterwards.
+ */
+data class ExitRecord(val timestampMs: Long, val reason: Int, val pid: Int = 0) {
+  /** What identifies this exit across launches. The clock is part of it only as a label, never compared. */
+  val id: String
+    get() = "$pid:$timestampMs:$reason"
+}
 
 /** Where the exit history comes from; a fake in tests, `ActivityManager` on a device. */
 fun interface ExitInfoSource {
@@ -47,22 +55,32 @@ object ExitReasons {
       else -> null
     }
 
-  /** What to show now and the timestamp to remember so the same exit is never shown twice. */
-  data class Evaluation(val notice: ExitNotice?, val seenUpTo: Long)
+  /** What to show now and the exits to remember as handled so none is ever shown twice. */
+  data class Evaluation(val notice: ExitNotice?, val seen: List<String>)
+
+  /** How many handled exits are remembered; the system itself keeps only a few dozen. */
+  const val MAX_REMEMBERED = 64
 
   /**
-   * @param lastSeen the newest exit already handled; null on the first run with this feature, where
-   *   [now] becomes the baseline so an old crash from before the update is not reported as news.
+   * Decides from the exits themselves, not from what time the device clock says: a clock set back
+   * (a wrong date, a dead battery, a travel setting) makes a new exit look older than an old one, and
+   * comparing times would then swallow it.
+   *
+   * @param seen the exits already handled ([ExitRecord.id], newest first); null on the first run with
+   *   this feature, where every exit in the history now counts as handled, so an old crash from
+   *   before the update is not reported as news.
    */
-  fun evaluate(records: List<ExitRecord>, lastSeen: Long?, now: Long): Evaluation {
-    val baseline = lastSeen ?: now
-    val fresh = records.filter { it.timestampMs > baseline }
-    // A hostile or broken clock can put records in the future; they still count as "seen" below,
-    // so the next launch does not repeat them.
-    val newest = fresh.maxOfOrNull { it.timestampMs } ?: baseline
-    // The most recent notable exit wins; older ones are marked seen and dropped.
-    val notice = fresh.sortedByDescending { it.timestampMs }.firstNotNullOfOrNull { noticeFor(it.reason) }
-    return Evaluation(notice, newest)
+  fun evaluate(records: List<ExitRecord>, seen: List<String>?): Evaluation {
+    val current = records.map { it.id }
+    if (seen == null) return Evaluation(null, current.take(MAX_REMEMBERED))
+    val known = seen.toHashSet()
+    val fresh = records.filter { it.id !in known }
+    // The latest notable new exit wins; the others are marked handled and dropped. Ties and a
+    // rolled-back clock keep the system's own order (newest first) as the tie-break.
+    val notice = fresh.withIndex().sortedWith(compareByDescending<IndexedValue<ExitRecord>> { it.value.timestampMs }.thenBy { it.index })
+      .firstNotNullOfOrNull { noticeFor(it.value.reason) }
+    val remembered = (current + seen.filter { it !in current.toHashSet() }).distinct().take(MAX_REMEMBERED)
+    return Evaluation(notice, remembered)
   }
 }
 
@@ -74,7 +92,6 @@ object ExitReasons {
 class ExitNoticeController(
   private val prefs: SharedPreferences,
   private val source: ExitInfoSource,
-  private val clock: () -> Long = System::currentTimeMillis,
 ) {
   private val _notice = MutableStateFlow<ExitNotice?>(null)
   val notice: StateFlow<ExitNotice?> = _notice.asStateFlow()
@@ -86,12 +103,13 @@ class ExitNoticeController(
   fun checkOnce() {
     if (checked) return
     checked = true
-    val records = runCatching { source.recent(MAX_RECORDS) }.getOrDefault(emptyList())
-    val stored = if (prefs.contains(KEY_SEEN)) prefs.getLong(KEY_SEEN, 0L) else null
-    val result = ExitReasons.evaluate(records, stored, clock())
+    // A source that fails says nothing about the history: leave what is remembered as it is.
+    val records = runCatching { source.recent(MAX_RECORDS) }.getOrNull() ?: return
+    val stored = prefs.getString(KEY_SEEN, null)?.split(',')?.filter { it.isNotEmpty() }
+    val result = ExitReasons.evaluate(records, stored)
     // Persisted before the notice is shown, so a notice appears at most once even if the app is
     // killed again right away.
-    if (result.seenUpTo != stored) prefs.edit(commit = true) { putLong(KEY_SEEN, result.seenUpTo) }
+    if (result.seen != stored) prefs.edit(commit = true) { putString(KEY_SEEN, result.seen.joinToString(",")) }
     _notice.value = result.notice
   }
 
@@ -100,7 +118,7 @@ class ExitNoticeController(
   }
 
   private companion object {
-    const val KEY_SEEN = "last_seen_exit_ms"
+    const val KEY_SEEN = "seen_exit_ids"
     const val MAX_RECORDS = 16
   }
 }

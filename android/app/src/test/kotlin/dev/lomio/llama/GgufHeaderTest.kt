@@ -114,9 +114,10 @@ class GgufHeaderTest {
 
   @Test
   fun everyTruncationInsideTheHeaderOrBeforeTheLastTensorIsRejected() {
-    // The tensor data starts at the 32-aligned end of the header; the last tensor starts 128 bytes in.
+    // The tensor data starts at the 32-aligned end of the header; the last tensor (16 F32 = 64 bytes)
+    // starts 128 bytes in and ends at 192: a prefix that stops short of that end is a cut-off file.
     val headerEnd = valid.size - 256
-    val firstAcceptable = headerEnd + 128 + 1
+    val firstAcceptable = headerEnd + 128 + 64
     for (len in 0 until firstAcceptable) {
       val cut = valid.copyOf(len)
       assertNotNull("a $len-byte prefix of $firstAcceptable was accepted", check(cut))
@@ -213,7 +214,7 @@ class GgufHeaderTest {
     // A good alignment is honoured: 64 puts the data at the next multiple of 64.
     val header = file(listOf(kvU32("general.alignment", 64)), listOf(tensor("t", listOf(4), 0, 0)), data = 0)
     val headerLen = (header.size / 32 * 32)
-    val aligned = ByteArray(((headerLen + 63) / 64) * 64 + 4)
+    val aligned = ByteArray(((headerLen + 63) / 64) * 64 + 16)
     header.copyInto(aligned, 0, 0, minOf(header.size, aligned.size))
     assertNull(check(aligned))
   }
@@ -231,8 +232,162 @@ class GgufHeaderTest {
     bad(GgufProblem.BAD_TENSOR, tensor("t", listOf(4), 256, 0)) // unknown element type
     bad(GgufProblem.BAD_TENSOR, tensor("t", listOf(4), 0xFFFFFFFFL, 0))
     bad(GgufProblem.BAD_TENSOR, tensor("t", listOf(4), 0, -1)) // offset with the top bit set
-    bad(GgufProblem.TRUNCATED, tensor("t", listOf(4), 0, 1L shl 40)) // data starts past the end of the file
-    bad(GgufProblem.TRUNCATED, tensor("t", listOf(4), 0, Long.MAX_VALUE))
+    // ggml lays tensors out back to back: an offset that is not the end of the previous tensor is refused.
+    bad(GgufProblem.BAD_TENSOR, tensor("t", listOf(4), 0, 1L shl 40))
+    bad(GgufProblem.BAD_TENSOR, tensor("t", listOf(4), 0, Long.MAX_VALUE))
+    bad(GgufProblem.BAD_TENSOR, tensor("t", listOf(4), 0, 32)) // the first tensor starts at 0
+  }
+
+  // --- the whole byte extent of every tensor, by the pinned ggml type table ---
+
+  /** (ggml type id, elements per block, bytes per block): the pinned table, spelled out for the test. */
+  private val knownTypes =
+    listOf(
+      Triple(0L, 1L, 4L), Triple(1L, 1L, 2L), Triple(2L, 32L, 18L), Triple(3L, 32L, 20L), Triple(6L, 32L, 22L),
+      Triple(7L, 32L, 24L), Triple(8L, 32L, 34L), Triple(9L, 32L, 36L), Triple(10L, 256L, 84L), Triple(11L, 256L, 110L),
+      Triple(12L, 256L, 144L), Triple(13L, 256L, 176L), Triple(14L, 256L, 210L), Triple(15L, 256L, 292L),
+      Triple(16L, 256L, 66L), Triple(17L, 256L, 74L), Triple(18L, 256L, 98L), Triple(19L, 256L, 50L),
+      Triple(20L, 32L, 18L), Triple(21L, 256L, 110L), Triple(22L, 256L, 82L), Triple(23L, 256L, 136L),
+      Triple(24L, 1L, 1L), Triple(25L, 1L, 2L), Triple(26L, 1L, 4L), Triple(27L, 1L, 8L), Triple(28L, 1L, 8L),
+      Triple(29L, 256L, 56L), Triple(30L, 1L, 2L), Triple(34L, 256L, 54L), Triple(35L, 256L, 66L),
+      Triple(39L, 32L, 17L), Triple(40L, 64L, 36L), Triple(41L, 128L, 18L), Triple(42L, 64L, 18L), Triple(43L, 1L, 1L),
+    )
+
+  /** One tensor of [type] and [dims] at offset 0 followed by exactly [dataBytes] bytes of data. */
+  private fun oneTensor(type: Long, dims: List<Long>, dataBytes: Int) =
+    file(emptyList(), listOf(tensor("t", dims, type, 0)), data = dataBytes)
+
+  @Test
+  fun aTensorWhoseLastBytesAreMissingIsRejectedForEveryKnownType() {
+    for ((type, block, size) in knownTypes) {
+      // Two rows of two blocks, so the extent depends on the block size, the row and the second dimension.
+      val bytes = (2 * 2 * size).toInt()
+      val dims = listOf(2 * block, 2)
+      assertNull("type $type exact", check(oneTensor(type, dims, bytes)))
+      assertRejected(GgufProblem.TRUNCATED, oneTensor(type, dims, bytes - 1))
+      assertRejected(GgufProblem.TRUNCATED, oneTensor(type, dims, bytes / 2)) // only the first row
+      assertRejected(GgufProblem.TRUNCATED, oneTensor(type, dims, 0))
+      // A row that is not a whole number of blocks is not a tensor ggml can read.
+      if (block > 1) assertRejected(GgufProblem.BAD_TENSOR, oneTensor(type, listOf(2 * block + 1, 2), bytes + 64))
+    }
+  }
+
+  @Test
+  fun theShortFinalTensorOfSeveralIsRejected() {
+    // The first tensor is complete, the last one has only four of its sixteen bytes.
+    val t = listOf(tensor("a", listOf(8), 0, 0), tensor("b", listOf(4), 0, 32))
+    assertNull(check(file(emptyList(), t, data = 48)))
+    assertRejected(GgufProblem.TRUNCATED, file(emptyList(), t, data = 36))
+  }
+
+  @Test
+  fun aTensorTypeThatIsRemovedOrNotYetDefinedIsRejected() {
+    for (type in listOf(4L, 5L, 31L, 32L, 33L, 36L, 37L, 38L, 44L, 45L, 255L, 256L, 0xFFFFFFFFL)) {
+      assertRejected(GgufProblem.BAD_TENSOR, oneTensor(type, listOf(32), 4096))
+    }
+  }
+
+  @Test
+  fun aTensorTooBigToCountIsRejectedNotWrapped() {
+    assertRejected(GgufProblem.BAD_TENSOR, oneTensor(0, listOf(Long.MAX_VALUE / 2), 64))
+    assertRejected(GgufProblem.BAD_TENSOR, oneTensor(8, listOf(1L shl 62, 2), 64))
+  }
+
+  @Test
+  fun everyTensorOffsetFollowsThePaddedSizeOfThePreviousOne() {
+    // 4 F32 = 16 bytes, padded to the 32-byte alignment: the next one starts at 32, not 16.
+    val ok = listOf(tensor("a", listOf(4), 0, 0), tensor("b", listOf(4), 0, 32))
+    assertNull(check(file(emptyList(), ok, data = 64)))
+    val tight = listOf(tensor("a", listOf(4), 0, 0), tensor("b", listOf(4), 0, 16))
+    assertRejected(GgufProblem.BAD_TENSOR, file(emptyList(), tight, data = 64))
+  }
+
+  @Test
+  fun anAlignmentKeyOfAnotherTypeIsRefusedHere() {
+    val asString = kvString("general.alignment", "32")
+    assertRejected(GgufProblem.BAD_ALIGNMENT, file(listOf(asString), emptyList()))
+    val asArray = kvArray("general.alignment", 4, 1, ByteArray(4))
+    assertRejected(GgufProblem.BAD_ALIGNMENT, file(listOf(asArray), emptyList()))
+  }
+
+  // --- the memory the native metadata reader would need, bounded before it runs ---
+
+  /** [head] followed by [zeros] zero bytes, produced on demand: a 600 MB "file" that costs nothing to hold. */
+  private class Synthetic(private val head: ByteArray, private val zeros: Long) : InputStream() {
+    private var pos = 0L
+    val size: Long
+      get() = head.size + zeros
+
+    override fun read(): Int = if (pos >= size) -1 else (if (pos < head.size) head[pos.toInt()].toInt() and 0xff else 0).also { pos++ }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+      if (pos >= size) return -1
+      val n = minOf(len.toLong(), size - pos).toInt()
+      for (i in 0 until n) b[off + i] = if (pos + i < head.size) head[(pos + i).toInt()] else 0
+      pos += n
+      return n
+    }
+
+    override fun skip(n: Long): Long {
+      val s = minOf(n, size - pos)
+      pos += s
+      return s
+    }
+  }
+
+  /** A header with one array key/value of [count] elements of [elemSize] bytes each, then that many zero bytes. */
+  private fun bigArrayFile(elemType: Long, count: Long, elemSize: Long): Synthetic {
+    val head = Out().raw("GGUF".toByteArray()).u32(3).u64(0).u64(1).str("tokenizer.ggml.tokens").u32(9).u32(elemType).u64(count).bytes()
+    return Synthetic(head, count * elemSize)
+  }
+
+  @Test
+  fun aHugeArrayThatTheFileReallyHoldsIsRefusedBeforeNativeCodeCopiesIt() {
+    // 512 MiB of u8: the file holds every byte, but the native reader needs about 1 GiB for it.
+    val s = bigArrayFile(elemType = 0, count = 512L shl 20, elemSize = 1)
+    assertEquals(GgufProblem.METADATA_TOO_LARGE, GgufHeader.check(s, s.size))
+    // The same for wider elements and for floats.
+    val f = bigArrayFile(elemType = 6, count = 128L shl 20, elemSize = 4)
+    assertEquals(GgufProblem.METADATA_TOO_LARGE, GgufHeader.check(f, f.size))
+  }
+
+  @Test
+  fun anArrayWithinTheBudgetStillPasses() {
+    val s = bigArrayFile(elemType = 0, count = 100L shl 20, elemSize = 1) // about 200 MiB at the peak
+    assertNull(GgufHeader.check(s, s.size))
+  }
+
+  @Test
+  fun manyTinyStringsAddUpAndAreRefused() {
+    // Eight bytes in the file, a std::string and its allocator slack in memory: 3M empty strings.
+    val count = 3_000_000L
+    val s = bigArrayFile(elemType = 8, count = count, elemSize = 8)
+    assertEquals(GgufProblem.METADATA_TOO_LARGE, GgufHeader.check(s, s.size))
+  }
+
+  @Test
+  fun aBigRealisticVocabularyAndMergeListStillPass() {
+    // A quarter million tokens and a million merges of about a dozen bytes each.
+    val tokens = Out().also { o -> repeat(250_000) { o.str("▁token$it") } }.bytes()
+    val merges = Out().also { o -> repeat(1_000_000) { o.str("ab cd$it") } }.bytes()
+    val big =
+      file(
+        listOf(
+          kvString("general.architecture", "llama"),
+          kvArray("tokenizer.ggml.tokens", 8, 250_000, tokens),
+          kvArray("tokenizer.ggml.merges", 8, 1_000_000, merges),
+        ),
+        validTensors,
+      )
+    assertNull(check(big))
+  }
+
+  @Test
+  fun aTensorTableTooBigForTheBudgetIsRefused() {
+    // 600,000 tensor entries of 33 bytes each are 20 MB of file and 300 MB in memory.
+    val head = Out().raw("GGUF".toByteArray()).u32(3).u64(600_000).u64(0).bytes()
+    val s = Synthetic(head, 600_000L * 40)
+    assertEquals(GgufProblem.METADATA_TOO_LARGE, GgufHeader.check(s, s.size))
   }
 
   @Test
@@ -243,7 +398,8 @@ class GgufHeaderTest {
   @Test
   fun aHeaderLargerThanTheFileIsTruncatedNotAllocated() {
     // The stream is short but the declared size is enormous: the reader must hit EOF, not spin or allocate.
-    val head = Out().raw("GGUF".toByteArray()).u32(3).u64(0).u64(1).str("k").u32(9).u32(0).u64(1L shl 40).bytes()
+    // 100 MiB of bytes declared (inside the metadata budget), a stream that ends after the header.
+    val head = Out().raw("GGUF".toByteArray()).u32(3).u64(0).u64(1).str("k").u32(9).u32(0).u64(100L shl 20).bytes()
     assertEquals(GgufProblem.TRUNCATED, GgufHeader.check(ByteArrayInputStream(head), 1L shl 50))
   }
 

@@ -46,7 +46,8 @@ adb shell chmod 644 /data/local/tmp/e2e-vision.gguf /data/local/tmp/e2e-vision-m
 set +e
 # Every instrumentation test in the test APK: the UI chat flow, a 20-round streaming stress test
 # and engine-level checks.
-adb shell am instrument -w -r \
+# (ExitNoticeRestartTest kills its own process on purpose: it runs on its own, below.)
+adb shell am instrument -w -r -e notClass dev.lomio.ExitNoticeRestartTest \
   dev.lomio.test/androidx.test.runner.AndroidJUnitRunner | tee "$OUT/instrumentation.txt"
 set -e
 
@@ -76,4 +77,26 @@ if ! grep -qE "^OK \([0-9]+ tests?\)" "$OUT/instrumentation.txt"; then
   echo "::error::end-to-end instrumentation test failed"
   status=1
 fi
+
+# 3. Exit notices across real process restarts. Phase A records its baseline and then dies of SIGABRT;
+# B and C are new processes that read the system's real exit history and the stored state from disk.
+# This is after the crash scan above on purpose: phase A's death is a crash of our process.
+exit_phase() { # phase letter, test method, output file
+  adb shell am instrument -w -r -e class "dev.lomio.ExitNoticeRestartTest#$2" -e exitRestartPhase "$1" \
+    dev.lomio.test/androidx.test.runner.AndroidJUnitRunner | tee "$3"
+}
+set +e
+exit_phase A phaseA_baselineThenDieOfSigabrt "$OUT/exit-restart-A.txt" >/dev/null 2>&1
+sleep 8 # the system records the exit a moment after the process is gone
+exit_phase B phaseB_theNewExitIsShownEvenThoughItsTimeIsBeforeEveryKnownOne "$OUT/exit-restart-B.txt"
+exit_phase C phaseC_theSameExitIsNotShownAgainAfterAnotherRestart "$OUT/exit-restart-C.txt"
+set -e
+for p in B C; do
+  if ! grep -qE "^OK \([0-9]+ tests?\)" "$OUT/exit-restart-$p.txt"; then
+    echo "::error::exit notice restart phase $p failed"
+    adb logcat -d | grep -E "lomio-exit-restart" | tail -40 || true
+    status=1
+  fi
+done
+adb logcat -d | grep -E "lomio-exit-restart" > "$OUT/exit-restart-logcat.txt" || true
 exit $status
