@@ -16,6 +16,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.longClick
@@ -47,6 +48,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -697,6 +699,13 @@ class UiAuditDeviceTest {
       if (range.value() >= range.maxValue()) return
       list.performTouchInput { swipeUp() }
       compose.waitForIdle()
+      // In a window that the keyboard leaves very short a swipe can be shorter than the touch slop and
+      // move nothing; the list's own scroll action moves it by a screenful regardless.
+      val after = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+      if (after.value() == range.value() && after.value() < after.maxValue()) {
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 400f) }
+        compose.waitForIdle()
+      }
     }
     val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
     assertTrue("the list never reached its end (${range.value()} of ${range.maxValue()})", range.value() >= range.maxValue())
