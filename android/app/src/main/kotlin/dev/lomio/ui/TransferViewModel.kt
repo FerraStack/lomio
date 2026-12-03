@@ -63,7 +63,7 @@ class TransferViewModel(private val c: AppContainer) : ViewModel() {
         try {
           val text =
             withContext(Dispatchers.IO) {
-              resolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } ?: error("can't open the file")
+              resolver.openInputStream(uri)?.use { ChatArchive.readLimited(it) } ?: error("can't open the file")
             }
           val r = c.archive.importJson(text)
           when {
@@ -84,6 +84,7 @@ class TransferViewModel(private val c: AppContainer) : ViewModel() {
     when (e.message) {
       ChatArchive.NOT_LOMIO -> c.text.getString(R.string.archive_not_lomio)
       ChatArchive.NEWER_VERSION -> c.text.getString(R.string.archive_newer)
+      ChatArchive.TOO_LARGE -> c.text.getString(R.string.archive_too_large)
       else -> e.message.orEmpty()
     }
 }

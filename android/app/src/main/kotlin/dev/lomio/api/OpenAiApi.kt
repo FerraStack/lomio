@@ -1,5 +1,6 @@
 package dev.lomio.api
 
+import dev.lomio.domain.JsonDepth
 import dev.lomio.llama.ChatMessage
 import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.SamplingParams
@@ -77,6 +78,7 @@ object OpenAiApi {
   private val ROLES = setOf("system", "user", "assistant")
 
   fun parseChatRequest(body: String): ChatCompletionRequest {
+    if (JsonDepth.exceeds(body)) throw ApiError(400, "Request body is nested too deeply")
     val root =
       runCatching { json.parseToJsonElement(body) }.getOrNull() as? JsonObject
         ?: throw ApiError(400, "Request body must be a JSON object")

@@ -20,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -469,6 +470,8 @@ void read_gguf_int(const gguf_context * g, const std::string & key, jlong & out)
         const gguf_type at = gguf_get_arr_type(g, id);
         const size_t n = gguf_get_arr_n(g, id);
         const void * data = gguf_get_arr_data(g, id);
+        // A string/array/float array has no integer reading; an empty one has no data pointer.
+        if (data == nullptr || n == 0) return;
         int64_t best = -1;
         for (size_t i = 0; i < n; ++i) best = std::max(best, scalar(at, data, i));
         out = best;
@@ -887,9 +890,16 @@ JNI_FN(jboolean, nativeReadGguf)(JNIEnv * env, jobject, jbyteArray jpath, jlongA
         int64_t n_params = 0;
         for (int64_t i = 0; i < n_tensors; ++i) {
             const int64_t * ne = gguf_get_tensor_ne(g, i);
+            // A hostile header can make the product, or the sum, overflow int64 (undefined behaviour);
+            // saturate instead. The Kotlin header check rejects such files before they get here.
             int64_t n = 1;
-            for (int d = 0; d < GGML_MAX_DIMS; ++d) n *= ne[d];
-            n_params += n;
+            for (int d = 0; d < GGML_MAX_DIMS; ++d) {
+                const int64_t e = ne[d];
+                if (e <= 0) { n = 0; break; }
+                if (n > INT64_MAX / e) { n = INT64_MAX; break; }
+                n *= e;
+            }
+            n_params = (n > INT64_MAX - n_params) ? INT64_MAX : n_params + n;
         }
         v[8] = n_tensors;
         v[9] = n_params;

@@ -18,7 +18,9 @@ import dev.lomio.domain.GenerationSettings
 import dev.lomio.domain.LoadSettings
 import dev.lomio.domain.ModelShape
 import dev.lomio.domain.SettingsJson
+import dev.lomio.llama.GgufHeader
 import dev.lomio.llama.GgufMetadata
+import dev.lomio.llama.InvalidModelFileException
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -176,6 +178,8 @@ class ModelRepository(
       try {
         resolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it, 1 shl 20) } }
           ?: throw IOException("Cannot open $uri")
+        // Refused now, with a reason, rather than failing later when llama.cpp opens a broken file.
+        GgufHeader.check(tmp)?.let { throw InvalidModelFileException(it) }
         if (!tmp.renameTo(dest)) throw IOException("Cannot move imported file into place")
       } catch (t: Throwable) {
         tmp.delete()

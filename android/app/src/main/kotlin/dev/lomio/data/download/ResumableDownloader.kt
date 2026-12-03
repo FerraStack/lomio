@@ -16,7 +16,7 @@ import okhttp3.Request
 class ChecksumMismatchException(expected: String, actual: String) :
   IOException("sha256 mismatch: expected $expected, got $actual")
 
-class SizeMismatchException(expected: Long, actual: Long) :
+class SizeMismatchException(val expected: Long, val actual: Long) :
   IOException("size mismatch: expected $expected bytes, got $actual")
 
 class HttpStatusException(val code: Int) : IOException("HTTP $code")
@@ -67,6 +67,11 @@ class ResumableDownloader(
           fetch(url, part, etagFile(dest), expectedSize, headers, progressIntervalMs, onProgress)
           break
         } catch (e: CancellationException) {
+          throw e
+        } catch (e: SizeMismatchException) {
+          // The server sent more than the listing said: a different file, not a dropped connection.
+          part.delete()
+          etagFile(dest).delete()
           throw e
         } catch (e: HttpStatusException) {
           // 4xx are permanent (auth, not found); 5xx may be transient.
@@ -149,6 +154,8 @@ class ResumableDownloader(
             currentCoroutineContext().ensureActive()
             val n = input.read(buf)
             if (n < 0) break
+            // Never write past the announced size: a hostile or broken server can't fill the disk.
+            if (expectedSize != null && done + n > expectedSize) throw SizeMismatchException(expectedSize, done + n)
             out.write(buf, 0, n)
             done += n
             val now = clock()

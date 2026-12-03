@@ -18,6 +18,7 @@ import dev.lomio.data.db.downloadBytes
 import dev.lomio.data.db.hasVision
 import dev.lomio.domain.ChatReducer
 import dev.lomio.domain.ContextUsage
+import dev.lomio.domain.ExitNotice
 import dev.lomio.engine.LoadOutcome
 import dev.lomio.llama.EngineState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -65,9 +66,9 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
       c.modelManager.activeModelId,
       c.modelManager.engineState,
       c.modelManager.crashedModelId,
-      combine(activeModelGen, c.modelManager.gpuNotice, ::Pair),
-    ) { models, activeId, engine, crashedId, (modelGen, gpuNotice) ->
-      ModelBits(models, activeId, engine, crashedId, modelGen, gpuNotice)
+      combine(activeModelGen, c.modelManager.gpuNotice, c.exitNotices.notice, ::Triple),
+    ) { models, activeId, engine, crashedId, (modelGen, gpuNotice, exitNotice) ->
+      ModelBits(models, activeId, engine, crashedId, modelGen, gpuNotice, exitNotice)
     }
 
   val state: StateFlow<ChatUiState> =
@@ -116,6 +117,7 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
           thinkingEnabled = think,
           systemPrompt = conv?.systemPrompt,
           gpuNotice = bits.gpuNotice,
+          exitNotice = bits.exitNotice,
           crashedModelName = bits.crashedId?.let { cid -> bits.models.firstOrNull { it.id == cid }?.displayName ?: c.text.getString(R.string.the_last_model) },
           loadError =
             loadErr
@@ -258,6 +260,8 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
 
   fun dismissGpuNotice() = c.modelManager.dismissGpuNotice()
 
+  fun dismissExitNotice() = c.exitNotices.dismiss()
+
   fun dismissLoadError() {
     loadError.value = null
     dismissedFailure.value = c.modelManager.engineState.value as? EngineState.Failed
@@ -287,5 +291,6 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
     val crashedId: String?,
     val modelGen: GenerationSettings?,
     val gpuNotice: String?,
+    val exitNotice: ExitNotice?,
   )
 }

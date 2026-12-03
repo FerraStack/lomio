@@ -174,6 +174,15 @@ How the parts work:
   model and shows a banner instead. Auto-load only happens when the UI comes to the foreground,
   never when WorkManager starts the process. The model is unloaded after a configurable time in
   the background.
+- **Why the last run ended.** On Android 11+ the first foreground after a kill reads the system's
+  own exit history (`ApplicationExitInfo`) and shows one dismissible notice for a low-memory kill,
+  a native crash (in llama.cpp) or an ANR. A swipe-away, force stop or normal exit says nothing.
+  The newest handled exit is remembered, so each is shown once. Nothing leaves the device.
+- **Untrusted input.** GGUF headers (checked in Kotlin before llama.cpp opens a file: counts and
+  lengths bounded by the file's size, tensor offsets inside it), Hugging Face replies (size,
+  nesting, repo ids, paths, sizes), chat exports (size, nesting, id collisions), downloads (never
+  more bytes than announced) and local API requests are parsed as hostile; a bad one is refused with
+  a message. Lomio has no archive extraction.
 - **Storage.** Models live in `noBackupFilesDir`. Backup and device-transfer rules exclude the
   models and the settings; the HF token is stored only as Keystore-encrypted ciphertext.
 

@@ -2,6 +2,7 @@ package dev.lomio.llama
 
 import android.system.Os
 import android.util.Log
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
@@ -50,6 +51,7 @@ class LlamaEngine(
 
   override suspend fun load(path: String, params: LoadParams): ModelInfo =
     withContext(dispatcher) {
+      refuseCorruptFiles(path, params)
       // ggml-opencl caches compiled kernels there (the default, the temp dir, isn't writable).
       gpuKernelCacheDir?.let { runCatching { Os.setenv("GGML_OPENCL_KERNEL_CACHE_DIR", it, false) } }
       NativeBridge.ensureInitialized(nativeLibDir)
@@ -78,6 +80,19 @@ class LlamaEngine(
         throw e
       }
     }
+
+  /**
+   * A corrupt or truncated model or projector file is refused here with a reason, before llama.cpp
+   * (native code, where a bad length field is a crash) sees it. The state becomes Failed like any
+   * other load error, so the chat screen shows the reason.
+   */
+  private fun refuseCorruptFiles(path: String, params: LoadParams) {
+    val problem =
+      GgufHeader.check(File(path)) ?: params.mmprojPath?.let { GgufHeader.check(File(it)) } ?: return
+    val error = InvalidModelFileException(problem)
+    _state.value = EngineState.Failed(path, error.message.orEmpty())
+    throw error
+  }
 
   override suspend fun unload() {
     NativeBridge.nativeStopIfLoaded(opIds.get())
@@ -296,6 +311,8 @@ private fun DoubleArray.toStats() =
 object Gguf {
   /** Returns null if [path] is not a readable GGUF file. */
   fun read(path: String): GgufMetadata? {
+    // The header is checked in Kotlin first: a hostile length field never reaches the native parser.
+    if (GgufHeader.check(File(path)) != null) return null
     NativeBridge.ensureLoaded()
     val longs = LongArray(10)
     val strings = arrayOfNulls<ByteArray>(4)

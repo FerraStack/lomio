@@ -9,6 +9,7 @@ import dev.lomio.api.ApiServerSettingsRepository
 import dev.lomio.api.EngineApiBackend
 import dev.lomio.data.ChatRepository
 import dev.lomio.data.transfer.ChatArchive
+import dev.lomio.data.AndroidExitInfoSource
 import dev.lomio.data.GgufReader
 import dev.lomio.data.ModelRepository
 import dev.lomio.data.StorageRepository
@@ -19,6 +20,7 @@ import dev.lomio.data.download.ResumableDownloader
 import dev.lomio.data.hf.HfClient
 import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.domain.CrashGuard
+import dev.lomio.domain.ExitNoticeController
 import dev.lomio.engine.AndroidMemoryProvider
 import dev.lomio.engine.ChatService
 import dev.lomio.engine.LoadOutcome
@@ -92,6 +94,10 @@ class AppContainer(context: Context) {
     )
   val crashGuard = CrashGuard(appContext.getSharedPreferences("crash_guard", Context.MODE_PRIVATE))
   val memory = AndroidMemoryProvider(appContext)
+
+  /** Why the previous process ended (low memory, native crash, ANR); read on the first foreground. */
+  val exitNotices =
+    ExitNoticeController(appContext.getSharedPreferences("exit_notices", Context.MODE_PRIVATE), AndroidExitInfoSource(appContext))
   private val engineText =
     EngineText(
       loadModelFirst = text.getString(R.string.err_load_first),

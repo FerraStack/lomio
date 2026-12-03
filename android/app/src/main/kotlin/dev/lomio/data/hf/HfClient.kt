@@ -1,5 +1,6 @@
 package dev.lomio.data.hf
 
+import dev.lomio.domain.JsonDepth
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -13,6 +14,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 enum class HfSort(val apiValue: String, val label: String) {
   TRENDING("trendingScore", "Trending"),
@@ -143,6 +145,47 @@ object GgufNames {
   }
 }
 
+/** A reply from the Hub that Lomio refuses: too large, not the expected JSON, or carrying unsafe values. */
+class HfApiException(message: String) : IOException(message)
+
+/**
+ * What a Hub reply may contain before Lomio refuses it. The Hub is trusted to be the Hub, but its
+ * replies are parsed as untrusted data: a mirror, a proxy or a bug can send anything, and none of it
+ * may crash the app, hang it, or allocate without bound.
+ */
+object HfLimits {
+  /** Largest reply body read into memory (a 20,000-file listing is about 4 MB). */
+  const val MAX_BODY_BYTES = 8L * 1024 * 1024
+
+  /** Models kept from one search reply, however many it holds. */
+  const val MAX_MODELS = 200
+
+  /** GGUF files kept from one repository listing. */
+  const val MAX_FILES = 2_000
+
+  const val MAX_PATH_CHARS = 512
+  const val MAX_FIELD_CHARS = 128
+
+  /** Largest single file believed (2 TB); anything above is a corrupt size, not a model. */
+  const val MAX_FILE_BYTES = 1L shl 41
+
+  private val REPO_ID = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+  private val COMMIT = Regex("[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?")
+
+  /** `owner/name` as the Hub spells it; blocks `..`, `?`, `#`, `%` and extra segments in a URL path. */
+  fun isRepoId(id: String): Boolean = REPO_ID.matches(id)
+
+  fun isCommitSha(sha: String): Boolean = COMMIT.matches(sha)
+
+  /** A relative path inside a repo: no `..`, no empty segment, no backslash, no control characters. */
+  fun isSafeRepoPath(path: String): Boolean =
+    path.isNotEmpty() &&
+      path.length <= MAX_PATH_CHARS &&
+      !path.startsWith('/') &&
+      path.none { it < ' ' || it == '\u007F' || it == '\\' } &&
+      path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+}
+
 /**
  * Minimal Hugging Face Hub client: the three endpoints PocketPal uses (RESEARCH.md §6).
  * The bearer token is only ever sent to huggingface.co, never to a mirror.
@@ -181,24 +224,34 @@ class HfClient(
         .addQueryParameter("direction", "-1")
         .addQueryParameter("limit", limit.toString())
         .build()
-    val items = json.decodeFromString<List<ApiModel>>(get(url))
-    return items.map {
-      HfModel(
-        id = it.id,
-        author = it.author ?: it.id.substringBefore('/'),
-        downloads = it.downloads ?: 0,
-        likes = it.likes ?: 0,
-        lastModified = it.lastModified,
-        gated = it.gated?.let { g -> (g as? JsonPrimitive)?.booleanOrNull ?: true } ?: false,
-      )
-    }
+    val items = decode<List<ApiModel>>(get(url), "search")
+    return items
+      .asSequence()
+      // An id that is not `owner/name` would be opened as a URL path later: dropped, not repaired.
+      .filter { HfLimits.isRepoId(it.id) }
+      .take(HfLimits.MAX_MODELS)
+      .map {
+        HfModel(
+          id = it.id,
+          author = it.author?.takeIf { a -> a.isNotBlank() && a.length <= HfLimits.MAX_FIELD_CHARS } ?: it.id.substringBefore('/'),
+          downloads = (it.downloads ?: 0L).coerceAtLeast(0L),
+          likes = (it.likes ?: 0L).coerceAtLeast(0L),
+          lastModified = it.lastModified?.takeIf { d -> d.length <= HfLimits.MAX_FIELD_CHARS },
+          gated = it.gated?.let { g -> (g as? JsonPrimitive)?.booleanOrNull ?: true } ?: false,
+        )
+      }
+      .toList()
   }
 
   /** Commit sha that [revision] (a branch or tag) currently points to. */
   suspend fun commitSha(repo: String, revision: String = "main"): String {
+    requireRepo(repo)
     val url =
       base().newBuilder().addPathSegments("api/models").addPathSegments(repo).addPathSegment("revision").addPathSegment(revision).build()
-    return json.decodeFromString<ApiRevision>(get(url)).sha
+    val sha = decode<ApiRevision>(get(url), "revision").sha
+    // The sha goes into later URLs and is stored with the model: only a real commit id is accepted.
+    if (!HfLimits.isCommitSha(sha)) throw HfApiException("Hugging Face sent an invalid commit id")
+    return sha
   }
 
   /**
@@ -206,6 +259,7 @@ class HfClient(
    * currently resolves to (so a later download fetches exactly these bytes).
    */
   suspend fun ggufFiles(repo: String, revision: String = "main"): List<HfFile> {
+    requireRepo(repo)
     val sha = runCatching { commitSha(repo, revision) }.getOrNull()
     val url =
       base()
@@ -216,11 +270,33 @@ class HfClient(
         .addPathSegment(sha ?: revision)
         .addQueryParameter("recursive", "true")
         .build()
-    val entries = json.decodeFromString<List<ApiTreeEntry>>(get(url))
+    val entries = decode<List<ApiTreeEntry>>(get(url), "file list")
     return entries
+      .asSequence()
       .filter { it.type == "file" && it.path.endsWith(".gguf", ignoreCase = true) }
+      // The path becomes a file name and a URL: a path that escapes the repo is dropped, not cleaned.
+      .filter { HfLimits.isSafeRepoPath(it.path) }
       .map { HfFile(repo, it.path, it.lfs?.size ?: it.size ?: 0, it.lfs?.oid, sha) }
+      // A negative or absurd size, or a hash that is not a short printable token, is a corrupt entry.
+      .filter { it.sizeBytes in 0..HfLimits.MAX_FILE_BYTES }
+      .filter { f -> f.sha256 == null || (f.sha256.length <= HfLimits.MAX_FIELD_CHARS && f.sha256.none { it <= ' ' || it == '\u007F' }) }
+      .take(HfLimits.MAX_FILES)
+      .toList()
       .sortedBy { it.sizeBytes }
+  }
+
+  private fun requireRepo(repo: String) {
+    if (!HfLimits.isRepoId(repo)) throw HfApiException("Not a Hugging Face repository id: ${repo.take(80)}")
+  }
+
+  /** Parses [text] as [T]; any JSON that doesn't fit becomes one [HfApiException], not a crash. */
+  private inline fun <reified T> decode(text: String, what: String): T {
+    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a $what reply that is nested too deeply")
+    return try {
+      json.decodeFromString<T>(text)
+    } catch (e: IllegalArgumentException) { // SerializationException is one
+      throw HfApiException("Hugging Face sent a $what reply Lomio can't read")
+    }
   }
 
   fun downloadUrl(repo: String, path: String, revision: String = "main"): String =
@@ -243,13 +319,13 @@ class HfClient(
           when {
             resp.code == 401 || resp.code == 403 -> TokenCheck.Rejected(resp.code)
             !resp.isSuccessful -> TokenCheck.Unreachable("HTTP ${resp.code}")
-            else -> TokenCheck.Valid(json.decodeFromString<ApiWhoAmI>(resp.body.string()).name)
+            else -> TokenCheck.Valid(decode<ApiWhoAmI>(readBounded(resp), "account").name.take(HfLimits.MAX_FIELD_CHARS))
           }
         }
+      } catch (e: HfApiException) {
+        TokenCheck.Unreachable("unexpected reply")
       } catch (e: IOException) {
         TokenCheck.Unreachable(e.message ?: e.javaClass.simpleName)
-      } catch (e: kotlinx.serialization.SerializationException) {
-        TokenCheck.Unreachable("unexpected reply")
       }
     }
 
@@ -270,9 +346,20 @@ class HfClient(
       }.build()
       http.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) throw IOException("Hugging Face returned HTTP ${resp.code}")
-        resp.body.string()
+        readBounded(resp)
       }
     }
+
+  /** The body as text, refusing more than [HfLimits.MAX_BODY_BYTES] without buffering past that. */
+  private fun readBounded(resp: Response): String {
+    val body = resp.body
+    if (body.contentLength() > HfLimits.MAX_BODY_BYTES) throw HfApiException("Hugging Face sent a reply that is too large")
+    val source = body.source()
+    // A chunked reply has no length up front: ask for one byte more than allowed and see if it exists.
+    source.request(HfLimits.MAX_BODY_BYTES + 1)
+    if (source.buffer.size > HfLimits.MAX_BODY_BYTES) throw HfApiException("Hugging Face sent a reply that is too large")
+    return source.readUtf8()
+  }
 
   @Serializable
   private data class ApiModel(

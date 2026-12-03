@@ -87,12 +87,21 @@ object Http {
     while (true) {
       val sizeLine = readLine(input, 1024) ?: throw ApiError(400, "Truncated chunked body")
       val size = sizeLine.substringBefore(';').trim().toIntOrNull(16) ?: throw ApiError(400, "Bad chunk size")
+      // "-5" parses as a number; it would reach ByteArray(-5) and throw out of the request handler.
+      if (size < 0) throw ApiError(400, "Bad chunk size")
       if (size == 0) {
-        // Trailers, then an empty line.
-        while (!readLine(input, 8192).isNullOrEmpty()) Unit
+        // Trailers, then an empty line. Bounded like the headers: endless trailers would hold the connection.
+        var budget = MAX_HEADER_BYTES
+        while (true) {
+          val trailer = readLine(input, budget)
+          if (trailer.isNullOrEmpty()) break
+          budget -= trailer.length + 2
+          if (budget < 0) throw ApiError(431, "Request trailers too large")
+        }
         return out.toByteArray()
       }
-      if (out.size() + size > MAX_BODY_BYTES) throw ApiError(413, "Request body too large")
+      // Long arithmetic: a second chunk of 0x7fffffff bytes would overflow the Int sum and pass the check.
+      if (out.size().toLong() + size > MAX_BODY_BYTES) throw ApiError(413, "Request body too large")
       out.write(readExactly(input, size))
       readLine(input, 2) // CRLF after the chunk
     }

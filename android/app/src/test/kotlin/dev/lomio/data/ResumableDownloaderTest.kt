@@ -2,6 +2,7 @@ package dev.lomio.data
 
 import dev.lomio.data.download.ChecksumMismatchException
 import dev.lomio.data.download.HttpStatusException
+import dev.lomio.data.download.SizeMismatchException
 import dev.lomio.data.download.ResumableDownloader
 import java.io.File
 import java.security.MessageDigest
@@ -188,5 +189,23 @@ class ResumableDownloaderTest {
   fun sha256Helper() {
     val f = tmp.newFile().apply { writeBytes(payload) }
     assertEquals(sha, ResumableDownloader.sha256(f))
+  }
+
+  @Test
+  fun aServerThatSendsMoreThanAnnouncedIsCutOffNotRetriedAndLeavesNoFile() = runTest {
+    server.dispatcher =
+      object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(200).body(Buffer().write(payload)).build()
+      }
+    val announced = 100_000L
+    try {
+      downloader.download(server.url("/m.gguf").toString(), dest(), announced, null)
+      fail("accepted more bytes than the listing announced")
+    } catch (e: SizeMismatchException) {
+      assertEquals(announced, e.expected)
+    }
+    assertFalse(dest().exists())
+    assertFalse("no oversized part file is left", downloader.partFile(dest()).exists())
+    assertEquals("a different file is not a dropped connection: no retry", 1, server.requestCount)
   }
 }
