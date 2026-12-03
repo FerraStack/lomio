@@ -367,17 +367,24 @@ class UiAuditDeviceTest {
     val initialNight = E2eShots.shell("cmd uimode night").trim().substringAfterLast(' ')
     withDeviceControls {
       try {
-        for (dark in listOf(false, true)) {
-          val suffix = if (dark) "dark" else "light"
-          useThemeAgainstSystem(dark)
-          for (navigation in listOf("threebutton", "gestural")) {
-            setNavigation(navigation)
-            rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
-            openSettings()
-            capture("e2e_audit_settings_${navigation}_$suffix")
-            rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
-            openSettings()
-            capture("e2e_audit_settings_rotated_${navigation}_$suffix")
+        // The matched frames (system theme = app theme) are judged for every glyph in both navigation
+        // modes. The opposite frames are judged for the gesture handle; the three buttons of the CI
+        // emulator are drawn by the launcher's taskbar, which tints them from the system theme, so
+        // `capture` records their ratios without failing (see its comment).
+        for (matched in listOf(true, false)) {
+          for (dark in listOf(false, true)) {
+            val suffix = if (dark) "dark" else "light"
+            val kind = if (matched) "matched_" else ""
+            useTheme(dark, systemDark = if (matched) dark else !dark)
+            for (navigation in listOf("threebutton", "gestural")) {
+              setNavigation(navigation)
+              rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+              openSettings()
+              capture("e2e_audit_settings_$kind${navigation}_$suffix")
+              rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE)
+              openSettings()
+              capture("e2e_audit_settings_rotated_$kind${navigation}_$suffix")
+            }
           }
         }
       } finally {
@@ -672,11 +679,14 @@ class UiAuditDeviceTest {
   }
 
   /** The app theme [dark]; the system theme is set to the opposite. */
-  private fun useThemeAgainstSystem(dark: Boolean) {
+  private fun useThemeAgainstSystem(dark: Boolean) = useTheme(dark, systemDark = !dark)
+
+  /** The app theme [dark] on a system set to [systemDark]. */
+  private fun useTheme(dark: Boolean, systemDark: Boolean) {
     runBlocking { app.container.settings.update { it.copy(theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT) } }
-    E2eShots.shell("cmd uimode night ${if (dark) "no" else "yes"}")
-    val opposite = if (dark) Configuration.UI_MODE_NIGHT_NO else Configuration.UI_MODE_NIGHT_YES
-    compose.waitUntil(10_000) { (compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == opposite }
+    E2eShots.shell("cmd uimode night ${if (systemDark) "yes" else "no"}")
+    val wanted = if (systemDark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+    compose.waitUntil(10_000) { (compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == wanted }
   }
 
   private fun openSettings() {
@@ -817,7 +827,21 @@ class UiAuditDeviceTest {
     val slots = if (buttons) E2eShots.BUTTON_SLOTS else E2eShots.HANDLE_SLOT
     var glyphs = emptyList<Double>()
     fun ok() = glyphs.size == expected && glyphs.all { it >= 3.0 }
-    if (enforceContrast) {
+    // The CI emulator draws the three buttons in the launcher's taskbar (`dumpsys window`: the
+    // navigation bar window is "Taskbar"), which tints them from the system theme and ignores what the
+    // app asks for: the appearance flag (also through the framework call), contrast enforcement, an
+    // opaque bar colour and the hardware-keyboard setting all left a dark app on a light system at
+    // 1.82:1, while a dark system gave 10.09:1 (experiment recorded in the pull request). Only a
+    // three-button frame whose bar matches the system theme can therefore be judged there; the gesture
+    // handle follows the app and is always judged.
+    val systemNight = (compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    val appBarDark = compose.runOnIdle {
+      val activity = compose.activity
+      !WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightNavigationBars
+    }
+    val platformTinted = buttons && appBarDark != systemNight
+    val judge = enforceContrast && !platformTinted
+    if (judge) {
       runCatching {
         compose.waitUntil(15_000) {
           glyphs = E2eShots.captureAndMeasure(name, region, horizontal, slots)
@@ -829,7 +853,7 @@ class UiAuditDeviceTest {
     }
     val report = glyphs.joinToString { "%.2f".format(it) }
     Log.i("UiAuditDevice", "$name: navigation glyph contrast [$report] (expected $expected glyphs) in $region")
-    if (enforceContrast) {
+    if (judge) {
       assertTrue("$name: navigation glyph contrast [$report]:1 for $expected expected glyphs, each needs 3:1", ok())
     }
   }
