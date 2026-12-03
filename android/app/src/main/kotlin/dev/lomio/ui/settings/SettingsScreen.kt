@@ -1,5 +1,7 @@
 package dev.lomio.ui.settings
 
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.NavigationBarSpace
 import androidx.compose.runtime.remember
 
 import androidx.compose.foundation.layout.size
@@ -113,6 +115,7 @@ fun SettingsScreen(
   }
   Scaffold(
     modifier = modifier,
+    contentWindowInsets = listScreenInsets,
     topBar = {
       TopAppBar(
         title = { Text(stringResource(R.string.settings_title)) },
@@ -217,6 +220,7 @@ fun SettingsScreen(
       Spacer(Modifier.size(24.dp))
 
       apiServer?.let { ApiServerSection(it, apiServerActions) }
+      NavigationBarSpace()
     }
   }
 }

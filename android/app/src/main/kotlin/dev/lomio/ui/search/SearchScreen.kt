@@ -1,5 +1,7 @@
 package dev.lomio.ui.search
 
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.navigationBarSpaceItem
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,6 +103,7 @@ fun SearchScreen(state: SearchUiState, actions: SearchActions, modifier: Modifie
   LaunchedEffect(Unit) { if (!inspection) runCatching { focus.requestFocus() } }
   Scaffold(
     modifier = modifier,
+    contentWindowInsets = listScreenInsets,
     topBar = {
       TopAppBar(
         navigationIcon = { IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.action_back)) } },
@@ -149,6 +152,7 @@ fun SearchScreen(state: SearchUiState, actions: SearchActions, modifier: Modifie
               ResultRow(r, onClick = { actions.onOpen(r) })
               HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             }
+            navigationBarSpaceItem()
           }
       }
     }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
@@ -296,12 +297,23 @@ private fun HistoryRow(
             onLongClickLabel = stringResource(R.string.drawer_chat_options),
           ),
     ) {
-      Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+      Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (c.pinned) {
           Icon(Icons.Outlined.PushPin, stringResource(R.string.drawer_pinned), Modifier.size(14.dp))
           Spacer(Modifier.size(8.dp))
         }
-        Text(chatTitle(c.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+        Text(
+          chatTitle(c.title),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          style = MaterialTheme.typography.bodyLarge,
+          modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+        )
+        // The long press stays; this button shows a sighted user that the row has options (pin,
+        // rename, export, delete) and opens the same menu.
+        IconButton(onClick = { menu = true }) {
+          Icon(Icons.Outlined.MoreVert, stringResource(R.string.drawer_chat_options), Modifier.size(20.dp))
+        }
       }
     }
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

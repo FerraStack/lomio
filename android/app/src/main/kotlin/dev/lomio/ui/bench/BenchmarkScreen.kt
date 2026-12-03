@@ -1,5 +1,7 @@
 package dev.lomio.ui.bench
 
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.NavigationBarSpace
 import dev.lomio.ui.components.DrawerMenuButton
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.Alignment
@@ -67,6 +69,7 @@ fun BenchmarkScreen(
 ) {
   Scaffold(
     modifier = modifier,
+    contentWindowInsets = listScreenInsets,
     topBar = {
       TopAppBar(
         title = { Text(stringResource(R.string.bench_title)) },
@@ -118,6 +121,7 @@ fun BenchmarkScreen(
           Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
+      NavigationBarSpace()
     }
   }
 }

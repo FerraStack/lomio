@@ -1,5 +1,7 @@
 package dev.lomio.ui.about
 
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.NavigationBarSpace
 import dev.lomio.ui.components.DrawerMenuButton
 import dev.lomio.ui.components.readableWidth
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +28,7 @@ import dev.lomio.R
 fun AboutScreen(versionName: String, onOpenDrawer: () -> Unit, modifier: Modifier = Modifier) {
   Scaffold(
     modifier = modifier,
+    contentWindowInsets = listScreenInsets,
     topBar = {
       TopAppBar(
         title = { Text(stringResource(R.string.nav_about)) },
@@ -42,6 +45,7 @@ fun AboutScreen(versionName: String, onOpenDrawer: () -> Unit, modifier: Modifie
       Text(stringResource(R.string.about_tagline))
       Text(stringResource(R.string.about_licenses), style = MaterialTheme.typography.bodyMedium)
       Text(stringResource(R.string.about_source), style = MaterialTheme.typography.bodyMedium)
+      NavigationBarSpace()
     }
   }
 }

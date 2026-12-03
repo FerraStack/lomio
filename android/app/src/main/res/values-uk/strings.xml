@@ -61,6 +61,7 @@
     <string name="message_regenerate">Згенерувати знову</string>
     <string name="message_more_actions">Інші дії</string>
     <string name="message_stopped">Зупинено</string>
+    <string name="message_stats">%1$d ток · %2$.1f ток/с · перший токен %3$d мс</string>
     <string name="message_failed">Не вдалося згенерувати відповідь</string>
     <string name="message_context_full">Обрізано: контекст заповнено. Почніть новий чат або збільште розмір контексту.</string>
     <string name="message_previous_version">Попередня версія</string>
@@ -143,6 +144,9 @@
     <string name="hf_tight">Впритул</string>
     <string name="hf_wont_fit">Не вміститься</string>
     <string name="hf_search_failed">Пошук не вдався</string>
+    <string name="hf_no_results">Моделей не знайдено. Спробуйте інші слова.</string>
+    <string name="hf_downloads_count">Завантажень: %1$s</string>
+    <string name="hf_likes_count">Вподобань: %1$s</string>
     <string name="hf_list_failed">Не вдалося отримати список файлів</string>
     <string name="settings_title">Налаштування</string>
     <string name="settings_appearance">Вигляд</string>

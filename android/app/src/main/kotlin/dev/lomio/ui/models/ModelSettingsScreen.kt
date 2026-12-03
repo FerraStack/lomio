@@ -1,5 +1,7 @@
 package dev.lomio.ui.models
 
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.NavigationBarSpace
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -130,6 +132,7 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
   var confirmReset by remember { mutableStateOf(false) }
   Scaffold(
     modifier = modifier,
+    contentWindowInsets = listScreenInsets,
     topBar = {
       TopAppBar(
         navigationIcon = {
@@ -199,6 +202,7 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
           Text(stringResource(R.string.ms_reset_defaults), color = MaterialTheme.colorScheme.error)
         }
       }
+      NavigationBarSpace()
     }
   }
 
