@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
@@ -75,6 +76,7 @@ import dev.lomio.ui.drawer.DrawerContent
 import dev.lomio.ui.models.HfActions
 import dev.lomio.ui.models.HfSearchScreen
 import dev.lomio.ui.models.HfUiState
+import dev.lomio.ui.models.MODELS_ADD_TAG
 import dev.lomio.ui.models.MODEL_SETTINGS_CONTENT_TAG
 import dev.lomio.ui.settings.TOKEN_KEYBOARD_OPTIONS
 import dev.lomio.data.db.MessageRole
@@ -675,12 +677,10 @@ class UiAuditTest {
     var pausedLabel = ""
     var pauseAction = ""
     var cancelAction = ""
-    var addLabel = ""
     setContent(dark, fontScale = 1.6f) {
       val resources = LocalContext.current.resources
       pauseAction = resources.getString(R.string.action_pause)
       cancelAction = resources.getString(R.string.action_cancel)
-      addLabel = resources.getString(R.string.models_add)
       queuedLabel = resources.getString(R.string.models_queued)
       pausedLabel = resources.getString(R.string.models_progress_paused, 60, "", "").substringAfterLast("·").trim()
       // The production row order: the queue is followed by the recommended cards.
@@ -701,7 +701,8 @@ class UiAuditTest {
     val status = whole(compose.onNodeWithText(queuedLabel))
     val pause = whole(compose.onNodeWithText(pauseAction))
     val cancel = whole(compose.onAllNodesWithText(cancelAction).onLast())
-    val add = whole(compose.onNodeWithText(addLabel))
+    // The label is merged into the button, so the localized text is not a node of its own: use the tag.
+    val add = whole(compose.onNodeWithTag(MODELS_ADD_TAG))
     compose.onNodeWithText(pauseAction).assertIsDisplayed()
     compose.onAllNodesWithText(cancelAction).onLast().assertIsDisplayed()
     assertTrue("status is cut at the top of the list: $status $list", status.top >= list.top)
@@ -815,7 +816,10 @@ class UiAuditTest {
     compose.onNodeWithContentDescription("Clear search").performClick()
     compose.waitForIdle()
     assertEquals("", query.value)
+    // Clearing ends the field's focus (and so the keyboard), or it would pull the list back to itself.
+    field.assertIsNotFocused()
     assertNavigationAtTheTop()
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/drawer_search_cleared_${if (permanent) "permanent_" else ""}${suffix(dark)}.png")
 
     // Select: opening a hit ends the search too, with no swipe needed to find the navigation.
     compose.onNodeWithTag("drawer_viewport").performScrollToNode(hasTestTag("drawer_search_input"))

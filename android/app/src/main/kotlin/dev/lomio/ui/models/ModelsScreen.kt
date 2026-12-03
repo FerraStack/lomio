@@ -61,6 +61,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,6 +135,9 @@ class ModelsActions(
   val onStorage: () -> Unit = {},
 )
 
+/** Stable handle for the Add model button, whatever language its label is in. */
+const val MODELS_ADD_TAG = "models-add"
+
 /** Models screen per RESEARCH.md §9.2. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -190,6 +194,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
           onClick = { fabMenu = true },
           icon = { Icon(Icons.Outlined.Add, null) },
           text = { Text(stringResource(R.string.models_add)) },
+          modifier = Modifier.testTag(MODELS_ADD_TAG),
         )
        }
       }

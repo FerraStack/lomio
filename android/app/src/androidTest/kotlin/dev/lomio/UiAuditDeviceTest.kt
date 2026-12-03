@@ -300,6 +300,28 @@ class UiAuditDeviceTest {
           assertTrue("the hit must sit below the query field: $hit under $field", hit.top >= field.bottom)
           // (The frame above was taken with the keyboard up: a real keyboard sits over its own copy
           // of the navigation bar, so contrast is recorded there and enforced on closed frames.)
+          // Clearing the query while the keyboard is up must put the navigation back in view: New chat
+          // whole and, if the keyboard is still shown, above it.
+          compose.onNodeWithContentDescription("Clear search").performClick()
+          val newChat = compose.onNodeWithText("New chat")
+          compose.waitUntil(10_000) { runCatching { newChat.isDisplayed() }.getOrDefault(false) }
+          compose.waitForIdle()
+          val cleared = newChat.fetchSemanticsNode()
+          val clearedTop = cleared.positionInRoot.y
+          val clearedBottom = clearedTop + cleared.size.height
+          assertTrue(
+            "New chat is cut after clearing the search: full $clearedTop..$clearedBottom, visible ${cleared.boundsInRoot.top}..${cleared.boundsInRoot.bottom}",
+            abs(cleared.boundsInRoot.top - clearedTop) <= 1f && abs(cleared.boundsInRoot.bottom - clearedBottom) <= 1f,
+          )
+          val keyboardTop = compose.runOnIdle { compose.activity.window.decorView.height } - insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
+          assertTrue("New chat ($clearedTop..$clearedBottom) is under the keyboard, which starts at $keyboardTop", clearedBottom <= keyboardTop + 1f)
+          capture("e2e_audit_drawer_cleared_$suffix", enforceContrast = false)
+          // Type the query again to open the hit.
+          if (!search.isDisplayed()) search.performScrollTo()
+          search.performClick()
+          awaitIme(true)
+          E2eShots.shell("input text Orchard")
+          compose.waitUntil(10_000) { compose.onNode(result).isDisplayed() }
           compose.onNode(result).performClick()
           // The keyboard can cover the whole short chat viewport: close it, then check the destination.
           dismissIme()
@@ -580,6 +602,8 @@ class UiAuditDeviceTest {
       } else {
         val scrolling = lists.onFirst()
         scrollToEnd(scrolling)
+        // The route is judged with the keyboard still up: a swipe that closed it proves nothing.
+        if (!insets().isVisible(WindowInsetsCompat.Type.ime())) problems += "the keyboard closed while scrolling to the end"
         if (scrolling.onChildren().fetchSemanticsNodes().isEmpty()) problems += "the list has no items to reach"
         else {
           check("the last item of the scroll range", scrolling.onChildren().onLast())
@@ -626,18 +650,19 @@ class UiAuditDeviceTest {
     field.set(app.container, original)
   }
 
-  /** Swipes a vertical list up until its last child stops moving. */
+  /**
+   * Swipes a vertical list up until its scroll range says it cannot go further. The range, not the
+   * position of the last composed child: two different children can end a swipe at the same y.
+   */
   private fun scrollToEnd(list: SemanticsNodeInteraction) {
-    var previous = Float.NaN
-    repeat(15) {
-      val children = list.onChildren()
-      if (children.fetchSemanticsNodes().isEmpty()) return
-      val top = children.onLast().fetchSemanticsNode().positionInRoot.y
-      if (top == previous) return
-      previous = top
+    repeat(60) {
+      val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+      if (range.value() >= range.maxValue()) return
       list.performTouchInput { swipeUp() }
       compose.waitForIdle()
     }
+    val range = list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+    assertTrue("the list never reached its end (${range.value()} of ${range.maxValue()})", range.value() >= range.maxValue())
   }
 
   /** The app theme [dark]; the system theme is set to the opposite. */

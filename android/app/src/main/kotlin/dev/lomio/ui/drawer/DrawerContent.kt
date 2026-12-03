@@ -62,6 +62,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -121,9 +123,26 @@ fun DrawerContent(
     // way the viewport must start at the top of the new layout: the field, the clear control, the
     // message-search action and the first hit.
     val listState = rememberLazyListState()
+    // A focused search field asks the list to scroll it into view whenever its text or the layout
+    // changes, which after the reset above would push the navigation offscreen again (and keep the
+    // keyboard up over a short viewport). Leaving the search view therefore ends the field's focus and
+    // the keyboard first; only then does the list go back to the top.
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val endSearch: () -> Unit = {
+      focus.clearFocus(force = true)
+      keyboard?.hide()
+      actions.onSearch("")
+    }
     var wasSearching by remember { mutableStateOf(searching) }
     LaunchedEffect(searching) {
-      if (wasSearching != searching) listState.scrollToItem(0)
+      if (wasSearching != searching) {
+        if (!searching) {
+          focus.clearFocus(force = true)
+          keyboard?.hide()
+        }
+        listState.scrollToItem(0)
+      }
       wasSearching = searching
     }
     LazyColumn(state = listState, modifier = Modifier.imePadding().padding(horizontal = 12.dp).testTag("drawer_viewport")) {
@@ -158,7 +177,7 @@ fun DrawerContent(
             // The way out of the search view: an empty query brings the navigation back.
             trailingIcon = {
               if (query.isNotEmpty()) {
-                IconButton(onClick = { actions.onSearch("") }) { Icon(Icons.Outlined.Close, stringResource(R.string.search_clear)) }
+                IconButton(onClick = endSearch) { Icon(Icons.Outlined.Close, stringResource(R.string.search_clear)) }
               }
             },
             singleLine = true,
@@ -206,7 +225,7 @@ fun DrawerContent(
             actions = actions,
             // Opening a hit ends the search: the query would otherwise hide the navigation for good.
             onOpen = {
-              if (searching) actions.onSearch("")
+              if (searching) endSearch()
               actions.onOpenChat(c.id)
             },
             onRename = { renaming = c },
