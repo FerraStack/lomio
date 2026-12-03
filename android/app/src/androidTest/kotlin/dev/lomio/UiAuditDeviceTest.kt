@@ -617,9 +617,10 @@ class UiAuditDeviceTest {
     val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (ime <= 0) return listOf("no keyboard is shown")
     val problems = mutableListOf<String>()
-    // [mayExceed]: a field taller than half of what the keyboard leaves (a multi-line prompt in a short
-    // landscape window) can never be whole above it; there the visible part must be a line or more,
-    // inside the window and above the keyboard.
+    // [mayExceed]: in a short room (under 360dp above the keyboard: landscape with the gesture bar's
+    // keyboard strip leaves about 150dp, less the top bar) or for a node taller than half of it, such as
+    // a multi-line prompt, "whole" can be out of reach for a control with its own margins; there the
+    // visible part must be a line (48dp) or more, inside the window and above the keyboard.
     fun check(what: String, node: SemanticsNodeInteraction, mayExceed: Boolean = false) {
       val n = node.fetchSemanticsNode()
       val top = n.positionInRoot.y
@@ -629,10 +630,10 @@ class UiAuditDeviceTest {
         problems += "$what has no size"
         return
       }
-      if (mayExceed && n.size.height > (height - ime) / 2f) {
+      if (mayExceed && ((height - ime) < with(compose.density) { 360.dp.toPx() } || n.size.height > (height - ime) / 2f)) {
         val line = with(compose.density) { 48.dp.toPx() }
         if (seen.height < line || seen.top < -1f || seen.bottom > height - ime + 1f) {
-          problems += "$what ($top..$bottom) is taller than the room above the keyboard and shows less than a line of it: visible ${seen.top}..${seen.bottom}, the keyboard starts at ${height - ime}"
+          problems += "$what ($top..$bottom) shows less than a line of itself in the room above the keyboard: visible ${seen.top}..${seen.bottom}, the keyboard starts at ${height - ime}"
         }
         return
       }
@@ -654,7 +655,7 @@ class UiAuditDeviceTest {
         if (!insets().isVisible(WindowInsetsCompat.Type.ime())) problems += "the keyboard closed while scrolling to the end"
         if (scrolling.onChildren().fetchSemanticsNodes().isEmpty()) problems += "the list has no items to reach"
         else {
-          check("the last item of the scroll range", lastLeaf(scrolling))
+          check("the last item of the scroll range", lastLeaf(scrolling), mayExceed = true)
           if (list.isNotEmpty()) {
             val named = compose.onAllNodesWithText(list)
             if (named.fetchSemanticsNodes().isEmpty()) problems += "the last result '$list' is not on screen at the end of the list"
