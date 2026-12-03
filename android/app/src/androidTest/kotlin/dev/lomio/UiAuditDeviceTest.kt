@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -514,7 +516,9 @@ class UiAuditDeviceTest {
               // The structure of LomioRoot: the keyboard padding, then the screen's own area.
               Box(Modifier.fillMaxSize().then(if (padded) Modifier.imePadding() else Modifier)) {
                 Box(Modifier.fillMaxSize().testTag(ROUTE_VIEWPORT_TAG)) {
-                  HfSearchScreen(HfUiState(results = hits), HfActions())
+                  // Keyed per variant: the list's scroll position is saved when a hosting is replaced and
+                  // restored into the next one at the same place, which would start this one at the end.
+                  key(dark, padded) { HfSearchScreen(HfUiState(results = hits), HfActions()) }
                 }
               }
             }
@@ -613,7 +617,10 @@ class UiAuditDeviceTest {
     val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (ime <= 0) return listOf("no keyboard is shown")
     val problems = mutableListOf<String>()
-    fun check(what: String, node: SemanticsNodeInteraction) {
+    // [mayExceed]: a field taller than half of what the keyboard leaves (a multi-line prompt in a short
+    // landscape window) can never be whole above it; there the visible part must be a line or more,
+    // inside the window and above the keyboard.
+    fun check(what: String, node: SemanticsNodeInteraction, mayExceed: Boolean = false) {
       val n = node.fetchSemanticsNode()
       val top = n.positionInRoot.y
       val bottom = top + n.size.height
@@ -622,12 +629,19 @@ class UiAuditDeviceTest {
         problems += "$what has no size"
         return
       }
+      if (mayExceed && n.size.height > (height - ime) / 2f) {
+        val line = with(compose.density) { 48.dp.toPx() }
+        if (seen.height < line || seen.top < -1f || seen.bottom > height - ime + 1f) {
+          problems += "$what ($top..$bottom) is taller than the room above the keyboard and shows less than a line of it: visible ${seen.top}..${seen.bottom}, the keyboard starts at ${height - ime}"
+        }
+        return
+      }
       if (abs(seen.top - top) > 1f || abs(seen.bottom - bottom) > 1f) {
         problems += "$what is cut: full $top..$bottom, visible ${seen.top}..${seen.bottom}"
       }
       if (top < -1f || bottom > height - ime + 1f) problems += "$what ($top..$bottom) is not above the keyboard, which starts at ${height - ime}"
     }
-    check("the focused field", field)
+    check("the focused field", field, mayExceed = true)
     check("the screen's viewport", compose.onNodeWithTag(ROUTE_VIEWPORT_TAG))
     if (list != null) {
       val lists = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(hasTestTag(ROUTE_VIEWPORT_TAG)))
