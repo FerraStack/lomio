@@ -1,6 +1,10 @@
 package dev.lomio.ui.bench
 
 import dev.lomio.ui.components.DrawerMenuButton
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import dev.lomio.llama.BenchResult
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.platform.testTag
 import dev.lomio.R
 import androidx.annotation.StringRes
 
@@ -47,8 +52,11 @@ data class BenchUiState(
   val gpuNote: String? = null,
 )
 
+/** Lets tests measure the screen's readable-width column. */
+const val BENCH_CONTENT_TAG = "bench-content"
+
 /** Local llama-bench style benchmark (RESEARCH.md §9.4); no leaderboard. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BenchmarkScreen(
   state: BenchUiState,
@@ -66,42 +74,49 @@ fun BenchmarkScreen(
       )
     },
   ) { padding ->
+    // The outer column is the scrolling window; the tagged inner column is the readable text column,
+    // so the tag measures the capped width and not the window.
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()),
+      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Text(
-        state.modelName?.let { stringResource(R.string.bench_model, it) } ?: stringResource(R.string.bench_no_model),
-        style = MaterialTheme.typography.bodyLarge,
-      )
-      state.backend?.let { Text(stringResource(R.string.bench_runs_on, it), style = MaterialTheme.typography.bodyMedium) }
-      state.gpuNote?.let {
-        Text(stringResource(R.string.bench_gpu_not_used, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-      }
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        BenchProfile.entries.forEach { p ->
-          FilterChip(selected = p == state.profile, onClick = { onProfile(p) }, label = { Text(stringResource(p.label)) })
+      Column(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag(BENCH_CONTENT_TAG).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          state.modelName?.let { stringResource(R.string.bench_model, it) } ?: stringResource(R.string.bench_no_model),
+          style = MaterialTheme.typography.bodyLarge,
+        )
+        state.backend?.let { Text(stringResource(R.string.bench_runs_on, it), style = MaterialTheme.typography.bodyMedium) }
+        state.gpuNote?.let {
+          Text(stringResource(R.string.bench_gpu_not_used, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
-      }
-      Button(onClick = onRun, enabled = state.modelName != null && !state.running) { Text(stringResource(R.string.bench_run)) }
-      if (state.running) {
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-        Text(stringResource(R.string.bench_keep_open), style = MaterialTheme.typography.bodySmall)
-      }
-      state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-      state.result?.let { r ->
-        ElevatedCard(Modifier.fillMaxWidth()) {
-          Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(r.modelDescription, style = MaterialTheme.typography.titleSmall)
-            Text(stringResource(R.string.bench_pp, r.pp, r.ppTokensPerSec, r.ppStdDev))
-            Text(stringResource(R.string.bench_tg, r.tg, r.tgTokensPerSec, r.tgStdDev))
-            Text(pluralStringResource(R.plurals.bench_backend_runs, r.repetitions, r.backend, r.repetitions), style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          BenchProfile.entries.forEach { p ->
+            FilterChip(selected = p == state.profile, onClick = { onProfile(p) }, label = { Text(stringResource(p.label)) })
           }
         }
-      }
-      state.systemInfo?.let {
-        Text(stringResource(R.string.bench_system_info), style = MaterialTheme.typography.titleSmall)
-        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = onRun, enabled = state.modelName != null && !state.running) { Text(stringResource(R.string.bench_run)) }
+        if (state.running) {
+          LinearProgressIndicator(Modifier.fillMaxWidth())
+          Text(stringResource(R.string.bench_keep_open), style = MaterialTheme.typography.bodySmall)
+        }
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.result?.let { r ->
+          ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(r.modelDescription, style = MaterialTheme.typography.titleSmall)
+              Text(stringResource(R.string.bench_pp, r.pp, r.ppTokensPerSec, r.ppStdDev))
+              Text(stringResource(R.string.bench_tg, r.tg, r.tgTokensPerSec, r.tgStdDev))
+              Text(pluralStringResource(R.plurals.bench_backend_runs, r.repetitions, r.backend, r.repetitions), style = MaterialTheme.typography.bodySmall)
+            }
+          }
+        }
+        state.systemInfo?.let {
+          Text(stringResource(R.string.bench_system_info), style = MaterialTheme.typography.titleSmall)
+          Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
       }
     }
   }

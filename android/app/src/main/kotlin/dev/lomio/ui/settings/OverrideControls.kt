@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.Icon
@@ -20,6 +21,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +77,7 @@ private fun OverrideHeader(
       color = if (overridden) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
     if (overridden) {
-      IconButton(onClick = onReset, modifier = Modifier.size(40.dp)) {
+      IconButton(onClick = onReset) {
         Icon(Icons.Outlined.RestartAlt, stringResource(inheritedFrom.reset, label), Modifier.size(20.dp))
       }
     }
@@ -96,6 +99,7 @@ fun OverridableSlider(
   Column(Modifier.padding(vertical = 2.dp)) {
     OverrideHeader(label, format(value), own != null, inheritedFrom) { onChange(null) }
     Slider(
+      modifier = Modifier.semantics { contentDescription = label },
       value = value.coerceIn(range),
       onValueChange = { onChange(it) },
       valueRange = range,
@@ -117,14 +121,32 @@ fun OverridableSwitch(
   inheritedFrom: InheritedFrom,
   onChange: (Boolean?) -> Unit,
 ) {
+  val checked = own ?: base
+  val source = stringResource(if (own != null) R.string.override_custom else inheritedFrom.from)
   Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
-      OverrideHeader(label, "", own != null, inheritedFrom) { onChange(null) }
-      subtitle?.let {
-        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(
+      modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+        .toggleable(checked, role = Role.Switch, onValueChange = { onChange(it) }),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(Modifier.weight(1f).padding(end = 12.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Text(
+          source,
+          style = MaterialTheme.typography.labelSmall,
+          color = if (own != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        subtitle?.let {
+          Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+      Switch(checked = checked, onCheckedChange = null)
+    }
+    if (own != null) {
+      IconButton(onClick = { onChange(null) }) {
+        Icon(Icons.Outlined.RestartAlt, stringResource(inheritedFrom.reset, label), Modifier.size(20.dp))
       }
     }
-    Switch(checked = own ?: base, onCheckedChange = { onChange(it) }, modifier = Modifier.padding(start = 12.dp))
   }
 }
 

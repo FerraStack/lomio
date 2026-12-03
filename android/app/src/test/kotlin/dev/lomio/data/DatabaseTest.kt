@@ -108,6 +108,31 @@ class DatabaseTest {
     assertNull(chats.conversation(c.id))
   }
 
+  /** A message id from chat A, confirmed while chat B is open, must change neither chat. */
+  @Test
+  fun deletingAMessageOfAnotherChatChangesNeitherChat() = runTest {
+    val a = chats.create(null, "A")
+    val aq = chats.addMessage(a.id, MessageRole.USER, "a question")
+    val aa = chats.addMessage(a.id, MessageRole.ASSISTANT, "a answer")
+    val b = chats.create(null, "B")
+    val bq = chats.addMessage(b.id, MessageRole.USER, "b question")
+    val ba = chats.addMessage(b.id, MessageRole.ASSISTANT, "b answer")
+    val bq2 = chats.addMessage(b.id, MessageRole.ASSISTANT, "b answer, regenerated", parent = ChatRepository.Parent.Of(bq.id))
+    // B shows the first version, not its newest message.
+    chats.stepVersion(b.id, bq2.id, -1)
+    val leafBefore = chats.conversation(b.id)!!.leafId
+    val leafABefore = chats.conversation(a.id)!!.leafId
+
+    chats.deleteMessage(b.id, aq.id)
+    chats.deleteMessage(b.id, "no-such-message")
+
+    assertEquals(listOf(aq.id, aa.id), chats.allMessages(a.id).map { it.id })
+    assertEquals(listOf(bq.id, ba.id, bq2.id).sorted(), chats.allMessages(b.id).map { it.id }.sorted())
+    assertEquals(ba.id, leafBefore)
+    assertEquals("B keeps the branch it showed", leafBefore, chats.conversation(b.id)!!.leafId)
+    assertEquals(leafABefore, chats.conversation(a.id)!!.leafId)
+  }
+
   @Test
   fun versionsFormABranchingThread() = runTest {
     val c = chats.create(null)

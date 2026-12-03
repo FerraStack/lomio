@@ -4,21 +4,16 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.data.hf.HfFile
-import dev.lomio.data.hf.HfSort
 import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.ModelShape
 import dev.lomio.engine.LoadOutcome
 import dev.lomio.llama.EngineState
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import dev.lomio.R
 import dev.lomio.data.download.InsufficientStorageException
@@ -86,76 +81,37 @@ class ModelsViewModel(private val d: ModelsDeps) : ViewModel() {
 
   // --- Hugging Face search ---
 
-  private val _hf = MutableStateFlow(HfUiState())
-  val hf: StateFlow<HfUiState> = _hf.asStateFlow()
-  private var searchJob: Job? = null
-
-  fun startSearch() {
-    if (_hf.value.results.isEmpty()) search(debounce = false)
-  }
-
-  fun setQuery(q: String) {
-    _hf.update { it.copy(query = q) }
-    search(debounce = true)
-  }
-
-  fun setSort(sort: HfSort) {
-    _hf.update { it.copy(sort = sort) }
-    search(debounce = false)
-  }
-
-  private fun search(debounce: Boolean) {
-    searchJob?.cancel()
-    searchJob =
-      viewModelScope.launch {
-        if (debounce) delay(350)
-        _hf.update { it.copy(loading = true, error = null) }
-        val s = _hf.value
-        runCatching { d.hfClient.search(s.query, s.sort) }
-          .onSuccess { r -> _hf.update { it.copy(loading = false, results = r) } }
-          .onFailure { e -> _hf.update { it.copy(loading = false, error = e.message ?: d.text.getString(R.string.hf_search_failed)) } }
-      }
-  }
-
-  fun openRepo(repo: String): Job {
-    route.close()
-    _hf.update { it.copy(repo = repo, files = emptyList(), projector = null, filesLoading = true, error = null) }
-    return viewModelScope.launch {
-      runCatching { d.hfClient.ggufFiles(repo) }
-        .onSuccess { files ->
-          val mem = d.memory.current()
-          val existing = d.models.all().mapNotNull { m -> m.hfFile?.let { m.hfRepo to it } }.toSet()
-          // A repo with an mmproj file is a vision model: the projector downloads with any quant,
-          // and projector files are not rows of their own.
-          val listing = route.open(files)
-          val projector = listing.projector
-          _hf.update {
-            it.copy(
-              filesLoading = false,
-              projector = projector,
-              files =
-                listing.weights.map { f ->
-                  val vision = projector != null
-                  // Without the header we only know the size: estimate with weights + overhead.
-                  val shape =
-                    ModelShape(f.sizeBytes, null, null, null, null, projectorBytes = projector?.sizeBytes ?: 0)
-                  val fit = MemoryFit.verdict(MemoryFit.estimate(shape, DEFAULT_CTX), mem.availableBytes, mem.totalBytes)
-                  HfFileRow(f, fit, (f.repo to f.path) in existing, vision = vision)
-                },
-            )
-          }
-        }
-        .onFailure { e -> _hf.update { it.copy(filesLoading = false, error = e.message ?: d.text.getString(R.string.hf_list_failed)) } }
-    }
-  }
-
-  /** Back inside the HF screen: repo → search. Returns false when the screen should close. */
-  fun hfBack(): Boolean {
-    if (_hf.value.repo == null) return false
-    route.close()
-    _hf.update { it.copy(repo = null, files = emptyList(), error = null) }
-    return true
-  }
+  /** Driven through [dev.lomio.ui.HfRoute], which also keeps the route's saved state. */
+  val browser =
+    HfBrowser(
+      scope = viewModelScope,
+      fetchSearch = { query, sort -> d.hfClient.search(query, sort) },
+      fetchRepo = { repo ->
+        route.close()
+        val files = d.hfClient.ggufFiles(repo)
+        val mem = d.memory.current()
+        val existing = d.models.all().mapNotNull { m -> m.hfFile?.let { m.hfRepo to it } }.toSet()
+        // A repo with an mmproj file is a vision model: the projector downloads with any quant,
+        // and projector files are not rows of their own. The parts of a split model become one row
+        // (downloaded together, loaded via part 1).
+        val listing = route.open(files)
+        val projector = listing.projector
+        HfRepoListing(
+          projector,
+          listing.weights.map { f ->
+            val vision = projector != null
+            // Without the header we only know the size: estimate with weights + overhead.
+            val shape = ModelShape(f.sizeBytes, null, null, null, null, projectorBytes = projector?.sizeBytes ?: 0)
+            val fit = MemoryFit.verdict(MemoryFit.estimate(shape, DEFAULT_CTX), mem.availableBytes, mem.totalBytes)
+            HfFileRow(f, fit, (f.repo to f.path) in existing, vision = vision)
+          },
+        )
+      },
+      searchFailed = { d.text.getString(R.string.hf_search_failed) },
+      listFailed = { d.text.getString(R.string.hf_list_failed) },
+      // Leaving the repository drops its projector: later picks bring none until another repository is opened.
+      onRepoClosed = route::close,
+    )
 
   /** A starter card's Download: the weights and the projector the catalog entry pins. */
   fun downloadRecommended(r: RecommendedModel) = queue(r.toHfFile()) { route.download(r) }
@@ -167,7 +123,7 @@ class ModelsViewModel(private val d: ModelsDeps) : ViewModel() {
     viewModelScope.launch {
       runCatching { enqueue() }
         .onSuccess {
-          _hf.update { s -> s.copy(files = s.files.map { if (it.file == file) it.copy(alreadyAdded = true) else it }) }
+          browser.update { s -> s.copy(files = s.files.map { if (it.file == file) it.copy(alreadyAdded = true) else it }) }
           message.value = d.text.getString(R.string.models_downloading_msg, file.fileName)
         }
         .onFailure { e ->

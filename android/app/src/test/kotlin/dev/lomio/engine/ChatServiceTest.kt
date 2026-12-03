@@ -183,6 +183,41 @@ class ChatServiceTest {
   }
 
   @Test
+  fun editWithAnotherChatsMessageLeavesBothChatsUnchanged() = runTest {
+    val s = service()
+    val a = chats.create("m1")
+    val b = chats.create("m1")
+    val aq = chats.addMessage(a.id, MessageRole.USER, "a1")
+    val aa = chats.addMessage(a.id, MessageRole.ASSISTANT, "a answer")
+    val aq2 = chats.addMessage(a.id, MessageRole.USER, "a2")
+    chats.addMessage(b.id, MessageRole.USER, "b1")
+    chats.addMessage(b.id, MessageRole.ASSISTANT, "b answer")
+    val aBefore = chats.allMessages(a.id).map { it.id }
+    val bBefore = chats.allMessages(b.id).map { it.id }
+    val bPath = chats.messages(b.id).map { it.content }
+
+    // A stale submit: the edit target belongs to A but the open chat is B.
+    s.edit(b.id, aq2.id, "stale", true)
+    s.awaitIdle()
+
+    assertEquals(aBefore, chats.allMessages(a.id).map { it.id })
+    assertEquals(bBefore, chats.allMessages(b.id).map { it.id })
+    assertEquals(bPath, chats.messages(b.id).map { it.content })
+    assertEquals(listOf("a1", "a answer", "a2"), chats.messages(a.id).map { it.content })
+    assertEquals(0, engine.chatCalls)
+    assertEquals(aa.id, chats.message(aq2.id)?.parentId)
+    assertEquals(aq.id, chats.message(aa.id)?.parentId)
+  }
+
+  @Test(expected = IllegalArgumentException::class)
+  fun addingUnderAParentFromAnotherChatIsRejected() = runTest {
+    val a = chats.create("m1")
+    val b = chats.create("m1")
+    val q = chats.addMessage(a.id, MessageRole.USER, "q")
+    chats.addMessage(b.id, MessageRole.USER, "x", parent = ChatRepository.Parent.Of(q.id))
+  }
+
+  @Test
   fun summarizeAndContinueReplacesEarlierTurnsWithANote() = runTest {
     val s = service()
     val c = chats.create("m1")

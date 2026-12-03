@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -112,6 +113,12 @@ class ModelsViewModelDownloadTest {
     server.enqueue(MockResponse.Builder().body(tree.joinToString(",", "[", "]")).build())
   }
 
+  /** `openRepo` as the screen calls it, then waits for the listing the way the screen does: until the repo has stopped loading. */
+  private fun openRepo() {
+    vm.browser.openRepo(REPO)
+    runBlocking { withTimeout(10_000) { vm.browser.state.first { it.repo == REPO && !it.filesLoading } } }
+  }
+
   private fun projectorFile(name: String, size: Long, sha: String) = HfFile(REPO, name, size, sha, REVISION)
 
   private fun stored(repo: String = REPO, file: String = Q2) = runBlocking { db.models().findByHf(repo, file) }
@@ -155,10 +162,10 @@ class ModelsViewModelDownloadTest {
   @Test
   fun aFilePickedFromTheRepositoryQueuesTheWeightsAndTheQ8Projector() {
     serveBonsaiRepository()
-    runBlocking { vm.openRepo(REPO).join() }
+    openRepo()
 
     // Weights are the only rows: neither projector (`mmproj` sits in the middle of both names).
-    val shown = vm.hf.value
+    val shown = vm.browser.state.value
     assertEquals(listOf(PTQ1, PQ2, Q2), shown.files.map { it.file.path })
     assertTrue(shown.files.none { it.file.isProjector })
     assertTrue(shown.files.all { it.vision })
@@ -179,14 +186,14 @@ class ModelsViewModelDownloadTest {
     assertEquals(listOf(record.id to record.downloadBytes), scheduler.queued)
     // The projectors did not become models of their own, and the row now reads as added.
     assertEquals(1, records().size)
-    assertTrue(vm.hf.value.files.single { it.file == q2 }.alreadyAdded)
+    assertTrue(vm.browser.state.value.files.single { it.file == q2 }.alreadyAdded)
   }
 
   @Test
   fun theRepositoryRouteAndTheStarterCardQueueTheSamePair() {
     serveBonsaiRepository()
-    runBlocking { vm.openRepo(REPO).join() }
-    runBlocking { vm.download(vm.hf.value.files.single { it.file.quant == "Q2_0" }.file).join() }
+    openRepo()
+    runBlocking { vm.download(vm.browser.state.value.files.single { it.file.quant == "Q2_0" }.file).join() }
     val viaRepository = stored()!!
     runBlocking { vm.downloadRecommended(RECOMMENDED.first { it.quant == "Q2_0" }).join() }
 
@@ -202,7 +209,7 @@ class ModelsViewModelDownloadTest {
   @Test
   fun aProjectorIsNeverQueuedAsAModel() {
     serveBonsaiRepository()
-    runBlocking { vm.openRepo(REPO).join() }
+    openRepo()
     listOf(projectorFile(PROJ_Q8, 364_664_352, Q8_SHA), projectorFile(PROJ_BF16, 671_372_832, "b4")).forEach { projector ->
       runBlocking { vm.download(projector).join() }
     }
@@ -213,7 +220,7 @@ class ModelsViewModelDownloadTest {
   @Test
   fun aProjectorFromAnotherRepositoryIsNotAttached() {
     serveBonsaiRepository()
-    runBlocking { vm.openRepo(REPO).join() }
+    openRepo()
     val elsewhere = HfFile("other/repo", "other-Q4_0.gguf", 1_000, null)
     runBlocking { vm.download(elsewhere).join() }
     assertNull(stored("other/repo", "other-Q4_0.gguf")!!.mmprojFile)
@@ -222,9 +229,9 @@ class ModelsViewModelDownloadTest {
   @Test
   fun leavingTheRepositoryDropsItsProjector() {
     serveBonsaiRepository()
-    runBlocking { vm.openRepo(REPO).join() }
-    val q2 = vm.hf.value.files.single { it.file.quant == "Q2_0" }.file
-    assertTrue(vm.hfBack())
+    openRepo()
+    val q2 = vm.browser.state.value.files.single { it.file.quant == "Q2_0" }.file
+    assertTrue(vm.browser.back())
     runBlocking { vm.download(q2).join() }
     assertNull(stored()!!.mmprojFile)
   }
@@ -232,8 +239,8 @@ class ModelsViewModelDownloadTest {
   @Test
   fun theQ2LabelStaysFromQueuedThroughReady() {
     serveBonsaiRepository()
-    runBlocking { vm.openRepo(REPO).join() }
-    runBlocking { vm.download(vm.hf.value.files.single { it.file.quant == "Q2_0" }.file).join() }
+    openRepo()
+    runBlocking { vm.download(vm.browser.state.value.files.single { it.file.quant == "Q2_0" }.file).join() }
     val queued = stored()!!
     assertEquals("Q2_0", queued.quant)
 

@@ -46,6 +46,9 @@ import dev.lomio.ui.bench.BenchmarkScreen
 import dev.lomio.ui.bench.BenchUiState
 import dev.lomio.llama.BenchResult
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -67,6 +70,7 @@ import dev.lomio.domain.GpuSupport
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import dev.lomio.ui.theme.LomioTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -723,14 +727,20 @@ class ScreenshotTest {
   fun onboardingReadyLight() =
     shoot("onboarding_4_ready", dark = false) { OnboardingScreen(downloading.copy(download = StarterDownload.Ready), OnboardingActions()) }
 
-  @Test
-  fun onboardingFailedLight() =
-    shoot("onboarding_5_failed", dark = false) {
+  private fun onboardingFailed(dark: Boolean) {
+    shoot("onboarding_5_failed", dark) {
       OnboardingScreen(
         downloading.copy(download = StarterDownload.Failed("Not enough storage: need 2.2 GB, 1.4 GB free.")),
         OnboardingActions(),
       )
     }
+    compose.onNodeWithText("Try again").assertHeightIsEqualTo(52.dp)
+    compose.onNodeWithText("Pick another model").assertHeightIsEqualTo(52.dp)
+  }
+
+  @Test fun onboardingFailedLight() = onboardingFailed(dark = false)
+
+  @Test fun onboardingFailedDark() = onboardingFailed(dark = true)
 
   private val loadFailed =
     ChatUiState(
@@ -935,9 +945,22 @@ class ScreenshotTest {
         ),
     )
 
-  @Test fun chatVisionLight() = sceneImage().let { img -> shoot("chat_vision", dark = false) { ChatScreen(visionChat(img), ChatActions()) } }
+  private fun chatVision(dark: Boolean) {
+    val image = sceneImage()
+    var removed: String? = null
+    shoot("chat_vision", dark) {
+      ChatScreen(visionChat(image), ChatActions(onRemoveAttachment = { removed = it }))
+    }
+    val control = compose.onNodeWithContentDescription("Remove image 1")
+    control.assertTouchHeightIsEqualTo(48.dp)
+    control.assertTouchWidthIsEqualTo(48.dp)
+    control.performClick()
+    assertEquals(image, removed)
+  }
 
-  @Test fun chatVisionDark() = sceneImage().let { img -> shoot("chat_vision", dark = true) { ChatScreen(visionChat(img), ChatActions()) } }
+  @Test fun chatVisionLight() = chatVision(dark = false)
+
+  @Test fun chatVisionDark() = chatVision(dark = true)
 
   private val bench =
     BenchUiState(
