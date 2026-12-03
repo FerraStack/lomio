@@ -1,24 +1,25 @@
 #!/bin/sh
-# Regenerates the launcher icon from the generator: SVG masters, VectorDrawables,
-# store PNG and preview sheet. Needs python3 and rsvg-convert (librsvg).
-# usage (from the repo root): branding/icon/tools/build.sh <ferrux|ferride|lomio>
+# Rebuilds the Android launcher assets from the Ember Glow SVG sources in branding/icon/:
+# converts the three layer SVGs to VectorDrawables, re-renders the 512 px store icon from
+# icon.svg (visible 72 dp window) and copies it to the fastlane store listing.
+# Needs python3 and rsvg-convert (librsvg).
+# usage (from the repo root): branding/icon/tools/build.sh
 set -eu
 export PYTHONDONTWRITEBYTECODE=1
-APP=$1
 TOOLS=$(cd "$(dirname "$0")" && pwd)
 ICON=$TOOLS/..
 RES=${RES:-$ICON/../../android/app/src/main/res}
-python3 "$TOOLS/gen.py" "$APP" "$ICON"
 for layer in background foreground monochrome; do
   python3 "$TOOLS/svg2vd.py" "$ICON/ic_launcher_$layer.svg" "$RES/drawable/ic_launcher_$layer.xml" \
-    "Generated from branding/icon/ic_launcher_$layer.svg by branding/icon/tools/build.sh; edit the generator, not this file."
+    "Converted from branding/icon/ic_launcher_$layer.svg by branding/icon/tools/build.sh; edit the SVG, not this file."
 done
-rsvg-convert -w 512 -h 512 "$ICON/icon.svg" -o "$ICON/icon-512.png"
+tmp=$(mktemp -d)
+# icon.svg is the full 108 dp canvas; the store icon is its 72 dp visible window.
+sed 's/width="108" height="108" viewBox="0 0 108 108"/width="512" height="512" viewBox="18 18 72 72"/' \
+  "$ICON/icon.svg" > "$tmp/icon-window.svg"
+rsvg-convert "$tmp/icon-window.svg" -o "$ICON/icon-512.png"
+rm -rf "$tmp"
 FASTLANE=${FASTLANE:-$ICON/../../fastlane/metadata/android/en-US/images}
 if [ -d "$FASTLANE" ]; then
   cp "$ICON/icon-512.png" "$FASTLANE/icon.png"
 fi
-tmp=$(mktemp -d)
-python3 "$TOOLS/preview.py" "$APP" "$tmp/preview.svg"
-rsvg-convert "$tmp/preview.svg" -o "$ICON/preview.png"
-rm -rf "$tmp"

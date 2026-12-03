@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Minimal SVG -> Android VectorDrawable converter for the FerraStack icon masters.
+"""Minimal SVG -> Android VectorDrawable converter for the Lomio launcher layers.
 
-Supports exactly what the masters use: <path> with fill / stroke (solid colour or
-url(#id) to a userSpaceOnUse linear/radial gradient), stroke-width/-linecap/
--linejoin and fill-rule. Anything else is rejected loudly.
+Supports exactly what the layers use: <path> and full-bleed <rect> with fill /
+stroke (solid colour or url(#id) to a linear/radial gradient, in userSpaceOnUse
+or objectBoundingBox units, with optional stop-opacity), stroke-width,
+-linecap, -linejoin and fill-rule. Bounding-box gradients are only accepted on
+a <rect>, whose box is known. Anything else is rejected loudly.
 usage: svg2vd.py in.svg out.xml [comment]
 """
 import sys
@@ -12,11 +14,16 @@ import xml.etree.ElementTree as ET
 NS = "{http://www.w3.org/2000/svg}"
 
 
-def argb(c):
-    c = c.strip()
-    if not (c.startswith("#") and len(c) == 7):
-        raise SystemExit(f"unsupported colour {c!r}")
-    return "#FF" + c[1:].upper()
+def num(v):
+    return f"{float(v):.4f}".rstrip("0").rstrip(".")
+
+
+def argb(colour, opacity="1"):
+    colour = colour.strip()
+    if not (colour.startswith("#") and len(colour) == 7):
+        raise SystemExit(f"unsupported colour {colour!r}")
+    alpha = int(float(opacity) * 255 + 0.5)
+    return f"#{alpha:02X}{colour[1:].upper()}"
 
 
 def main():
@@ -29,47 +36,77 @@ def main():
     for g in root.iter():
         tag = g.tag.replace(NS, "")
         if tag in ("linearGradient", "radialGradient"):
-            assert g.get("gradientUnits") == "userSpaceOnUse", g.get("id")
             grads[g.get("id")] = (tag, g)
 
-    def paint_xml(attr, value, indent):
+    def gradient_xml(attr, ref, box, indent):
+        tag, g = grads[ref]
+        pad = " " * indent
+        bbox = g.get("gradientUnits", "objectBoundingBox") == "objectBoundingBox"
+        if bbox and box is None:
+            raise SystemExit(f"gradient {ref} uses objectBoundingBox units on a non-rect element")
+        if bbox:
+            bx, by, bw, bh = box
+            if tag == "radialGradient" and bw != bh:
+                raise SystemExit(f"radial gradient {ref} needs a square box")
+
+            def px(v, off, size):
+                return num(off + float(v) * size)
+        else:
+            def px(v, off, size):
+                return num(v)
+            bx = by = 0
+            bw = bh = 1
+        if tag == "linearGradient":
+            head = (f'{pad}    <gradient\n{pad}        android:type="linear"\n'
+                    f'{pad}        android:startX="{px(g.get("x1", "0"), bx, bw)}"\n'
+                    f'{pad}        android:startY="{px(g.get("y1", "0"), by, bh)}"\n'
+                    f'{pad}        android:endX="{px(g.get("x2", "1" if bbox else "0"), bx, bw)}"\n'
+                    f'{pad}        android:endY="{px(g.get("y2", "0"), by, bh)}">\n')
+        else:
+            head = (f'{pad}    <gradient\n{pad}        android:type="radial"\n'
+                    f'{pad}        android:centerX="{px(g.get("cx", "0.5"), bx, bw)}"\n'
+                    f'{pad}        android:centerY="{px(g.get("cy", "0.5"), by, bh)}"\n'
+                    f'{pad}        android:gradientRadius="{num(float(g.get("r", "0.5")) * (bw if bbox else 1))}">\n')
+        items = "".join(
+            f'{pad}        <item android:offset="{s.get("offset")}" '
+            f'android:color="{argb(s.get("stop-color"), s.get("stop-opacity", "1"))}" />\n'
+            for s in g if s.tag.replace(NS, "") == "stop")
+        return (f'{pad}<aapt:attr name="android:{attr}">\n{head}{items}'
+                f'{pad}    </gradient>\n{pad}</aapt:attr>\n')
+
+    def paint(attr, value, box):
         if value.startswith("url(#"):
-            tag, g = grads[value[5:-1]]
-            pad = " " * indent
-            if tag == "linearGradient":
-                head = (f'{pad}    <gradient\n{pad}        android:type="linear"\n'
-                        f'{pad}        android:startX="{g.get("x1")}"\n{pad}        android:startY="{g.get("y1")}"\n'
-                        f'{pad}        android:endX="{g.get("x2")}"\n{pad}        android:endY="{g.get("y2")}">\n')
-            else:
-                head = (f'{pad}    <gradient\n{pad}        android:type="radial"\n'
-                        f'{pad}        android:centerX="{g.get("cx")}"\n{pad}        android:centerY="{g.get("cy")}"\n'
-                        f'{pad}        android:gradientRadius="{g.get("r")}">\n')
-            items = "".join(
-                f'{pad}        <item android:offset="{s.get("offset")}" android:color="{argb(s.get("stop-color"))}" />\n'
-                for s in g if s.tag.replace(NS, "") == "stop")
-            return ("aapt", f'{pad}<aapt:attr name="android:{attr}">\n{head}{items}'
-                            f'{pad}    </gradient>\n{pad}</aapt:attr>\n')
-        return ("attr", f'android:{attr}="{argb(value)}"')
+            return "aapt", gradient_xml(attr, value[5:-1], box, 8)
+        return "attr", f'android:{attr}="{argb(value)}"'
 
     paths = []
     uses_aapt = False
     for el in root.iter():
         tag = el.tag.replace(NS, "")
-        if tag in ("svg", "defs", "linearGradient", "radialGradient", "stop"):
+        if tag in ("svg", "defs", "title", "linearGradient", "radialGradient", "stop"):
             continue
-        if tag != "path":
+        box = None
+        if tag == "path":
+            d = el.get("d")
+        elif tag == "rect":
+            if any(el.get(k) for k in ("x", "y", "rx", "ry")):
+                raise SystemExit("unsupported <rect> attributes")
+            w, h = float(el.get("width")), float(el.get("height"))
+            d = f"M0,0 H{num(w)} V{num(h)} H0 Z"
+            box = (0.0, 0.0, w, h)
+        else:
             raise SystemExit(f"unsupported element <{tag}>")
-        attrs = [f'android:pathData="{el.get("d")}"']
+        attrs = [f'android:pathData="{d}"']
         children = []
         fill = el.get("fill", "#000000")
         if fill != "none":
-            kind, x = paint_xml("fillColor", fill, 8)
+            kind, x = paint("fillColor", fill, box)
             (children if kind == "aapt" else attrs).append(x)
             if el.get("fill-rule") == "evenodd":
                 attrs.append('android:fillType="evenOdd"')
         stroke = el.get("stroke")
         if stroke and stroke != "none":
-            kind, x = paint_xml("strokeColor", stroke, 8)
+            kind, x = paint("strokeColor", stroke, box)
             (children if kind == "aapt" else attrs).append(x)
             attrs.append(f'android:strokeWidth="{el.get("stroke-width", "1")}"')
             if el.get("stroke-linecap"):
