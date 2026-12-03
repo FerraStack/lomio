@@ -66,6 +66,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.TextField
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.material3.TextFieldDefaults
@@ -877,6 +879,12 @@ private fun EmptyState(title: String, content: @Composable () -> Unit) {
   }
 }
 
+/**
+ * A dialog with one text field. The field is state-based (`TextFieldState`, saved across
+ * rotation): the value-based field keeps a frame callback posted for as long as it sits in a dialog
+ * window, so under Robolectric Compose never got idle and the dialog tests timed out at 60 s.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TextInputDialog(
   title: String,
@@ -886,21 +894,19 @@ fun TextInputDialog(
   onDismiss: () -> Unit,
   onConfirm: (String) -> Unit,
 ) {
-  var value by rememberSaveable { mutableStateOf(initial) }
+  val value = rememberTextFieldState(initial)
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = {
       OutlinedTextField(
-        value = value,
-        onValueChange = { value = it },
-        singleLine = singleLine,
-        minLines = if (singleLine) 1 else 4,
+        state = value,
+        lineLimits = if (singleLine) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(minHeightInLines = 4),
         supportingText = hint?.let { { Text(it) } },
         modifier = Modifier.fillMaxWidth(),
       )
     },
-    confirmButton = { TextButton(onClick = { onConfirm(value) }) { Text(stringResource(R.string.action_save)) } },
+    confirmButton = { TextButton(onClick = { onConfirm(value.text.toString()) }) { Text(stringResource(R.string.action_save)) } },
     dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
   )
 }
