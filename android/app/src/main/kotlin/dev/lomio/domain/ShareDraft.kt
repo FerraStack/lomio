@@ -4,32 +4,26 @@ package dev.lomio.domain
 enum class ShareAction { SUMMARIZE, TRANSLATE, EXPLAIN }
 
 /**
- * Text another app shared with Lomio, waiting in the message field. [id] is new for every share,
- * so the screen applies each one once; [action] is the instruction chip currently put in front
- * of the text. Never sent without the user pressing Send.
+ * The instruction a chip put in front of a draft, exactly as it was inserted. It is remembered as
+ * written ([text]) and not rebuilt from the current language, so it can still be found and taken
+ * off after the app's language changed.
  */
-data class SharedDraft(val id: Long, val text: String, val action: ShareAction? = null)
+data class AppliedInstruction(val action: ShareAction, val text: String)
 
-/** Pure text handling for [SharedDraft]; the strings themselves are localised in the UI. */
+/** Pure text handling for a draft from another app; the strings themselves are localised in the UI. */
 object ShareDraft {
-  /** A share into a field that already holds the user's own text must not delete it. */
-  fun merge(existing: String, incoming: String): String =
-    when {
-      incoming.isBlank() -> existing
-      existing.isBlank() -> incoming
-      else -> existing.trimEnd() + "\n\n" + incoming
-    }
-
   /**
-   * Puts [prompt] in front of [input], taking [previous] (the instruction a chip put there
-   * before) off first so tapping another chip replaces the instruction and never stacks them.
+   * [text] with the instruction [previous] (as a chip inserted it) taken off the front, and [next]
+   * put there instead; a null [next] only takes it off, so tapping another chip replaces the
+   * instruction and never stacks them. Text that no longer starts with [previous] (the user edited
+   * the instruction away) is kept as it is: only what a chip inserted is ever removed.
    */
-  fun withPrompt(input: String, previous: String?, prompt: String): String {
-    val rest = withoutPrompt(input, previous)
-    return if (rest.isBlank()) prompt else "$prompt\n\n$rest"
+  fun replaceInstruction(text: String, previous: String?, next: String?): String {
+    val rest = if (previous != null && text.startsWith(previous)) text.removePrefix(previous).trimStart('\n') else text
+    return when {
+      next == null -> rest
+      rest.isBlank() -> next
+      else -> "$next\n\n$rest"
+    }
   }
-
-  /** [input] without the instruction [previous], when it still starts with it. */
-  fun withoutPrompt(input: String, previous: String?): String =
-    if (previous != null && input.startsWith(previous)) input.removePrefix(previous).trimStart('\n') else input
 }

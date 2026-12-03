@@ -10,6 +10,9 @@ import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.GenerationSettings
 
 import android.net.Uri
+import android.os.Bundle
+import androidx.lifecycle.SavedStateHandle
+import androidx.savedstate.SavedStateRegistry
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.AppContainer
@@ -28,30 +31,38 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import dev.lomio.domain.ShareAction
-import dev.lomio.domain.SharedDraft
+import dev.lomio.data.ImageRejected
 import dev.lomio.R
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ChatViewModel(private val c: AppContainer) : ViewModel() {
+class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = SavedStateHandle()) : ViewModel() {
   private val conversationId = MutableStateFlow<String?>(null)
   private val thinking = MutableStateFlow(true)
   private val localError = MutableStateFlow<String?>(null)
   private val scrollTarget = MutableStateFlow<String?>(null)
   private val loadError = MutableStateFlow<String?>(null)
   private val dismissedFailure = MutableStateFlow<EngineState.Failed?>(null)
-  /** Text another app shared, waiting in the message field (never sent by itself). */
-  private val sharedDraft = MutableStateFlow<SharedDraft?>(null)
-  private var shareCount = 0L
 
-  /** Images picked for the next message (attachment file names). */
-  private val pending = MutableStateFlow<List<String>>(emptyList())
+  /**
+   * The one owner of the unsent extras: text another app shared (never sent by itself) and the
+   * images picked for the next message. Saved with [handle], so it survives process death.
+   */
+  private val draft = Draft(handle.get<Bundle>(DRAFT_KEY), AppDraftFiles(c)) { localError.value = it }
+
+  init {
+    handle.setSavedStateProvider(
+      DRAFT_KEY,
+      object : SavedStateRegistry.SavedStateProvider {
+        override fun saveState(): Bundle = draft.save()
+      },
+    )
+  }
+
   private val local =
-    combine(thinking, localError, loadError, dismissedFailure, pending) { think, err, loadErr, dismissed, images ->
+    combine(thinking, localError, loadError, dismissedFailure, draft.images) { think, err, loadErr, dismissed, images ->
       Local(think, err, loadErr, dismissed, images)
     }
 
@@ -139,41 +150,27 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
         )
       }
       .combine(scrollTarget) { s, target -> s.copy(scrollToMessageId = target) }
-      .combine(sharedDraft) { s, draft -> s.copy(sharedDraft = draft) }
+      .combine(draft.shared) { s, shared -> s.copy(sharedDraft = shared) }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
   fun open(id: String?) {
     conversationId.value = id
     scrollTarget.value = null
-    // A draft belongs to the new chat it was shared into; opening any chat drops it (a share
-    // opens the new chat first and sets its draft after).
-    sharedDraft.value = null
+    // A draft belongs to the new chat it was made for: opening any chat ends it, and an image
+    // still being copied for it is dropped when it finishes. (A share opens the new chat first
+    // and starts its draft after.)
+    draft.clear()
   }
 
   /**
-   * Content shared from another app: [text] becomes the draft (an image-only share has none, but
-   * its instruction chips still show) and [image] is attached to the next message. Nothing is sent.
+   * Content shared from another app: [text] becomes a draft of its own (an image-only share has
+   * none, but its instruction chips still show) and [image] is attached to the next message.
+   * Nothing is sent.
    */
-  fun receiveShare(text: String?, image: Uri?) {
-    sharedDraft.value = SharedDraft(++shareCount, text.orEmpty())
-    if (image != null) attachShared(image)
+  fun receiveShare(text: String?, truncated: Boolean, image: Uri?) {
+    draft.startShared(SharedDraft(text.orEmpty(), truncated))
+    if (image != null) viewModelScope.launch { draft.attach(listOf(image), checkType = true) }
   }
-
-  /** The message field changed (or a chip was tapped) while a shared draft is pending. */
-  fun draftEdited(text: String, action: ShareAction?) {
-    sharedDraft.update { d -> d?.copy(text = text, action = action) }
-  }
-
-  /** Like [attach], for a URI another app handed us: only what the provider says is an image gets copied. */
-  private fun attachShared(uri: Uri) =
-    viewModelScope.launch {
-      val mime = withContext(Dispatchers.IO) { runCatching { c.appContext.contentResolver.getType(uri) }.getOrNull() }
-      if (mime?.startsWith("image/") != true) {
-        localError.value = c.text.getString(R.string.err_share_not_image)
-        return@launch
-      }
-      attach(listOf(uri))
-    }
 
   /** Opens a chat on the branch that contains [messageId] and scrolls to it. */
   fun openAt(conversationId: String, messageId: String) =
@@ -194,26 +191,19 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
 
   fun send(text: String) {
     // Cheap synchronous checks first so a double tap can't create a second, empty chat.
-    val images = pending.value
+    val images = draft.images.value
     if ((text.isBlank() && images.isEmpty()) || c.chatService.isBusy) return
-    pending.value = emptyList()
-    sharedDraft.value = null
+    // The draft is sent: it ends here, and an image still being copied for it is dropped.
+    draft.clear()
     viewModelScope.launch { c.chatService.send(ensureConversation(), text, thinking.value, images) }
   }
 
   /** Copies picked images into app storage and adds them to the next message. */
-  fun attach(uris: List<Uri>) =
-    viewModelScope.launch {
-      for (uri in uris.take((MAX_ATTACHMENTS - pending.value.size).coerceAtLeast(0))) {
-        runCatching { c.attachments.import(c.appContext.contentResolver, uri) }
-          .onSuccess { name -> pending.value = (pending.value + name).take(MAX_ATTACHMENTS) }
-          .onFailure { localError.value = it.message ?: c.text.getString(R.string.err_attach_image) }
-      }
-    }
+  fun attach(uris: List<Uri>) = viewModelScope.launch { draft.attach(uris) }
 
   /** @param path absolute path as shown in [ChatUiState.attachments]. */
   fun removeAttachment(path: String) {
-    pending.value = pending.value.filter { c.chats.attachmentPath(it) != path }
+    draft.images.value.firstOrNull { c.chats.attachmentPath(it) == path }?.let(draft::remove)
   }
 
   fun edit(messageId: String, text: String) {
@@ -316,7 +306,8 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
   )
 
   companion object {
-    const val MAX_ATTACHMENTS = 4
+    /** The [SavedStateHandle] key the draft is saved under. */
+    private const val DRAFT_KEY = "draft"
   }
 
   private data class ModelBits(
@@ -327,4 +318,23 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
     val modelGen: GenerationSettings?,
     val gpuNotice: String?,
   )
+}
+
+/** [DraftFiles] on the app's attachment store and its words. */
+private class AppDraftFiles(private val c: AppContainer) : DraftFiles {
+  override suspend fun import(uri: Uri): String = c.attachments.import(c.appContext.contentResolver, uri)
+
+  override suspend fun typeOf(uri: Uri): String? =
+    withContext(Dispatchers.IO) { c.appContext.contentResolver.getType(uri) }
+
+  override fun discard(name: String) = c.attachments.delete(name)
+
+  override fun notAnImage(): String = c.text.getString(R.string.err_share_not_image)
+
+  override fun couldntAttach(cause: Exception): String =
+    when (cause) {
+      is ImageRejected.TooBig -> c.text.getString(R.string.err_image_too_big, cause.limit / (1024 * 1024))
+      is ImageRejected.TooLarge -> c.text.getString(R.string.err_image_too_large)
+      else -> cause.message ?: c.text.getString(R.string.err_attach_image)
+    }
 }

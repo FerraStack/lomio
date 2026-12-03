@@ -408,7 +408,9 @@
     <string name="share_prompt_translate">Переклади це. Мова перекладу: %1$s.</string>
     <string name="share_prompt_explain">Поясни це простими словами.</string>
     <string name="share_draft_kept">Те, чим ви поділилися, збережено як чернетку. Виберіть модель, щоб надіслати.</string>
-    <string name="share_truncated_note">[Скорочено: показано перші %1$d із %2$d символів.]</string>
+    <string name="share_truncated_status">Скорочено під модель: збережено лише початок того, чим ви поділилися.</string>
+    <string name="err_image_too_big">Це зображення завелике, щоб його прикріпити (понад %1$d МБ)</string>
+    <string name="err_image_too_large">Роздільна здатність цього зображення завелика, щоб його прикріпити</string>
     <string name="storage_chat_caches">Кеш чатів</string>
     <string name="storage_chat_caches_sub">Дає змогу продовжувати довгі чати, не перечитуючи їх. Очищення лише сповільнить початок наступної відповіді в кожному чаті.</string>
     <string name="storage_cleared_chat_caches">Кеш чатів очищено: %1$s</string>

@@ -36,11 +36,11 @@ import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.lomio.AppContainer
 import dev.lomio.launch.LaunchAction
-import dev.lomio.launch.SharedContent
 import dev.lomio.BuildConfig
 import dev.lomio.domain.Fit
 import dev.lomio.domain.GpuSupport
@@ -123,13 +123,6 @@ internal fun hfRestorePlan(
     else -> HfRestore.Search(savedQuery, savedSort)
   }
 
-/** The shared text, with a visible note at its end when it was cut to fit the model's context. */
-private fun sharedDraftText(context: Context, shared: SharedContent): String? =
-  shared.text?.let { text ->
-    if (shared.truncated) text + "\n\n" + context.getString(R.string.share_truncated_note, text.length, shared.originalChars)
-    else text
-  }
-
 @Composable
 fun LomioRoot(
   container: AppContainer,
@@ -138,7 +131,7 @@ fun LomioRoot(
   launch: LaunchAction? = null,
   onLaunchHandled: () -> Unit = {},
 ) {
-  val chatVm: ChatViewModel = viewModel { ChatViewModel(container) }
+  val chatVm: ChatViewModel = viewModel { ChatViewModel(container, createSavedStateHandle()) }
   val modelsVm: ModelsViewModel = viewModel { ModelsViewModel(container) }
   val drawerVm: DrawerViewModel = viewModel { DrawerViewModel(container) }
   val benchVm: BenchViewModel = viewModel { BenchViewModel(container) }
@@ -176,7 +169,7 @@ fun LomioRoot(
       is LaunchAction.NewChat -> {
         chatVm.open(null)
         // From another app: a draft in the message field, never sent from here.
-        launch.shared?.let { chatVm.receiveShare(sharedDraftText(context, it), it.image) }
+        launch.shared?.let { chatVm.receiveShare(it.text, it.truncated, it.image) }
         if (launch.ask) focusComposer++
       }
       // A pinned shortcut can outlive its chat: fall back to a new one.
@@ -268,7 +261,9 @@ fun LomioRoot(
   val s0 = settings
   if (s0 != null && !s0.onboardingDone && allModels != null && (allModels!!.isEmpty() || onboardingStarted)) {
     val state by onboardingVm.state.collectAsStateWithLifecycle()
-    val done = { chatVm.open(null); navigate(Screen.CHAT) }
+    // Onboarding ends on the chat as it is: a share that opened the app before it (its draft is in
+    // the chat view model) must still be there, once, so this never opens another chat.
+    val done = { navigate(Screen.CHAT) }
     if (state.step != OnboardingStep.WELCOME) BackHandler { onboardingVm.back() }
     OnboardingScreen(
       state = state,
@@ -379,7 +374,6 @@ fun LomioRoot(
               onNewChat = { chatVm.open(null) },
               onDelete = chatVm::delete,
               onDismissCrash = chatVm::dismissCrash,
-              onDraftEdited = chatVm::draftEdited,
               onDismissGpuNotice = chatVm::dismissGpuNotice,
               onDismissLoadError = chatVm::dismissLoadError,
               onErrorShown = chatVm::errorShown,

@@ -93,9 +93,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import dev.lomio.domain.ShareAction
-import dev.lomio.domain.ShareDraft
-import dev.lomio.domain.SharedDraft
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -169,7 +166,7 @@ data class ChatUiState(
   val error: String? = null,
   /** A message to scroll to and briefly highlight (opened from search). */
   val scrollToMessageId: String? = null,
-  /** Text shared from another app, sitting in the message field as a draft (never sent by itself). */
+  /** Text shared from another app, sitting in the message field as a draft (never sent by itself). Owned by the view model. */
   val sharedDraft: SharedDraft? = null,
   /** What this chat inherits (global, then the loaded model's settings). */
   val genBase: GenerationSettings = GenerationSettings.DEFAULTS,
@@ -209,8 +206,6 @@ class ChatActions(
   val onDismissLoadError: () -> Unit = {},
   val onErrorShown: () -> Unit = {},
   val onScrolledToMessage: () -> Unit = {},
-  /** The message field changed (or an instruction chip was tapped) while a shared draft is pending. */
-  val onDraftEdited: (text: String, action: ShareAction?) -> Unit = { _, _ -> },
 )
 
 /** Sentence capitalisation for the message field (the Compose default is none). */
@@ -249,18 +244,10 @@ fun ChatScreen(
       input = ""
     }
   }
-  // A share arrives once: it joins the field (keeping what the user already typed), and a
-  // rotation, which restores `input` itself, must not add it a second time.
+  // Text another app shared has one owner, the draft in the view model: while there is one the
+  // field shows and edits it directly (nothing is copied into `input`), and it is gone once any
+  // chat is opened or a message sent.
   val draft = state.sharedDraft
-  var appliedShare by rememberSaveable { mutableLongStateOf(0L) }
-  LaunchedEffect(draft?.id) {
-    if (draft == null || draft.id == appliedShare) return@LaunchedEffect
-    appliedShare = draft.id
-    editingRaw = null
-    val merged = ShareDraft.merge(input, draft.text)
-    if (merged != input) input = merged
-    if (merged != draft.text) actions.onDraftEdited(merged, draft.action)
-  }
   // Same for the message-delete dialog: it names a message of the chat it was opened in.
   var deletingRaw by remember { mutableStateOf<Pair<String?, UiMessage>?>(null) }
   val deleting = deletingRaw?.takeIf { it.first == state.conversationId }?.second
@@ -282,20 +269,14 @@ fun ChatScreen(
   }
 
   // Instruction chips over a shared draft: one is put in front of the text, tapping it again takes it off.
+  // The instruction is written in the current language, and the draft remembers it as written.
   val locale = LocalConfiguration.current.locales[0]
   val prompts = ShareAction.entries.associateWith { sharePrompt(it, locale.getDisplayLanguage(locale)) }
   val shareChips =
     draft?.takeIf { state.messages.isEmpty() && editingId == null }?.let { d ->
-      val selected = d.action?.takeIf { input.startsWith(prompts.getValue(it)) }
-      ShareChips(selected) { tapped ->
-        val previous = d.action?.let { prompts.getValue(it) }
-        val next = tapped.takeUnless { it == selected }
-        input =
-          if (next == null) ShareDraft.withoutPrompt(input, previous)
-          else ShareDraft.withPrompt(input, previous, prompts.getValue(next))
-        actions.onDraftEdited(input, next)
-      }
+      ShareChips(d.selected, d.truncated) { tapped -> d.toggle(tapped, prompts.getValue(tapped)) }
     }
+  val composerText = draft?.text ?: input
 
   Scaffold(
     // Move the whole Scaffold (including the snackbar) above the IME. The bottom bar
@@ -376,11 +357,8 @@ fun ChatScreen(
           editingRaw = null
           input = ""
         },
-        text = input,
-        onTextChange = {
-          input = it
-          if (draft != null) actions.onDraftEdited(it, draft.action)
-        },
+        text = composerText,
+        onTextChange = { if (draft != null) draft.text = it else input = it },
         shareChips = shareChips,
         isGenerating = state.isGenerating,
         canSend = state.modelStatus == ModelStatus.LOADED,
@@ -395,8 +373,9 @@ fun ChatScreen(
         onRemoveAttachment = actions.onRemoveAttachment,
         onSend = {
           val id = editingId
-          if (id != null) actions.onEdit(id, input) else actions.onSend(input)
-          input = ""
+          if (id != null) actions.onEdit(id, input) else actions.onSend(composerText)
+          // What was typed before a share arrived is not the draft's to delete.
+          if (draft == null) input = ""
           editingRaw = null
         },
         onStop = actions.onStop,
@@ -926,8 +905,11 @@ private fun DraftKeptNote() {
   )
 }
 
-/** The chips above a shared draft: which instruction is in front of the text, and what a tap does. */
-internal class ShareChips(val selected: ShareAction?, val onToggle: (ShareAction) -> Unit)
+/**
+ * What sits above a shared draft: the status line when the text was cut ([truncated]), and the
+ * chips, which show the instruction in front of the text ([selected]).
+ */
+internal class ShareChips(val selected: ShareAction?, val truncated: Boolean, val onToggle: (ShareAction) -> Unit)
 
 @Composable
 private fun sharePrompt(action: ShareAction, language: String): String =
@@ -940,6 +922,16 @@ private fun sharePrompt(action: ShareAction, language: String): String =
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShareChipRow(chips: ShareChips) {
+  // Status above the draft, on the first screen: the text field below scrolls, so a note appended
+  // to the text would sit out of sight at the end of a long draft.
+  if (chips.truncated) {
+    Text(
+      stringResource(R.string.share_truncated_status),
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(start = 4.dp, bottom = 4.dp).testTag("share_truncated"),
+    )
+  }
   FlowRow(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     modifier = Modifier.fillMaxWidth().testTag("share_chips"),
