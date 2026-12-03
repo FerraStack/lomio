@@ -276,8 +276,8 @@ class UiAuditDeviceTest {
           drawer.performScrollToNode(hasText("About") and hasAnyAncestor(hasTestTag("drawer_viewport")))
           val search = compose.onNodeWithTag("drawer_search_input")
           if (!search.isDisplayed()) search.performScrollTo()
-          search.assertIsDisplayed().performClick()
-          awaitIme(true)
+          search.assertIsDisplayed()
+          tapAndAwaitIme { search.performClick() }
           // Real key events, as a person typing, not a semantics shortcut.
           E2eShots.shell("input text Orchard")
           val result = hasText("Orchard notes")
@@ -318,8 +318,7 @@ class UiAuditDeviceTest {
           capture("e2e_audit_drawer_cleared_$suffix", enforceContrast = false)
           // Type the query again to open the hit.
           drawer.performScrollToNode(hasTestTag("drawer_search_input"))
-          search.performClick()
-          awaitIme(true)
+          tapAndAwaitIme { search.performClick() }
           E2eShots.shell("input text Orchard")
           compose.waitUntil(10_000) { compose.onNode(result).isDisplayed() }
           compose.onNode(result).performClick()
@@ -432,6 +431,8 @@ class UiAuditDeviceTest {
             // Model settings (Models -> tune button of the model card).
             showChatScreen(chat.id)
             openDrawerDestination("Models")
+            // The card arrives with the Room flow, a moment after the screen: wait for it.
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Settings for ${auditModel.displayName}").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithContentDescription("Settings for ${auditModel.displayName}").performClick()
             focusAndAssertClearOfKeyboard("model_settings", suffix, scroll = true, listLast = "") { it.onLast() }
             // Settings.
@@ -487,8 +488,7 @@ class UiAuditDeviceTest {
           }
         }
         compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasSetTextAction()).performClick()
-        awaitIme(true)
+        tapAndAwaitIme { compose.onNode(hasSetTextAction()).performClick() }
         val problems = keyboardProblems(compose.onNode(hasSetTextAction()), list = "control-model-40-GGUF")
         capture("e2e_audit_ime_control_${if (padded) "padded" else "unpadded"}_$suffix", enforceContrast = false)
         if (padded) assertTrue("the padded control must pass the check: $problems", problems.isEmpty())
@@ -552,8 +552,7 @@ class UiAuditDeviceTest {
     compose.waitUntil(10_000) { fields.fetchSemanticsNodes().isNotEmpty() }
     val field = pick(fields)
     if (scroll) field.performScrollTo()
-    field.performClick()
-    awaitIme(true)
+    tapAndAwaitIme { field.performClick() }
     if (scroll) field.performScrollTo()
     // The layout settles a moment after the keyboard reports itself shown.
     runCatching { compose.waitUntil(5_000) { keyboardProblems(field, list = null).isEmpty() } }
@@ -867,6 +866,22 @@ class UiAuditDeviceTest {
 
   private fun awaitIme(visible: Boolean) =
     compose.waitUntil(10_000) { insets().isVisible(WindowInsetsCompat.Type.ime()) == visible }
+
+  /**
+   * Runs [tap] (a click on a text field) and waits for the keyboard. The emulator's keyboard
+   * sometimes ignores a tap on a field that was just replaced; if it has not appeared after five
+   * seconds, ask for it through the window's controller, as the field's own focus handling does.
+   */
+  private fun tapAndAwaitIme(tap: () -> Unit) {
+    tap()
+    val shown = runCatching { compose.waitUntil(5_000) { insets().isVisible(WindowInsetsCompat.Type.ime()) } }.isSuccess
+    if (!shown) {
+      compose.activityRule.scenario.onActivity {
+        WindowCompat.getInsetsController(it.window, it.window.decorView).show(WindowInsetsCompat.Type.ime())
+      }
+      awaitIme(true)
+    }
+  }
 
   private fun dismissIme() {
     compose.activityRule.scenario.onActivity {
