@@ -338,7 +338,7 @@ class GgufHeaderTest {
   /** A header with one array key/value of [count] elements of [elemSize] bytes each, then that many zero bytes. */
   private fun bigArrayFile(elemType: Long, count: Long, elemSize: Long): Synthetic {
     val head = Out().raw("GGUF".toByteArray()).u32(3).u64(0).u64(1).str("tokenizer.ggml.tokens").u32(9).u32(elemType).u64(count).bytes()
-    return Synthetic(head, count * elemSize)
+    return Synthetic(head, count * elemSize + 32) // 32 bytes of padding up to the (empty) data section
   }
 
   @Test

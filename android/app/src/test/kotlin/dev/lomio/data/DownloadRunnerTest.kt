@@ -173,10 +173,11 @@ class DownloadRunnerTest {
   @Test
   fun aFileListedWithoutASizeIsRefusedBeforeAnyRequestAndLeavesNoPartFiles() = runTest {
     val body = GgufBuilder.file()
+    val d = deps() // one DataStore per file: the dependencies are made once
     for (size in listOf(0L, -1L)) {
       val file = serve("nosize.gguf", body, listedSize = size)
       val before = paths.size
-      val (outcome, m) = runDownload(deps(), file.copy(sha256 = null))
+      val (outcome, m) = runDownload(d, file.copy(sha256 = null))
       assertEquals("size $size", DownloadOutcome.FAILED, outcome)
       assertEquals(ModelState.ERROR, m.state)
       assertTrue(m.errorMessage!!.contains("nosize.gguf"))

@@ -197,11 +197,12 @@ class ApiServerTest {
   }
 
   /** Sends [raw] on a real socket, half-closes it like a client that stopped writing, and reads the status line. */
-  private fun rawStatus(raw: String): Int =
+  private fun rawStatus(raw: String, halfClose: Boolean = true): Int =
     java.net.Socket("127.0.0.1", port).use { sock ->
       sock.soTimeout = 10_000
       sock.getOutputStream().apply { write(raw.toByteArray(Charsets.ISO_8859_1)); flush() }
-      sock.shutdownOutput()
+      // A complete request is answered with the connection left open: the server treats a closed one as a client that left.
+      if (halfClose) sock.shutdownOutput()
       val status = sock.getInputStream().bufferedReader(Charsets.ISO_8859_1).readLine().orEmpty()
       status.split(' ').getOrNull(1)?.toIntOrNull() ?: -1
     }
@@ -228,7 +229,7 @@ class ApiServerTest {
       assertEquals("backend untouched for <$framing>", null, backend.last)
     }
     // The same body, completely framed, is served.
-    assertEquals(200, rawStatus(chunkedPost("$size\r\n$hello\r\n0\r\n\r\n")))
+    assertEquals(200, rawStatus(chunkedPost("$size\r\n$hello\r\n0\r\n\r\n"), halfClose = false))
     assertTrue(backend.last != null)
   }
 
