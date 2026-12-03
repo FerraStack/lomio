@@ -178,7 +178,8 @@ class FrameAuditTest {
   private fun textAndButton(textAt: Alignment) {
     compose.setContent {
       Box(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("covered", Modifier.align(textAt), style = ROW)
+        // The original fixture of the review (run 47015420398): a default-styled wrap-content label, no explicit size.
+        Text("covered by the button", Modifier.align(textAt))
         ExtendedFloatingActionButton(onClick = {}, modifier = Modifier.align(Alignment.BottomEnd), text = { Text("Add") }, icon = {})
       }
     }
@@ -191,6 +192,18 @@ class FrameAuditTest {
   fun textUnderTheButtonFails() {
     textAndButton(Alignment.BottomEnd)
     assertTrue(failure(::geometry) { compose.assertFrameIsClean("under the button", covering = addButton) }.contains("under the pinned control"))
+  }
+
+  @Test
+  fun aWrapContentLabelsGlyphsSpanItsWholeNodeAsDrawn() {
+    // The drawn label is one line as wide as its node; the semantics layout of the same node came back wrapped
+    // (first line ending 19 px before the button), which is what let the overlap through.
+    textAndButton(Alignment.BottomEnd)
+    val label = lines().single { it.text == "covered by the button" }
+    val button = compose.onAllNodes(addButton, useUnmergedTree = true).fetchSemanticsNodes().single().boundsInRoot
+    assertEquals("one drawn line: ${label.describe()}", 1, lines().count { it.text.isNotEmpty() && it.nodeId == label.nodeId })
+    assertTrue("glyphs reach the node's right edge: ${label.describe()}", label.ink.right >= label.full.right - 1f)
+    assertTrue("glyphs reach the button: ${label.describe()} vs $button", label.ink.overlaps(button))
   }
 
   @Test

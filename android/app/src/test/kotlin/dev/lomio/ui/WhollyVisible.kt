@@ -13,6 +13,8 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -60,12 +62,35 @@ fun TextLine.problem(frame: String, cover: Rect? = null): String? {
   return null
 }
 
-/** The text lines of this node from its [TextLayoutResult], so a cut is measured on the text range, not on the element box. */
+/**
+ * The layout the text is drawn with. The semantics action rebuilds a layout of its own, which need
+ * not wrap like the drawn one (a wrap-content label drawn on one line, x=690..1036, came back wrapped,
+ * its first line ending at x=807), so a leaf text node is laid out again from the same text, style,
+ * density and font resolver at the width the node was actually given: the drawn lines, wrapping and alignment.
+ * A node that merges its descendants or edits text has a size that is not the text's own, and keeps
+ * the semantics layout.
+ */
+private fun SemanticsNode.drawnLayout(semantics: TextLayoutResult): TextLayoutResult {
+  if (config.isMergingSemanticsOfDescendants || config.contains(SemanticsProperties.EditableText)) return semantics
+  val input = semantics.layoutInput
+  return TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
+    .measure(
+      text = input.text,
+      style = input.style,
+      overflow = input.overflow,
+      softWrap = input.softWrap,
+      maxLines = input.maxLines,
+      placeholders = input.placeholders,
+      constraints = Constraints.fixedWidth(size.width),
+    )
+}
+
+/** The text lines of this node as drawn (see [drawnLayout]), so a cut or an overlap is measured on the text range, not on the element box. */
 fun SemanticsNode.textLines(): List<TextLine> {
   val getLayout = config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: return emptyList()
   val results = mutableListOf<TextLayoutResult>()
   if (getLayout(results) != true || results.isEmpty()) return emptyList()
-  val layout = results.first()
+  val layout = drawnLayout(results.first())
   val clip = boundsInRoot
   val origin = positionInRoot
   return (0 until layout.lineCount).map { i ->
