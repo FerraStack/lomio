@@ -620,7 +620,7 @@ class UiAuditDeviceTest {
     // [mayExceed]: in a short room (under 360dp above the keyboard: landscape with the gesture bar's
     // keyboard strip leaves about 150dp, less the top bar) or for a node taller than half of it, such as
     // a multi-line prompt, "whole" can be out of reach for a control with its own margins; there the
-    // visible part must be a line (48dp) or more, inside the window and above the keyboard.
+    // visible part must be a line (48dp, or all of it when smaller) or more, inside the window and above the keyboard.
     fun check(what: String, node: SemanticsNodeInteraction, mayExceed: Boolean = false) {
       val n = node.fetchSemanticsNode()
       val top = n.positionInRoot.y
@@ -631,8 +631,8 @@ class UiAuditDeviceTest {
         return
       }
       if (mayExceed && ((height - ime) < with(compose.density) { 360.dp.toPx() } || n.size.height > (height - ime) / 2f)) {
-        val line = with(compose.density) { 48.dp.toPx() }
-        if (seen.height < line || seen.top < -1f || seen.bottom > height - ime + 1f) {
+        val line = minOf(n.size.height.toFloat(), with(compose.density) { 48.dp.toPx() })
+        if (seen.height < line - 1f || seen.top < -1f || seen.bottom > height - ime + 1f) {
           problems += "$what ($top..$bottom) shows less than a line of itself in the room above the keyboard: visible ${seen.top}..${seen.bottom}, the keyboard starts at ${height - ime}"
         }
         return
@@ -961,7 +961,7 @@ class UiAuditDeviceTest {
    * answers "Wait", as `scripts/ci/emulator-e2e.sh` does between its steps.
    */
   private fun dismissAnrDialog() {
-    fun showing() = Regex("mCurrentFocus=.*Application Not Responding").containsMatchIn(E2eShots.shell("dumpsys window"))
+    fun showing() = E2eShots.shell("dumpsys window").contains("Application Not Responding")
     if (!showing()) return
     // One Back only, then wait until the dialog is really gone: a second Back would reach the app.
     E2eShots.shell("input keyevent KEYCODE_BACK")
