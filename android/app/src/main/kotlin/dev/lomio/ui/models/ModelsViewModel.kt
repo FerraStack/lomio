@@ -4,15 +4,8 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.AppContainer
-import dev.lomio.data.ModelRepository
-import dev.lomio.data.partCount
-import dev.lomio.data.db.ModelSource
-import dev.lomio.data.db.downloadBytes
-import dev.lomio.data.db.hasVision
 import dev.lomio.data.hf.HfFile
 import dev.lomio.data.hf.HfSort
-import dev.lomio.data.hf.Projectors
-import dev.lomio.data.hf.Shards
 import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.ModelShape
 import dev.lomio.engine.LoadOutcome
@@ -35,54 +28,19 @@ import dev.lomio.ui.components.Format
 @OptIn(FlowPreview::class)
 class ModelsViewModel(private val c: AppContainer) : ViewModel() {
   private val message = MutableStateFlow<String?>(null)
+  private val route = HfRepoRoute(c.models)
 
   val state: StateFlow<ModelsUiState> =
     combine(c.models.observeModels(), c.modelManager.activeModelId, c.modelManager.engineState, message) {
         models, activeId, engine, msg ->
         val loadingPath = (engine as? EngineState.Loading)?.path
-        val mem = c.memory.current()
-        ModelsUiState(
-          models =
-            models.map { m ->
-              ModelCardState(
-                id = m.id,
-                name = m.displayName,
-                subtitle = if (m.source == ModelSource.HF) m.hfRepo.orEmpty() else c.text.getString(R.string.models_imported_file),
-                quant = m.quant,
-                sizeBytes = m.downloadBytes,
-                vision = m.hasVision,
-                parts = m.partCount,
-                params = m.nParams,
-                contextLength = m.nCtxTrain,
-                arch = m.arch,
-                layers = m.nLayers,
-                filePath = m.filePath,
-                state = m.state,
-                bytesDone = m.bytesDone,
-                error = m.errorMessage,
-                loaded = m.id == activeId,
-                loading = loadingPath != null && loadingPath == m.filePath,
-                fit =
-                  MemoryFit.verdict(
-                    MemoryFit.estimate(ModelRepository.shapeOf(m), DEFAULT_CTX),
-                    mem.availableBytes,
-                    mem.totalBytes,
-                  ),
-              )
-            },
-          recommended =
-            c.recommended.map { r ->
-              RecommendedCardState(
-                model = r,
-                fit =
-                  MemoryFit.verdict(
-                    r.memoryEstimate(DEFAULT_CTX),
-                    mem.availableBytes,
-                    mem.totalBytes,
-                  ),
-                added = models.any { it.hfRepo == r.repo && it.hfFile == r.file },
-              )
-            },
+        modelsUiState(
+          library = models,
+          starters = c.recommended,
+          activeId = activeId,
+          loadingPath = loadingPath,
+          memory = c.memory.current(),
+          importedLabel = c.text.getString(R.string.models_imported_file),
           message = msg,
         )
       }
@@ -167,19 +125,20 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
         .onSuccess { files ->
           val mem = c.memory.current()
           val existing = c.models.all().mapNotNull { m -> m.hfFile?.let { m.hfRepo to it } }.toSet()
-          // A repo with an mmproj file is a vision model: the projector downloads with any quant.
-          val projector = Projectors.pick(files)
+          // A repo with an mmproj file is a vision model: the projector downloads with any quant,
+          // and projector files are not rows of their own.
+          val listing = route.listing(files)
+          val projector = listing.projector
           _hf.update {
             it.copy(
               filesLoading = false,
               projector = projector,
-              // The parts of a split model become one row (downloaded together, loaded via part 1).
               files =
-                Shards.group(files).map { f ->
-                  val vision = projector != null && !f.isProjector
+                listing.weights.map { f ->
+                  val vision = projector != null
                   // Without the header we only know the size: estimate with weights + overhead.
                   val shape =
-                    ModelShape(f.sizeBytes, null, null, null, null, projectorBytes = if (vision) projector!!.sizeBytes else 0)
+                    ModelShape(f.sizeBytes, null, null, null, null, projectorBytes = projector?.sizeBytes ?: 0)
                   val fit = MemoryFit.verdict(MemoryFit.estimate(shape, DEFAULT_CTX), mem.availableBytes, mem.totalBytes)
                   HfFileRow(f, fit, (f.repo to f.path) in existing, vision = vision)
                 },
@@ -202,8 +161,7 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
   /** [mmproj] is given for a starter model; files from an open repo listing bring the repo's projector instead. */
   fun download(file: HfFile, mmproj: HfFile? = null) =
     viewModelScope.launch {
-      val projector = mmproj ?: _hf.value.projector?.takeIf { it.repo == file.repo && !file.isProjector }
-      runCatching { c.models.download(file, projector) }
+      runCatching { route.download(file, starterProjector = mmproj, repoProjector = _hf.value.projector) }
         .onSuccess {
           _hf.update { s -> s.copy(files = s.files.map { if (it.file == file) it.copy(alreadyAdded = true) else it }) }
           message.value = c.text.getString(R.string.models_downloading_msg, file.fileName)

@@ -32,10 +32,11 @@ import java.util.concurrent.TimeUnit
  * data transfer job: no foreground-service start from the background, and no 6 h/day dataSync
  * cap (issue #4). Older versions, or a start the system refuses, use WorkManager.
  */
-class DownloadScheduler(private val context: Context) {
+open class DownloadScheduler(private val context: Context) {
   enum class Path { USER_INITIATED_JOB, WORK_MANAGER }
 
-  fun enqueue(modelId: String, estimatedBytes: Long = 0): Path {
+  // Open so a unit test can record what a download queues without starting WorkManager.
+  open fun enqueue(modelId: String, estimatedBytes: Long = 0): Path {
     if (Build.VERSION.SDK_INT >= 34 && scheduleUserInitiated(modelId, estimatedBytes)) return Path.USER_INITIATED_JOB
     enqueueWork(modelId)
     return Path.WORK_MANAGER
@@ -76,7 +77,7 @@ class DownloadScheduler(private val context: Context) {
     WorkManager.getInstance(context).enqueueUniqueWork(workName(modelId), ExistingWorkPolicy.KEEP, request)
   }
 
-  fun cancel(modelId: String) {
+  open fun cancel(modelId: String) {
     if (Build.VERSION.SDK_INT >= 34) context.getSystemService(JobScheduler::class.java)?.cancel(jobId(modelId))
     WorkManager.getInstance(context).cancelUniqueWork(workName(modelId))
   }

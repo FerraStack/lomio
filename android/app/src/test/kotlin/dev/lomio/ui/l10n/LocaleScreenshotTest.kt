@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
@@ -33,6 +32,7 @@ import dev.lomio.domain.Storage.LastUsed
 import dev.lomio.domain.UiMessage
 import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.StopReason
+import dev.lomio.ui.assertFrameIsClean
 import dev.lomio.ui.assertWhollyVisible
 import dev.lomio.ui.chat.ChatActions
 import dev.lomio.ui.chat.ChatScreen
@@ -204,6 +204,15 @@ class LocaleScreenshotTest {
 
   @Test @Config(qualifiers = "+uk") fun ukOnboardingPickDark() = shootPick("uk", dark = true)
 
+  // The same picker in a window tall enough for the whole list, so every card is in one frame.
+  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickAll() = shootPickAll("ru", dark = false)
+
+  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickAllDark() = shootPickAll("ru", dark = true)
+
+  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickAll() = shootPickAll("uk", dark = false)
+
+  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickAllDark() = shootPickAll("uk", dark = true)
+
   @Test @Config(qualifiers = "+ru") fun ruOnboardingDownload() = shootDownload("ru", dark = false)
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingDownloadDark() = shootDownload("ru", dark = true)
@@ -213,28 +222,55 @@ class LocaleScreenshotTest {
   @Test @Config(qualifiers = "+uk") fun ukOnboardingDownloadDark() = shootDownload("uk", dark = true)
 
   /**
-   * Every starter card with its real catalog text, scrolled into whole view one by one, then two
-   * frames: the top of the list and its end.
+   * The picker with a selection other than the preselected recommendation: Bonsai is picked, so the
+   * button reads Bonsai's size while the Recommended tag stays on Qwen3.5 2B.
    */
-  private fun shootPick(language: String, dark: Boolean) {
-    val state = onboarding.copy(step = OnboardingStep.PICK)
+  private val pickState = onboarding.copy(step = OnboardingStep.PICK, selected = 0)
+
+  /** The picker's heading, RAM line, the first [cards] cards with their real text, the tag, and both buttons: each wholly in view. */
+  private fun assertPickFrame(language: String, cards: Int) {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    assertEquals(language, context.resources.configuration.locales[0].language)
-    setScreen(dark) { OnboardingScreen(state, OnboardingActions()) }
-    state.options.forEach { option ->
+    val heading = context.getString(R.string.onboarding_pick_title)
+    compose.onNodeWithText(heading).assertWhollyVisible(heading)
+    val ram = context.getString(R.string.onboarding_pick_ram, context.getString(R.string.onboarding_ram_gb, pickState.ramGb))
+    compose.onNodeWithText(ram).assertWhollyVisible(ram)
+    pickState.options.take(cards).forEach { option ->
       val m = option.model
-      compose.onNodeWithText(m.title).performScrollTo().assertWhollyVisible(m.title)
+      compose.onNodeWithText(m.title).assertWhollyVisible(m.title)
       compose.onNodeWithText(m.note(language)).assertWhollyVisible(m.note(language))
       val size = "${Format.bytes(m.totalBytes)} · ${m.quant}"
       compose.onNodeWithText(size).assertWhollyVisible(size)
     }
-    val total = context.getString(R.string.onboarding_download_size, Format.bytes(state.options[state.selected].model.totalBytes))
+    val recommended = context.getString(R.string.onboarding_recommended)
+    compose.onNodeWithText(recommended).assertWhollyVisible(recommended)
+    val total = context.getString(R.string.onboarding_download_size, Format.bytes(pickState.options[pickState.selected].model.totalBytes))
     compose.onNodeWithText(total).assertWhollyVisible(total)
-    val suffix = if (dark) "dark" else "light"
-    compose.onNodeWithText(state.options.first().model.title).performScrollTo()
-    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_$suffix.png")
-    compose.onNodeWithText(context.getString(R.string.onboarding_pick_note)).performScrollTo().assertWhollyVisible("pick note")
-    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_end_$suffix.png")
+    val skip = context.getString(R.string.onboarding_skip)
+    compose.onNodeWithText(skip).assertWhollyVisible(skip)
+  }
+
+  /**
+   * The unscrolled picker at phone size, heading first. A card is always running past the scroll
+   * edge below the last whole one; the tall frames ([shootPickAll]) show every card in one piece.
+   */
+  private fun shootPick(language: String, dark: Boolean) {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(language, context.resources.configuration.locales[0].language)
+    setScreen(dark) { OnboardingScreen(pickState, OnboardingActions()) }
+    assertPickFrame(language, cards = 4)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_${if (dark) "dark" else "light"}.png")
+  }
+
+  /** The whole picker in a window tall enough for it: all seven cards, the note and both buttons, none cut. */
+  private fun shootPickAll(language: String, dark: Boolean) {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals(language, context.resources.configuration.locales[0].language)
+    setScreen(dark) { OnboardingScreen(pickState, OnboardingActions()) }
+    assertPickFrame(language, cards = pickState.options.size)
+    val note = context.getString(R.string.onboarding_pick_note)
+    compose.onNodeWithText(note).assertWhollyVisible(note)
+    compose.assertFrameIsClean("$language pick, whole list")
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_all_${if (dark) "dark" else "light"}.png")
   }
 
   /** The projector counts in the total: weights done and part of the projector, from the real catalog values. */
@@ -252,6 +288,7 @@ class LocaleScreenshotTest {
     compose.onNodeWithText(heading).assertWhollyVisible(heading)
     val percent = context.getString(R.string.onboarding_percent, (done.toFloat() / model.totalBytes * 100).toInt())
     compose.onNodeWithText(percent).assertWhollyVisible(percent)
+    compose.assertFrameIsClean("$language progress")
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_3_download_${if (dark) "dark" else "light"}.png")
   }
 
