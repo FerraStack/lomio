@@ -151,6 +151,21 @@ class HfBrowserTest {
     assertEquals(listOf(hit), f.state.results)
   }
 
+  /** Leaving an open repo tells the owner of per-repo state (the projector route); back with no repo open does not. */
+  @Test
+  fun backFromARepoReportsItClosedAndBackFromSearchDoesNot() = runTest {
+    var closed = 0
+    val browser =
+      HfBrowser(this, fetchSearch = { _, _ -> emptyList() }, fetchRepo = { listing(it) }, searchFailed = { "s" }, listFailed = { "l" }, onRepoClosed = { closed++ })
+    browser.openRepo(hit.id)
+    runCurrent()
+    assertEquals(0, closed)
+    assertTrue(browser.back())
+    assertEquals(1, closed)
+    assertTrue(!browser.back())
+    assertEquals(1, closed)
+  }
+
   /** A live browser (results already shown) is not overwritten by a late restore. */
   @Test
   fun restoreDoesNotOverwriteALiveSearch() = runTest {

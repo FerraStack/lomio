@@ -56,7 +56,7 @@ You need a Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite phone (Adreno 740/750/830), or
 
 1. Install a debug build: `./gradlew -Plomio.abis=arm64-v8a installDebug`, or the CI artifact
    `lomio-debug-apk`.
-2. Download a **Q4_0** model, the backend's best-optimised format. For example, Llama 3.2 3B
+2. Download a **Q4_0** model, the backend's best-optimised format. For example, Qwen3.5 4B
    Q4_0 from the starter list. Q8_0, Q4_K and Q6_K also work, more slowly.
 3. Benchmark on the CPU first: Benchmark → Default (pp512/tg128) → Run. Note pp and tg.
 4. Settings → GPU acceleration (experimental) → on, layers "All". Load the model again from the

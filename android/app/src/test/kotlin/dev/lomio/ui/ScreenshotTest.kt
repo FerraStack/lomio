@@ -214,8 +214,8 @@ class ScreenshotTest {
         ),
       recommended =
         listOf(
-          RecommendedCardState(RECOMMENDED[0], Fit.FITS, added = false),
-          RecommendedCardState(RECOMMENDED[3], Fit.TIGHT, added = false),
+          RecommendedCardState(RECOMMENDED[1], Fit.FITS, added = false),
+          RecommendedCardState(RECOMMENDED[4], Fit.TIGHT, added = false),
         ),
     )
 
@@ -689,16 +689,35 @@ class ScreenshotTest {
 
   @Test fun onboardingWelcomeDark() = shoot("onboarding_1_welcome", dark = true) { OnboardingScreen(onboarding, OnboardingActions()) }
 
-  @Test
-  fun onboardingPickLight() =
-    shoot("onboarding_2_pick", dark = false) { OnboardingScreen(onboarding.copy(step = OnboardingStep.PICK), OnboardingActions()) }
+  @Test fun onboardingPickLight() = shootPicker(dark = false)
 
-  @Test
-  fun onboardingPickDark() =
-    shoot("onboarding_2_pick", dark = true) { OnboardingScreen(onboarding.copy(step = OnboardingStep.PICK), OnboardingActions()) }
+  @Test fun onboardingPickDark() = shootPicker(dark = true)
+
+  /** The English picker with a pick other than the recommendation (Bonsai): the full catalog in two phone-width frames (natural top, scrolled to the end), each audited line by line; only a card cut by the scroll area's own edge is excused. */
+  private fun shootPicker(dark: Boolean) {
+    val state = onboarding.copy(step = OnboardingStep.PICK, selected = 0)
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    org.junit.Assert.assertEquals("en", context.resources.configuration.locales[0].language)
+    compose.capturePickerPhoneFrames(
+      context,
+      "en",
+      state,
+      theme = { content ->
+        CompositionLocalProvider(LocalInspectionMode provides true) {
+          LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { content() }
+        }
+      },
+    ) { frame, suffix ->
+      frame.captureRoboImage("build/outputs/roborazzi/onboarding_2_pick${suffix}_${if (dark) "dark" else "light"}.png")
+    }
+  }
 
   private val downloading =
-    onboarding.copy(step = OnboardingStep.DOWNLOAD, download = StarterDownload.Running(1_150_000_000, 1_921_909_280))
+    onboarding.copy(
+      step = OnboardingStep.DOWNLOAD,
+      selected = RECOMMENDED.indexOfFirst { it.title == "Qwen3.5 2B" },
+      download = StarterDownload.Running(1_800_000_000, RECOMMENDED.single { it.title == "Qwen3.5 2B" }.totalBytes),
+    )
 
   @Test fun onboardingDownloadLight() = shoot("onboarding_3_download", dark = false) { OnboardingScreen(downloading, OnboardingActions()) }
 

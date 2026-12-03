@@ -21,11 +21,15 @@ import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.domain.CrashGuard
 import dev.lomio.engine.AndroidMemoryProvider
 import dev.lomio.engine.ChatService
+import dev.lomio.engine.LoadOutcome
 import dev.lomio.engine.ModelManager
 import dev.lomio.llama.Gguf
 import dev.lomio.llama.InferenceEngine
 import dev.lomio.llama.LlamaEngine
 import dev.lomio.llama.PromptCache
+import dev.lomio.ui.models.ModelsDeps
+import dev.lomio.ui.models.RecommendedCatalog
+import dev.lomio.ui.models.RecommendedModel
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -62,6 +66,9 @@ class AppContainer(context: Context) {
   val downloader = ResumableDownloader(http)
   val downloads = DownloadScheduler(appContext)
   val downloadGate = DownloadGate()
+
+  /** The starter models (assets/recommended_models.json), read once at startup. */
+  val recommended: List<RecommendedModel> = RecommendedCatalog.load(appContext)
 
   val models = ModelRepository(appContext, db, downloads, GgufReader { Gguf.read(it) })
   val storage =
@@ -106,6 +113,24 @@ class AppContainer(context: Context) {
       ApiServerSettingsRepository(appContext.apiServerStore),
       scope,
     )
+
+  /** The Models screen's view of the app: the repository, the Hub client, the starter list and the engine's state. */
+  val modelsDeps: ModelsDeps =
+    object : ModelsDeps {
+      override val models get() = this@AppContainer.models
+      override val hfClient get() = this@AppContainer.hfClient
+      override val recommended get() = this@AppContainer.recommended
+      override val memory get() = this@AppContainer.memory
+      override val text get() = this@AppContainer.text
+      override val activeModelId get() = modelManager.activeModelId
+      override val engineState get() = modelManager.engineState
+
+      override suspend fun load(modelId: String): LoadOutcome = modelManager.load(modelId)
+
+      override suspend fun unload() {
+        modelManager.unload()
+      }
+    }
 
   fun setHfToken(token: String?) {
     hfToken = token
