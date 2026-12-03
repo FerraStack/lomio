@@ -154,12 +154,15 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
   fun open(id: String?) {
+    select(id)
+    // A draft belongs to the new chat it was made for: opening any chat ends it, and an image
+    // still being copied for it is dropped when it finishes.
+    draft.clear()
+  }
+
+  private fun select(id: String?) {
     conversationId.value = id
     scrollTarget.value = null
-    // A draft belongs to the new chat it was made for: opening any chat ends it, and an image
-    // still being copied for it is dropped when it finishes. (A share opens the new chat first
-    // and starts its draft after.)
-    draft.clear()
   }
 
   /**
@@ -168,6 +171,8 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
    * Nothing is sent.
    */
   fun receiveShare(text: String?, truncated: Boolean, image: Uri?) {
+    // A new chat holding the share, in one step: no frame shows the new chat empty first.
+    select(null)
     draft.startShared(SharedDraft(text.orEmpty(), truncated))
     if (image != null) viewModelScope.launch { draft.attach(listOf(image), checkType = true) }
   }

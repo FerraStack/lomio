@@ -167,9 +167,9 @@ fun LomioRoot(
   LaunchedEffect(launch) {
     when (launch) {
       is LaunchAction.NewChat -> {
-        chatVm.open(null)
-        // From another app: a draft in the message field, never sent from here.
-        launch.shared?.let { chatVm.receiveShare(it.text, it.truncated, it.image) }
+        // From another app: a new chat with a draft in the message field, never sent from here.
+        val shared = launch.shared
+        if (shared != null) chatVm.receiveShare(shared.text, shared.truncated, shared.image) else chatVm.open(null)
         if (launch.ask) focusComposer++
       }
       // A pinned shortcut can outlive its chat: fall back to a new one.

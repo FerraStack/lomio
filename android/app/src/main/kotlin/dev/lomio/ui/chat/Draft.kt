@@ -45,9 +45,13 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
     images.value = emptyList()
   }
 
-  /** A new draft of its own (the previous one, if any, is gone). */
+  /**
+   * A new draft of its own: the previous one, if any, is replaced in one step (never an empty draft
+   * in between), and what an import started for it brings is dropped.
+   */
   fun startShared(draft: SharedDraft) {
-    clear()
+    generation++
+    images.value = emptyList()
     shared.value = draft
   }
 
