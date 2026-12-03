@@ -40,10 +40,18 @@ class ShareInEndToEndTest {
   private val app
     get() = instrumentation.targetContext.applicationContext as LomioApp
 
-  private fun shell(cmd: String): String =
-    ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(cmd)).use {
-      it.readBytes().decodeToString()
-    }
+  /**
+   * Runs [script] in a shell, like `adb shell` does. (`executeShellCommand(String)` splits on
+   * whitespace and ignores quotes, so a multi-word extra would arrive in pieces.) `am` reports
+   * a refused or unresolvable start as "Error:"; that fails the test rather than pass by doing nothing.
+   */
+  private fun sh(script: String): String {
+    val (stdout, stdin) = instrumentation.uiAutomation.executeShellCommandRw("sh")
+    ParcelFileDescriptor.AutoCloseOutputStream(stdin).use { it.write("$script\n".toByteArray()) }
+    val out = ParcelFileDescriptor.AutoCloseInputStream(stdout).use { it.readBytes().decodeToString() }
+    assertTrue("am failed: $out", !out.contains("Error") && !out.contains("Exception"))
+    return out
+  }
 
   private var chatsBefore = 0
 
@@ -66,7 +74,7 @@ class ShareInEndToEndTest {
 
   @Test
   fun sharedTextLandsAsADraftWithChips() {
-    shell("am start -W -a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$LINK_TEXT'")
+    sh("am start -W -a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$LINK_TEXT'")
     compose.waitUntil(15_000) { draftShown(LINK_TEXT) }
     compose.waitUntil(5_000) { shown("Summarize") && shown("Translate") && shown("Explain") }
     Thread.sleep(500)
@@ -80,7 +88,7 @@ class ShareInEndToEndTest {
 
   @Test
   fun selectedTextFromAskLomioLandsAsADraft() {
-    shell("am start -W -a android.intent.action.PROCESS_TEXT -t text/plain -p dev.lomio --es android.intent.extra.PROCESS_TEXT '$SELECTION'")
+    sh("am start -W -a android.intent.action.PROCESS_TEXT -t text/plain -p dev.lomio --es android.intent.extra.PROCESS_TEXT '$SELECTION'")
     compose.waitUntil(15_000) { draftShown(SELECTION) }
     compose.waitUntil(5_000) { shown("Explain") }
     Thread.sleep(500)
@@ -91,7 +99,7 @@ class ShareInEndToEndTest {
   @Test
   fun oversizedTextIsCutWithAVisibleNote() {
     val big = "lorem ipsum ".repeat(600) // 7,199 characters once trimmed
-    shell("am start -W -a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$big'")
+    sh("am start -W -a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$big'")
     compose.waitUntil(15_000) { draftShown("[Shortened: showing the first ", substring = true) }
     assertTrue(draftShown("of 7199 characters.]", substring = true))
     // The text itself is cut: it is far shorter than what was sent.
@@ -102,11 +110,11 @@ class ShareInEndToEndTest {
   @Test
   fun intentsThatBypassTheFiltersChangeNothing() {
     // Straight at the activity, so the manifest's filters can't help: the parser alone refuses them.
-    shell("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t application/pdf --es android.intent.extra.TEXT 'wrong type'")
-    shell("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file:///data/local/tmp/e2e-model.gguf")
-    shell("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM http://example.org/a.png")
-    shell("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t text/plain --ei android.intent.extra.TEXT 42")
-    shell("am start -W -n dev.lomio/.MainActivity -a android.intent.action.PROCESS_TEXT")
+    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t application/pdf --es android.intent.extra.TEXT 'wrong type'")
+    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file:///data/local/tmp/e2e-model.gguf")
+    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM http://example.org/a.png")
+    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t text/plain --ei android.intent.extra.TEXT 42")
+    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.PROCESS_TEXT")
     Thread.sleep(2_000)
     compose.waitForIdle()
     assertTrue(!draftShown("wrong type"))
