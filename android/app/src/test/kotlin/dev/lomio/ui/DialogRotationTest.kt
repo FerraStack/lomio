@@ -3,8 +3,8 @@ package dev.lomio.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isDialog
@@ -88,6 +88,10 @@ class DialogRotationTest {
 
   private val dialogField get() = compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog()))
 
+  /** What the field holds (its own text, not the placeholder a multi-line field also shows). */
+  private fun assertFieldHolds(expected: String) =
+    assertEquals(expected, dialogField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+
   // The draft typed into a TextInputDialog survives a rotation, and Save still names the chat the
   // dialog was opened in.
   @OptIn(ExperimentalRoborazziApi::class)
@@ -99,12 +103,12 @@ class DialogRotationTest {
     compose.onNodeWithText(menuItem, substring = true).performClick()
     compose.onNodeWithText(title).assertIsDisplayed()
     dialogField.performTextReplacement(draft)
-    dialogField.assertTextEquals(draft)
+    assertFieldHolds(draft)
 
     rotate()
 
     compose.onNodeWithText(title).assertIsDisplayed()
-    dialogField.assertTextEquals(draft)
+    assertFieldHolds(draft)
     captureScreenRoboImage("build/outputs/roborazzi/chat_${menuItem.lowercase().replace(' ', '_')}_draft_after_rotation_${suffix(dark)}.png")
     compose.onNodeWithText("Save").performClick()
     compose.waitForIdle()
@@ -193,7 +197,7 @@ class DialogRotationTest {
     rotate()
 
     compose.onNodeWithText("Rename").assertIsDisplayed()
-    compose.onNodeWithText("System prompt").assertIsDisplayed()
+    compose.onNodeWithText("System prompt (this chat)").assertIsDisplayed()
     captureScreenRoboImage("build/outputs/roborazzi/chat_menu_after_rotation_${suffix(dark)}.png")
   }
 

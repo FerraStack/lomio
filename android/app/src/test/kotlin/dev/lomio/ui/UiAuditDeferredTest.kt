@@ -175,12 +175,14 @@ class UiAuditDeferredTest {
   // UI-33: the Hugging Face result row says what its numbers are, and a search with no hit says so.
   private val hit = HfModel("org/qwen-coder-GGUF", "org", 1_200_000, 340, null, false)
 
-  private fun hfCounts(dark: Boolean, downloads: String, likes: String) {
+  // The sort chips scroll sideways and the last one is cut by that edge on a phone, so the frame audit
+  // runs on a tablet-wide window; on the phone only the new elements are checked, each whole.
+  private fun hfCounts(dark: Boolean, downloads: String, likes: String, audit: Boolean = false) {
     setContent(dark) { HfSearchScreen(HfUiState(results = listOf(hit), searched = true), HfActions()) }
-    compose.onNodeWithContentDescription(downloads).assertIsDisplayed()
-    compose.onNodeWithContentDescription(likes).assertIsDisplayed()
-    compose.assertFrameIsClean("hf counts ${suffix(dark)}")
-    shot("hf_search_counts", dark)
+    compose.onNodeWithContentDescription(downloads).assertWhollyVisible("the downloads count")
+    compose.onNodeWithContentDescription(likes).assertWhollyVisible("the likes count")
+    if (audit) compose.assertFrameIsClean("hf counts ${suffix(dark)}")
+    shot(if (audit) "hf_search_counts_wide" else "hf_search_counts", dark)
   }
 
   @Test fun hfCountsAreSpokenLight() = hfCounts(false, "Downloads: 1.2M", "Likes: 340")
@@ -193,16 +195,31 @@ class UiAuditDeferredTest {
   @Test @Config(qualifiers = "+uk")
   fun hfCountsAreSpokenInUkrainian() = hfCounts(false, "Завантажень: 1.2M", "Вподобань: 340")
 
-  private fun hfNoResults(dark: Boolean, message: String) {
+  private fun hfNoResults(dark: Boolean, message: String, audit: Boolean = false) {
     setContent(dark) { HfSearchScreen(HfUiState(query = "zzzz", searched = true), HfActions()) }
     compose.onNodeWithText(message).assertWhollyVisible("the no-result message")
-    compose.assertFrameIsClean("hf no results ${suffix(dark)}")
-    shot("hf_search_no_results", dark)
+    if (audit) compose.assertFrameIsClean("hf no results ${suffix(dark)}")
+    shot(if (audit) "hf_search_no_results_wide" else "hf_search_no_results", dark)
   }
 
   @Test fun hfSearchWithNoHitSaysSoLight() = hfNoResults(false, "No models found. Try other words.")
 
   @Test fun hfSearchWithNoHitSaysSoDark() = hfNoResults(true, "No models found. Try other words.")
+
+  @Test @Config(qualifiers = "en-w800dp-h640dp")
+  fun hfCountsFrameIsCleanOnAWideWindowLight() = hfCounts(false, "Downloads: 1.2M", "Likes: 340", audit = true)
+
+  @Test @Config(qualifiers = "en-w800dp-h640dp")
+  fun hfCountsFrameIsCleanOnAWideWindowDark() = hfCounts(true, "Downloads: 1.2M", "Likes: 340", audit = true)
+
+  @Test @Config(qualifiers = "en-w800dp-h640dp")
+  fun hfNoResultsFrameIsCleanOnAWideWindowLight() = hfNoResults(false, "No models found. Try other words.", audit = true)
+
+  @Test @Config(qualifiers = "en-w800dp-h640dp")
+  fun hfNoResultsFrameIsCleanOnAWideWindowDark() = hfNoResults(true, "No models found. Try other words.", audit = true)
+
+  @Test @Config(qualifiers = "ru-w800dp-h640dp")
+  fun hfNoResultsFrameIsCleanOnAWideWindowRussian() = hfNoResults(false, "Моделей не найдено. Попробуйте другие слова.", audit = true)
 
   @Test @Config(qualifiers = "+ru")
   fun hfSearchWithNoHitSaysSoInRussian() = hfNoResults(false, "Моделей не найдено. Попробуйте другие слова.")
@@ -214,7 +231,11 @@ class UiAuditDeferredTest {
   fun hfSearchNotAnsweredYetSaysNothingFound() {
     setContent(dark = false) { HfSearchScreen(HfUiState(query = "zz"), HfActions()) }
     compose.onNodeWithText("No models found. Try other words.").assertDoesNotExist()
-    // A failure is shown as the failure, and a pending search as the spinner: neither says "nothing found".
+  }
+
+  // A failure is shown as the failure, not as "nothing found".
+  @Test
+  fun hfSearchFailureIsNotNothingFound() {
     setContent(dark = false) { HfSearchScreen(HfUiState(query = "zz", searched = true, searchError = "Search failed"), HfActions()) }
     compose.onNodeWithText("Search failed").assertIsDisplayed()
     compose.onNodeWithText("No models found. Try other words.").assertDoesNotExist()
