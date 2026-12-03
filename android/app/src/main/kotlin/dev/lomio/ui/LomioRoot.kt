@@ -375,6 +375,7 @@ fun LomioRoot(
               onDelete = chatVm::delete,
               onDismissCrash = chatVm::dismissCrash,
               onDismissGpuNotice = chatVm::dismissGpuNotice,
+              onDismissExitNotice = chatVm::dismissExitNotice,
               onDismissLoadError = chatVm::dismissLoadError,
               onErrorShown = chatVm::errorShown,
               onScrolledToMessage = chatVm::scrolledToMessage,

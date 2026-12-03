@@ -9,16 +9,19 @@ import dev.lomio.api.ApiServerSettingsRepository
 import dev.lomio.api.EngineApiBackend
 import dev.lomio.data.ChatRepository
 import dev.lomio.data.transfer.ChatArchive
+import dev.lomio.data.AndroidExitInfoSource
 import dev.lomio.data.GgufReader
 import dev.lomio.data.ModelRepository
 import dev.lomio.data.StorageRepository
 import dev.lomio.data.db.LomioDatabase
+import dev.lomio.data.download.DownloadDeps
 import dev.lomio.data.download.DownloadGate
 import dev.lomio.data.download.DownloadScheduler
 import dev.lomio.data.download.ResumableDownloader
 import dev.lomio.data.hf.HfClient
 import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.domain.CrashGuard
+import dev.lomio.domain.ExitNoticeController
 import dev.lomio.engine.AndroidMemoryProvider
 import dev.lomio.engine.ChatService
 import dev.lomio.engine.LoadOutcome
@@ -43,11 +46,11 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 private val Context.apiServerStore by preferencesDataStore(name = "api_server")
 
 /** Manual DI: one instance per process, created by [LomioApp]. */
-class AppContainer(context: Context) {
+class AppContainer(context: Context) : DownloadDeps {
   val appContext: Context = context.applicationContext
 
   /** Strings for code outside Compose (view models, workers, services), in the app's language. */
-  val text: Resources
+  override val text: Resources
     get() = appContext.resources
 
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -58,19 +61,19 @@ class AppContainer(context: Context) {
       .readTimeout(60, TimeUnit.SECONDS)
       .build()
 
-  val db: LomioDatabase = LomioDatabase.create(appContext)
-  val settings = SettingsRepository(appContext.dataStore)
+  override val db: LomioDatabase = LomioDatabase.create(appContext)
+  override val settings = SettingsRepository(appContext.dataStore)
 
   @Volatile private var hfToken: String? = null
-  val hfClient = HfClient(http, token = { hfToken })
-  val downloader = ResumableDownloader(http)
+  override val hfClient = HfClient(http, token = { hfToken })
+  override val downloader = ResumableDownloader(http)
   val downloads = DownloadScheduler(appContext)
-  val downloadGate = DownloadGate()
+  override val downloadGate = DownloadGate()
 
   /** The starter models (assets/recommended_models.json), read once at startup. */
   val recommended: List<RecommendedModel> = RecommendedCatalog.load(appContext)
 
-  val models = ModelRepository(appContext, db, downloads, GgufReader { Gguf.read(it) })
+  override val models = ModelRepository(appContext, db, downloads, GgufReader { Gguf.read(it) })
   val storage =
     StorageRepository(
       modelsDir = { models.modelsDir },
@@ -92,6 +95,10 @@ class AppContainer(context: Context) {
     )
   val crashGuard = CrashGuard(appContext.getSharedPreferences("crash_guard", Context.MODE_PRIVATE))
   val memory = AndroidMemoryProvider(appContext)
+
+  /** Why the previous process ended (low memory, native crash, ANR); read on the first foreground. */
+  val exitNotices =
+    ExitNoticeController(appContext.getSharedPreferences("exit_notices", Context.MODE_PRIVATE), AndroidExitInfoSource(appContext))
   private val engineText =
     EngineText(
       loadModelFirst = text.getString(R.string.err_load_first),

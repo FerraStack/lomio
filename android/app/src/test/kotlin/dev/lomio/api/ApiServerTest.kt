@@ -196,6 +196,43 @@ class ApiServerTest {
     http.newCall(Request.Builder().url(url("/v1/chat/completions")).post(chunked).build()).execute().use { assertEquals(200, it.code) }
   }
 
+  /** Sends [raw] on a real socket, half-closes it like a client that stopped writing, and reads the status line. */
+  private fun rawStatus(raw: String, halfClose: Boolean = true): Int =
+    java.net.Socket("127.0.0.1", port).use { sock ->
+      sock.soTimeout = 10_000
+      sock.getOutputStream().apply { write(raw.toByteArray(Charsets.ISO_8859_1)); flush() }
+      // A complete request is answered with the connection left open: the server treats a closed one as a client that left.
+      if (halfClose) sock.shutdownOutput()
+      val status = sock.getInputStream().bufferedReader(Charsets.ISO_8859_1).readLine().orEmpty()
+      status.split(' ').getOrNull(1)?.toIntOrNull() ?: -1
+    }
+
+  private fun chunkedPost(framing: String) =
+    "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n$framing"
+
+  @Test
+  fun aChunkedRequestCutOffInsideItsFramingIsA400AndNeverReachesTheBackend() {
+    start()
+    val size = Integer.toHexString(hello.length)
+    val framings =
+      listOf(
+        "$size\r\n$hello\r\n0\r\n", // ends right after the zero chunk, no terminating empty line
+        "$size\r\n$hello\r\n0", // ends inside the zero chunk line
+        "$size\r\n$hello\r\n0\r\nX-T: v\r\n", // trailer without the final empty line
+        "$size\r\n$hello", // ends before the data's CRLF
+        "$size\r\n$hello\r", // half a CRLF
+        "$size\r\n$hello\r\n", // ends before the next chunk size
+        "$size\r\n${hello}XX0\r\n\r\n", // bytes where the CRLF belongs
+      )
+    for (framing in framings) {
+      assertEquals("framing <$framing>", 400, rawStatus(chunkedPost(framing)))
+      assertEquals("backend untouched for <$framing>", null, backend.last)
+    }
+    // The same body, completely framed, is served.
+    assertEquals(200, rawStatus(chunkedPost("$size\r\n$hello\r\n0\r\n\r\n"), halfClose = false))
+    assertTrue(backend.last != null)
+  }
+
   @Test
   fun aClientThatHangsUpCancelsItsGeneration() {
     start()

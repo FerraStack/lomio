@@ -18,7 +18,9 @@ import dev.lomio.domain.GenerationSettings
 import dev.lomio.domain.LoadSettings
 import dev.lomio.domain.ModelShape
 import dev.lomio.domain.SettingsJson
+import dev.lomio.llama.GgufHeader
 import dev.lomio.llama.GgufMetadata
+import dev.lomio.llama.InvalidModelFileException
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -54,9 +56,39 @@ class ModelRepository(
 
   suspend fun all(): List<ModelEntity> = dao.observeAll().first()
 
-  /** Destination for a Hugging Face file: `filesDir/models/hf_<owner>_<repo>/<file>`. */
-  fun hfDestination(repo: String, path: String): File =
-    File(File(modelsDir, "hf_" + repo.replace("/", "_")), path.substringAfterLast("/"))
+  /**
+   * Destination for a Hugging Face file: `models/hf_<owner>_<repo>/<file>` for a file at the top of the
+   * repository, and `models/hf_<owner>_<repo>/sub_<folder>/<file>` for one inside a folder (the folder
+   * escaped so that two folders never share a name). The folder is part of the destination because
+   * repositories keep the same file name in several folders (`Q4_K_M/model-00001-of-00002.gguf`,
+   * `Q8_0/model-00001-of-00002.gguf`): by file name alone those would be one file on disk, and a
+   * download of one would replace the other's weights.
+   */
+  fun hfDestination(repo: String, path: String): File {
+    val repoDir = File(modelsDir, "hf_" + repo.replace("/", "_"))
+    val folder = path.substringBeforeLast('/', "")
+    val name = path.substringAfterLast('/')
+    if (folder.isEmpty()) return File(repoDir, name)
+    return File(File(repoDir, "sub_" + folder.replace("%", "%25").replace("/", "%2F")), name)
+  }
+
+  /**
+   * The destination for [file] (all its parts) such that no other model already owns any
+   * of the files it would write. Normally [hfDestination]; if another model's row still points at one of
+   * those paths (a download made before folders counted, say), a numbered sibling folder is used instead.
+   * The projector keeps its own destination: sharing one between quants of a repository is by design.
+   */
+  private suspend fun freeDestination(file: HfFile): File {
+    val owned = dao.observeAll().first().filter { it.hfRepo != file.repo || it.hfFile != file.path }.flatMap { ModelFiles.owned(it) }.map { it.absoluteFile.normalize().path }.toSet()
+    val first = hfDestination(file.repo, file.path)
+    var dir = first.parentFile!!
+    var n = 1
+    while (true) {
+      val names = (file.parts.ifEmpty { listOf(file) }).map { it.fileName }
+      if (names.none { File(dir, it).absoluteFile.normalize().path in owned }) return File(dir, first.name)
+      dir = File(first.parentFile!!.parentFile, first.parentFile!!.name + "~" + n++)
+    }
+  }
 
   /**
    * Queues [file] (and its vision projector [mmproj], if the repo has one) for download.
@@ -78,7 +110,7 @@ class ModelRepository(
             hfFile = file.path,
             hfRevision = file.revision,
             displayName = GgufNames.displayName(file.fileName),
-            filePath = hfDestination(file.repo, file.path).absolutePath,
+            filePath = freeDestination(file).absolutePath,
             sizeBytes = file.sizeBytes,
             sha256 = file.sha256,
             state = ModelState.REMOTE,
@@ -133,7 +165,12 @@ class ModelRepository(
           f.delete()
           File("$path.part").delete()
           File("$path.part.etag").delete()
-          f.parentFile?.takeIf { it.list().isNullOrEmpty() }?.delete()
+          // The folder, and the repository folder above it once it is empty too (never models/ itself).
+          var parent = f.parentFile
+          while (parent != null && parent.canonicalPath != modelsDir.canonicalPath && parent.list().isNullOrEmpty()) {
+            parent.delete()
+            parent = parent.parentFile
+          }
         }
       }
     }
@@ -176,6 +213,8 @@ class ModelRepository(
       try {
         resolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it, 1 shl 20) } }
           ?: throw IOException("Cannot open $uri")
+        // Refused now, with a reason, rather than failing later when llama.cpp opens a broken file.
+        GgufHeader.check(tmp)?.let { throw InvalidModelFileException(it) }
         if (!tmp.renameTo(dest)) throw IOException("Cannot move imported file into place")
       } catch (t: Throwable) {
         tmp.delete()
