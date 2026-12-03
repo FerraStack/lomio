@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -25,6 +26,8 @@ import dev.lomio.R
 import dev.lomio.data.settings.ThemeMode
 import dev.lomio.domain.ShareAction
 import dev.lomio.launch.LaunchIntents
+import dev.lomio.ui.assertFrameIsClean
+import dev.lomio.ui.assertWhollyVisible
 import dev.lomio.ui.theme.LomioTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -111,6 +114,8 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
     compose.act()
     if (holdClock) compose.mainClock.advanceTimeBy(100) else compose.waitForIdle()
     compose.audit()
+    // The repository's frame audit: every text line on screen shows whole (or not at all), and none lies under Send.
+    compose.assertFrameIsClean("${prefix}$name ${if (dark) "dark" else "light"}", covering = hasContentDescription(s(R.string.chat_send)))
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${prefix}${name}_${if (dark) "dark" else "light"}.png")
   }
 
@@ -126,11 +131,13 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
   private fun ComposeContentTestRule.firstScreenControls(): Pair<androidx.compose.ui.geometry.Rect, androidx.compose.ui.geometry.Rect> {
     val chips = rectOf(onNodeWithTag("share_chips"))
     for (label in chipLabels) {
-      assertWhollyVisible("chip $label", onNodeWithText(label))
+      onNodeWithText(label).assertWhollyVisible("chip $label")
       onNodeWithText(label).assertTouchHeightIsEqualTo(48.dp)
     }
-    val fieldRect = assertWhollyVisible("message field", field())
-    val sendRect = assertWhollyVisible("Send", send())
+    field().assertWhollyVisible("message field")
+    send().assertWhollyVisible("Send")
+    val fieldRect = rectOf(field())
+    val sendRect = rectOf(send())
     assertAbove("chips above the message field", chips, fieldRect)
     assertTrue("the message field runs into Send: $fieldRect / $sendRect", fieldRect.right <= sendRect.left + 0.5f)
     return chips to fieldRect
@@ -161,9 +168,9 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
   private fun noModelFrame(dark: Boolean) =
     frame("share_no_model", dark, noModel(SharedDraft(short))) {
       val note = onNodeWithText(s(R.string.share_draft_kept))
-      assertTextWhollyVisible("draft kept note", note)
-      assertWhollyVisible("Browse models", onNodeWithText(s(R.string.chat_browse_models)))
-      assertWhollyVisible("message field", field())
+      note.assertWhollyVisible("draft kept note")
+      onNodeWithText(s(R.string.chat_browse_models)).assertWhollyVisible("Browse models")
+      field().assertWhollyVisible("message field")
       send().assertIsNotEnabled()
       assertTrue(rectOf(note).bottom <= rectOf(field()).top)
     }
@@ -177,7 +184,9 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
   private fun imageFrame(dark: Boolean) {
     val path = image()
     frame("share_image", dark, loaded(SharedDraft(short), attachments = listOf(path))) {
-      val attached = assertWhollyVisible("attached image", onNodeWithContentDescription(app.getString(R.string.message_attached_image, 1)))
+      val image = onNodeWithContentDescription(app.getString(R.string.message_attached_image, 1))
+      image.assertWhollyVisible("attached image")
+      val attached = rectOf(image)
       val (chips, _) = firstScreenControls()
       assertAbove("attached image above the chips", attached, chips)
     }
@@ -191,7 +200,7 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
     val message = s(R.string.err_share_not_image)
     frame("share_image_rejected", dark, loaded(SharedDraft(short), error = message), holdClock = true) {
       val text = onNodeWithText(message)
-      assertTextWhollyVisible("the refused-image message", text)
+      text.assertWhollyVisible("the refused-image message")
       assertAbove("the message sits above the composer", rectOf(text), rectOf(onNodeWithTag("composer_controls")))
       firstScreenControls()
     }
@@ -216,7 +225,7 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
       },
     ) {
       val status = onNodeWithTag("share_truncated")
-      assertTextWhollyVisible("the shortened status", status)
+      status.assertWhollyVisible("the shortened status")
       val (chips, fieldRect) = firstScreenControls()
       assertAbove("status above the chips", rectOf(status), chips)
       assertTrue(fieldRect.height > 0f)
