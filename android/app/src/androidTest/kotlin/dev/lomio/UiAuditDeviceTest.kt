@@ -522,6 +522,8 @@ class UiAuditDeviceTest {
         }
         compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         tapAndAwaitIme { compose.onNode(hasSetTextAction()).performClick() }
+        // The layout settles a moment after the keyboard reports itself shown (as in the route check).
+        if (padded) runCatching { compose.waitUntil(5_000) { keyboardProblems(compose.onNode(hasSetTextAction()), list = null).isEmpty() } }
         val problems = keyboardProblems(compose.onNode(hasSetTextAction()), list = "control-model-40-GGUF")
         capture("e2e_audit_ime_control_${if (padded) "padded" else "unpadded"}_$suffix", enforceContrast = false)
         if (padded) assertTrue("the padded control must pass the check: $problems", problems.isEmpty())

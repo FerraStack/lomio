@@ -130,7 +130,7 @@ private fun SearchPane(state: HfUiState, actions: HfActions) {
         }
       else ->
         items(state.results, key = { it.id }) { m ->
-          Column(Modifier.fillMaxWidth().clickable { actions.onOpenRepo(m.id) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+          Column(Modifier.fillMaxWidth().clickable { actions.onOpenRepo(m.id) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
               Text(m.id.substringAfter('/'), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
               if (m.gated) Icon(Icons.Outlined.Lock, stringResource(R.string.hf_gated), Modifier.size(16.dp))
