@@ -28,6 +28,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -453,11 +454,17 @@ class UiAuditDeviceTest {
             // Model settings (Models -> tune button of the model card).
             showChatScreen(chat.id)
             openDrawerDestination("Models")
-            // The card arrives with the Room flow, a moment after the screen: wait for it.
+            // The card arrives with the Room flow, and the emulator's database also holds the models of
+            // the other end-to-end tests, so the audit model can be below the first screen of the list:
+            // scroll to it the way assistive technology does.
+            val settingsButton = hasContentDescription("Settings for ${auditModel.displayName}")
+            val modelList = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(hasTestTag(ROUTE_VIEWPORT_TAG)))
             runCatching {
-              compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Settings for ${auditModel.displayName}").fetchSemanticsNodes().isNotEmpty() }
+              compose.waitUntil(10_000) { modelList.fetchSemanticsNodes().isNotEmpty() }
+              modelList.onFirst().performScrollToNode(settingsButton)
+              compose.waitUntil(5_000) { compose.onAllNodes(settingsButton).fetchSemanticsNodes().isNotEmpty() }
             }.onFailure { throw AssertionError("no card for ${auditModel.displayName} on the Models screen ($suffix); the screen:\n" + compose.onRoot().printToString(10), it) }
-            compose.onNodeWithContentDescription("Settings for ${auditModel.displayName}").performClick()
+            compose.onNode(settingsButton).performClick()
             focusAndAssertClearOfKeyboard("model_settings", suffix, scroll = true, listLast = "") { it.onLast() }
             // Settings.
             showChatScreen(chat.id)
