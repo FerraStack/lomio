@@ -177,26 +177,26 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
         contentAlignment = Alignment.CenterEnd,
         modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
       ) {
-       Box {
-        DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.models_search_hf)) },
-            leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            onClick = { fabMenu = false; actions.onSearchHf() },
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.models_import)) },
-            leadingIcon = { Icon(Icons.Outlined.FileOpen, null) },
-            onClick = { fabMenu = false; actions.onImport() },
+        Box {
+          DropdownMenu(expanded = fabMenu, onDismissRequest = { fabMenu = false }) {
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.models_search_hf)) },
+              leadingIcon = { Icon(Icons.Outlined.Search, null) },
+              onClick = { fabMenu = false; actions.onSearchHf() },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.models_import)) },
+              leadingIcon = { Icon(Icons.Outlined.FileOpen, null) },
+              onClick = { fabMenu = false; actions.onImport() },
+            )
+          }
+          ExtendedFloatingActionButton(
+            onClick = { fabMenu = true },
+            icon = { Icon(Icons.Outlined.Add, null) },
+            text = { Text(stringResource(R.string.models_add)) },
+            modifier = Modifier.testTag(MODELS_ADD_TAG),
           )
         }
-        ExtendedFloatingActionButton(
-          onClick = { fabMenu = true },
-          icon = { Icon(Icons.Outlined.Add, null) },
-          text = { Text(stringResource(R.string.models_add)) },
-          modifier = Modifier.testTag(MODELS_ADD_TAG),
-        )
-       }
       }
     },
   ) { padding ->

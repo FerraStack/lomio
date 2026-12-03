@@ -152,51 +152,54 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
   ) { padding ->
     // The outer column is the scrolling window; the tagged inner column is the readable text column,
     // so the tag measures the capped width and not the window.
-    Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
     Column(
-      Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag(MODEL_SETTINGS_CONTENT_TAG).padding(horizontal = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()),
+      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      if (state.needsReload) ReloadBanner(state.name, actions.onReload)
-
-      Section(stringResource(R.string.ms_general), first = true)
-      KeyedTextField(
-        key = "name-${state.version}",
-        initial = state.name,
-        onValueChange = actions.onRename,
-        label = stringResource(R.string.ms_name),
-        singleLine = true,
-        supporting = state.subtitle,
-      )
-      KeyedTextField(
-        key = "prompt-${state.version}",
-        initial = state.systemPrompt,
-        onValueChange = actions.onSystemPrompt,
-        label = stringResource(R.string.ms_system_prompt),
-        minLines = 3,
-        supporting =
-          if (state.globalSystemPrompt.isBlank()) stringResource(R.string.ms_prompt_empty_none)
-          else stringResource(R.string.ms_prompt_empty_global, systemPromptText(state.globalSystemPrompt).lineSequence().first().take(60)),
-      )
-
-      Section(stringResource(R.string.ms_generation), stringResource(R.string.ms_generation_sub))
-      OverridableGenerationControls(state.genBase, state.gen, inheritedFrom = InheritedFrom.GLOBAL, onChange = actions.onGen)
-
-      Section(stringResource(R.string.ms_load), stringResource(R.string.ms_load_sub))
-      LoadControls(state, actions.onLoad)
-
-      Section(stringResource(R.string.ms_template), stringResource(R.string.ms_template_sub))
-      TemplateControls(state, actions)
-
-      HorizontalDivider(Modifier.padding(top = 16.dp))
-      TextButton(
-        onClick = { confirmReset = true },
-        modifier = Modifier.padding(vertical = 8.dp),
+      Column(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag(MODEL_SETTINGS_CONTENT_TAG).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Text(stringResource(R.string.ms_reset_defaults), color = MaterialTheme.colorScheme.error)
+        if (state.needsReload) ReloadBanner(state.name, actions.onReload)
+
+        Section(stringResource(R.string.ms_general), first = true)
+        KeyedTextField(
+          key = "name-${state.version}",
+          initial = state.name,
+          onValueChange = actions.onRename,
+          label = stringResource(R.string.ms_name),
+          singleLine = true,
+          supporting = state.subtitle,
+        )
+        KeyedTextField(
+          key = "prompt-${state.version}",
+          initial = state.systemPrompt,
+          onValueChange = actions.onSystemPrompt,
+          label = stringResource(R.string.ms_system_prompt),
+          minLines = 3,
+          supporting =
+            if (state.globalSystemPrompt.isBlank()) stringResource(R.string.ms_prompt_empty_none)
+            else stringResource(R.string.ms_prompt_empty_global, systemPromptText(state.globalSystemPrompt).lineSequence().first().take(60)),
+        )
+
+        Section(stringResource(R.string.ms_generation), stringResource(R.string.ms_generation_sub))
+        OverridableGenerationControls(state.genBase, state.gen, inheritedFrom = InheritedFrom.GLOBAL, onChange = actions.onGen)
+
+        Section(stringResource(R.string.ms_load), stringResource(R.string.ms_load_sub))
+        LoadControls(state, actions.onLoad)
+
+        Section(stringResource(R.string.ms_template), stringResource(R.string.ms_template_sub))
+        TemplateControls(state, actions)
+
+        HorizontalDivider(Modifier.padding(top = 16.dp))
+        TextButton(
+          onClick = { confirmReset = true },
+          modifier = Modifier.padding(vertical = 8.dp),
+        ) {
+          Text(stringResource(R.string.ms_reset_defaults), color = MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.size(16.dp))
       }
-      Spacer(Modifier.size(16.dp))
-    }
     }
   }
 
