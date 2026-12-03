@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +53,6 @@ import dev.lomio.ui.chat.ChatViewModel
 import dev.lomio.ui.drawer.Destination
 import dev.lomio.ui.drawer.DrawerActions
 import dev.lomio.ui.drawer.DrawerContent
-import dev.lomio.ui.models.HfActions
 import dev.lomio.data.hf.HfSort
 import dev.lomio.ui.models.HfSearchScreen
 import dev.lomio.ui.models.HfUiState
@@ -78,6 +78,9 @@ import dev.lomio.ui.onboarding.OnboardingViewModel
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import dev.lomio.R
+
+/** Test tag of the area every screen is laid out in (inside the keyboard padding). */
+const val ROUTE_VIEWPORT_TAG = "route_viewport"
 
 /** Screens on the back stack. The chat screen shows whichever conversation ChatViewModel has open. */
 enum class Screen { CHAT, SEARCH, MODELS, HF_SEARCH, MODEL_SETTINGS, SETTINGS, BENCHMARK, ABOUT, STORAGE }
@@ -137,12 +140,9 @@ fun LomioRoot(
   // Saved: a rotation or a font-size change must not throw the user back to the chat.
   val backStack = rememberSaveable(saver = BackStackSaver) { mutableStateListOf(Screen.CHAT) }
   var settingsModelId by rememberSaveable { mutableStateOf<String?>(null) }
-  // The open Hugging Face repo, kept so a restored screen can load it again after process death.
-  var hfRepo by rememberSaveable { mutableStateOf<String?>(null) }
-  // ...and the search it came from (the sort as its enum name).
-  var hfQuery by rememberSaveable { mutableStateOf("") }
-  var hfSortName by rememberSaveable { mutableStateOf(HfSort.TRENDING.name) }
   val screen = backStack.last()
+  // The open Hugging Face repo and its search are saved here and reloaded after process death.
+  val hfRoute = rememberHfRoute(modelsVm.browser, screen)
   val drawer = rememberDrawerState(DrawerValue.Closed)
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
@@ -160,31 +160,6 @@ fun LomioRoot(
   fun openModelSettings(id: String) {
     settingsModelId = id
     navigate(Screen.MODEL_SETTINGS)
-  }
-
-  fun openRepo(repo: String) {
-    hfRepo = repo
-    modelsVm.openRepo(repo)
-  }
-  /** Repo → search. False when no repo was open (the screen should close). */
-  fun hfBack(): Boolean {
-    hfRepo = null
-    return modelsVm.hfBack()
-  }
-  // After process death the restored Hugging Face route has an empty view model: reload it.
-  LaunchedEffect(Unit) {
-    val sort = HfSort.entries.firstOrNull { it.name == hfSortName } ?: HfSort.TRENDING
-    when (val plan = hfRestorePlan(screen, modelsVm.hf.value, hfRepo, hfQuery, sort)) {
-      is HfRestore.Repo -> {
-        modelsVm.restoreSearch(plan.query, plan.sort)
-        openRepo(plan.repo)
-      }
-      is HfRestore.Search -> {
-        modelsVm.restoreSearch(plan.query, plan.sort)
-        modelsVm.startSearch()
-      }
-      HfRestore.None -> Unit
-    }
   }
 
   var focusComposer by remember { mutableIntStateOf(0) }
@@ -205,7 +180,7 @@ fun LomioRoot(
 
   BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
   BackHandler(enabled = !drawer.isOpen && backStack.size > 1) {
-    if (screen == Screen.HF_SEARCH && hfBack()) return@BackHandler
+    if (screen == Screen.HF_SEARCH && hfRoute.back()) return@BackHandler
     backStack.removeAt(backStack.lastIndex)
   }
 
@@ -359,6 +334,8 @@ fun LomioRoot(
     // With edge-to-edge the window no longer resizes for the keyboard: every screen (search
     // fields, settings text fields, ...) must make room for it itself.
     Box(Modifier.fillMaxSize().then(if (screen == Screen.CHAT) Modifier else Modifier.imePadding())) {
+    // The area a screen gets: the tests measure it against the real keyboard.
+    Box(Modifier.fillMaxSize().testTag(ROUTE_VIEWPORT_TAG)) {
     when (screen) {
       Screen.CHAT ->
         ChatScreen(
@@ -381,8 +358,8 @@ fun LomioRoot(
               onCopy = { copy(context, it) },
               onEdit = chatVm::edit,
               onToggleThinking = chatVm::toggleThinking,
-              onRename = { chatVm.rename(it) },
-              onSetSystemPrompt = { chatVm.setSystemPrompt(it) },
+              onRename = { id, title -> chatVm.rename(id, title) },
+              onSetSystemPrompt = { id, prompt -> chatVm.setSystemPrompt(id, prompt) },
               onSetGeneration = { chatVm.setGenerationOverride(it) },
               onSaveGenerationAsModelDefault = chatVm::saveGenerationAsModelDefault,
               onOpenModelSettings = { container.modelManager.activeModelId.value?.let(::openModelSettings) },
@@ -421,12 +398,12 @@ fun LomioRoot(
             ModelsActions(
               onOpenDrawer = { openDrawer() },
               onSearchHf = {
-                hfBack()
-                modelsVm.startSearch()
+                hfRoute.back()
+                hfRoute.startSearch()
                 navigate(Screen.HF_SEARCH)
               },
               onOpenRepo = { repo ->
-                openRepo(repo)
+                hfRoute.openRepo(repo)
                 navigate(Screen.HF_SEARCH)
               },
               onDownloadRecommended = {
@@ -446,15 +423,12 @@ fun LomioRoot(
         )
       }
       Screen.HF_SEARCH -> {
-        val state by modelsVm.hf.collectAsStateWithLifecycle()
+        val state by hfRoute.state.collectAsStateWithLifecycle()
         HfSearchScreen(
           state = state,
           actions =
-            HfActions(
-              onBack = { if (!hfBack()) backStack.removeAt(backStack.lastIndex) },
-              onQuery = { hfQuery = it; modelsVm.setQuery(it) },
-              onSort = { hfSortName = it.name; modelsVm.setSort(it) },
-              onOpenRepo = ::openRepo,
+            hfRoute.actions(
+              onExit = { backStack.removeAt(backStack.lastIndex) },
               onDownload = {
                 askNotificationPermission()
                 modelsVm.download(it)
@@ -533,6 +507,7 @@ fun LomioRoot(
             ),
         )
       }
+    }
     }
     }
   }

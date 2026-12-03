@@ -21,7 +21,10 @@ import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -47,7 +50,7 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import dev.lomio.R
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.assertWidthIsAtMost
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onFirst
@@ -56,7 +59,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import dev.lomio.data.db.ConversationSummary
 import dev.lomio.data.db.MessageStatus
+import dev.lomio.data.hf.HfFile
 import dev.lomio.data.hf.HfModel
+import dev.lomio.ui.models.HfFileRow
 import dev.lomio.domain.HistoryBucket
 import dev.lomio.ui.bench.BENCH_CONTENT_TAG
 import dev.lomio.ui.bench.BenchProfile
@@ -94,6 +99,8 @@ import dev.lomio.ui.models.ModelSettingsUiState
 import dev.lomio.ui.models.ModelsActions
 import dev.lomio.ui.models.ModelsScreen
 import dev.lomio.ui.models.ModelsUiState
+import dev.lomio.ui.models.RECOMMENDED
+import dev.lomio.ui.models.RecommendedCardState
 import dev.lomio.ui.search.SearchActions
 import dev.lomio.ui.search.SearchResult
 import dev.lomio.ui.search.SearchScreen
@@ -245,19 +252,21 @@ class UiAuditTest {
 
   // The message-delete dialog names a message of the chat it was opened in. A shortcut switch must
   // close it; confirming afterwards must not reach the other chat. Same chat: Delete still works.
-  @Test
-  fun messageDeleteDialogClosesOnChatSwitchAndStillDeletesInItsChat() {
+  @OptIn(ExperimentalRoborazziApi::class)
+  private fun messageDeleteScenario(dark: Boolean) {
     val selected = mutableStateOf(chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply))
     val deleted = mutableListOf<String>()
-    setContent(dark = false) { ChatScreen(selected.value, ChatActions(onDeleteMessage = { deleted += it })) }
+    setContent(dark) { ChatScreen(selected.value, ChatActions(onDeleteMessage = { chatId, id -> deleted += "$chatId/$id" })) }
     fun openMessageDelete() {
       compose.onNodeWithText("Plan the garden beds").performTouchInput { longClick() }
       compose.onNodeWithText("Delete").performClick()
       compose.onNodeWithText("Delete message?").assertIsDisplayed()
     }
     openMessageDelete()
+    captureScreenRoboImage("build/outputs/roborazzi/chat_delete_message_dialog_${suffix(dark)}.png")
     switchToChatTwo(selected)
     compose.onNodeWithText("Delete message?").assertDoesNotExist()
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/chat_after_switch_${suffix(dark)}.png")
     assertTrue("nothing may be deleted by a dialog of another chat: $deleted", deleted.isEmpty())
     // Back in the original chat the dialog stays closed, and a new one still deletes its message.
     compose.runOnIdle { selected.value = chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply) }
@@ -266,20 +275,29 @@ class UiAuditTest {
     openMessageDelete()
     compose.onAllNodesWithText("Delete").onLast().performClick()
     compose.waitForIdle()
-    assertEquals(listOf("q1"), deleted)
+    assertEquals("the delete names the chat the dialog was opened in", listOf("c1/q1"), deleted)
   }
 
+  @Test fun messageDeleteDialogClosesOnChatSwitchLight() = messageDeleteScenario(dark = false)
+
+  @Test fun messageDeleteDialogClosesOnChatSwitchDark() = messageDeleteScenario(dark = true)
+
   // System prompt and Rename dialogs keep a draft; saving after a switch wrote it into the other chat.
-  private fun textDialogClosesOnSwitch(menuItem: String, dialogTitle: String) {
+  @OptIn(ExperimentalRoborazziApi::class)
+  private fun textDialogClosesOnSwitch(menuItem: String, dialogTitle: String, name: String, dark: Boolean) {
     val selected = mutableStateOf(chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply))
     val renames = mutableListOf<String>()
     val prompts = mutableListOf<String>()
-    setContent(dark = false) {
-      ChatScreen(selected.value, ChatActions(onRename = { renames += it }, onSetSystemPrompt = { prompts += it }))
+    setContent(dark) {
+      ChatScreen(
+        selected.value,
+        ChatActions(onRename = { chatId, t -> renames += "$chatId/$t" }, onSetSystemPrompt = { chatId, p -> prompts += "$chatId/$p" }),
+      )
     }
     compose.onNodeWithContentDescription("More").performClick()
     compose.onNodeWithText(menuItem, substring = true).performClick()
     compose.onNodeWithText(dialogTitle).assertIsDisplayed()
+    captureScreenRoboImage("build/outputs/roborazzi/${name}_dialog_${suffix(dark)}.png")
     switchToChatTwo(selected)
     compose.onNodeWithText(dialogTitle).assertDoesNotExist()
     compose.onNodeWithText("Save").assertDoesNotExist()
@@ -288,11 +306,72 @@ class UiAuditTest {
     compose.runOnIdle { selected.value = chat(UiMessage("q1", MessageRole.USER, "Plan the garden beds"), reply) }
     compose.waitForIdle()
     compose.onNodeWithText(dialogTitle).assertDoesNotExist()
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${name}_after_switch_back_${suffix(dark)}.png")
   }
 
-  @Test fun renameDialogClosesOnChatSwitch() = textDialogClosesOnSwitch("Rename", "Rename chat")
+  // Save hands the receiver the chat the dialog was opened in, so a Save that is delivered after the
+  // chat switched (ChatEditsTest) can be told apart from one for the open chat.
+  private fun textDialogSaveNamesItsChat(menuItem: String, dialogTitle: String, sink: (List<String>, List<String>) -> List<String>) {
+    val renames = mutableListOf<String>()
+    val prompts = mutableListOf<String>()
+    setContent(dark = false) {
+      ChatScreen(
+        chat(reply),
+        ChatActions(onRename = { chatId, t -> renames += "$chatId/$t" }, onSetSystemPrompt = { chatId, p -> prompts += "$chatId/$p" }),
+      )
+    }
+    compose.onNodeWithContentDescription("More").performClick()
+    compose.onNodeWithText(menuItem, substring = true).performClick()
+    compose.onNodeWithText(dialogTitle).assertIsDisplayed()
+    compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextInput("Spring")
+    compose.onNodeWithText("Save").performClick()
+    compose.waitForIdle()
+    val saved = sink(renames, prompts)
+    assertEquals(1, saved.size)
+    assertTrue("saved as ${saved.single()}", saved.single().startsWith("c1/") && saved.single().endsWith("Spring"))
+    assertTrue("the other write must stay untouched: $renames $prompts", (renames + prompts).size == 1)
+  }
 
-  @Test fun systemPromptDialogClosesOnChatSwitch() = textDialogClosesOnSwitch("System prompt", "System prompt (this chat)")
+  @Test fun renameSaveNamesItsChat() = textDialogSaveNamesItsChat("Rename", "Rename chat") { r, _ -> r }
+
+  @Test
+  fun systemPromptSaveNamesItsChat() = textDialogSaveNamesItsChat("System prompt", "System prompt (this chat)") { _, p -> p }
+
+  @Test fun renameDialogClosesOnChatSwitchLight() = textDialogClosesOnSwitch("Rename", "Rename chat", "chat_rename", dark = false)
+
+  @Test fun renameDialogClosesOnChatSwitchDark() = textDialogClosesOnSwitch("Rename", "Rename chat", "chat_rename", dark = true)
+
+  @Test
+  fun systemPromptDialogClosesOnChatSwitchLight() =
+    textDialogClosesOnSwitch("System prompt", "System prompt (this chat)", "chat_system_prompt", dark = false)
+
+  @Test
+  fun systemPromptDialogClosesOnChatSwitchDark() =
+    textDialogClosesOnSwitch("System prompt", "System prompt (this chat)", "chat_system_prompt", dark = true)
+
+  // The Hugging Face repo that is open while a search failure is held: the repo's files stay on
+  // screen and the failure does not take over the repo pane.
+  private fun hfRepoDuringSearchFailure(dark: Boolean) {
+    val file = HfFile("org/qwen-coder-GGUF", "qwen-coder-Q4_K_M.gguf", 4_000_000_000, null)
+    setContent(dark) {
+      HfSearchScreen(
+        HfUiState(
+          query = "qwen coder",
+          repo = "org/qwen-coder-GGUF",
+          files = listOf(HfFileRow(file, Fit.FITS, alreadyAdded = false)),
+          searchError = "Couldn't reach Hugging Face",
+        ),
+        HfActions(),
+      )
+    }
+    compose.onNodeWithText("qwen-coder-Q4_K_M.gguf").assertIsDisplayed()
+    compose.onNodeWithText("Couldn't reach Hugging Face").assertDoesNotExist()
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/hf_repo_during_search_failure_${suffix(dark)}.png")
+  }
+
+  @Test fun hfRepoDuringSearchFailureLight() = hfRepoDuringSearchFailure(dark = false)
+
+  @Test fun hfRepoDuringSearchFailureDark() = hfRepoDuringSearchFailure(dark = true)
 
   @Test fun deleteChatAsksFirstLight() = deleteChat(dark = false)
 
@@ -604,26 +683,38 @@ class UiAuditTest {
       addLabel = resources.getString(R.string.models_add)
       queuedLabel = resources.getString(R.string.models_queued)
       pausedLabel = resources.getString(R.string.models_progress_paused, 60, "", "").substringAfterLast("·").trim()
-      ModelsScreen(ModelsUiState(models = listOf(paused, queued)), ModelsActions())
+      // The production row order: the queue is followed by the recommended cards.
+      ModelsScreen(
+        ModelsUiState(models = listOf(paused, queued), recommended = RECOMMENDED.map { RecommendedCardState(it, Fit.FITS, added = false) }),
+        ModelsActions(),
+      )
     }
     compose.onNodeWithText(pausedLabel, substring = true).assertIsDisplayed()
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_paused_large_font_${suffix(dark)}.png")
     // Bring the queued row into view the way assistive technology and focus do (no extra swipes):
-    // its status and both actions must be whole and above the Add model button, which reserves its
-    // own measured height below the last card.
+    // its status and both actions must be whole, inside the list's viewport, and that viewport
+    // must end above the Add model button, so nothing the list shows can be under it.
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(queuedLabel))
     compose.waitForIdle()
-    val rootHeight = compose.onRoot().fetchSemanticsNode().boundsInRoot.height
+    val list = compose.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
     val status = compose.onNodeWithText(queuedLabel).fetchSemanticsNode().boundsInRoot
     val pause = compose.onNodeWithText(pauseAction).fetchSemanticsNode().boundsInRoot
     val cancel = compose.onAllNodesWithText(cancelAction).onLast().fetchSemanticsNode().boundsInRoot
     val add = compose.onNodeWithText(addLabel).fetchSemanticsNode().boundsInRoot
     compose.onNodeWithText(pauseAction).assertIsDisplayed()
     compose.onAllNodesWithText(cancelAction).onLast().assertIsDisplayed()
-    assertTrue("status is cut at the top: $status", status.top >= 0f)
+    assertTrue("status is cut at the top of the list: $status $list", status.top >= list.top)
     assertTrue("status runs into Pause: $status $pause", status.bottom <= pause.top)
     val lowest = maxOf(pause.bottom, cancel.bottom)
-    assertTrue("Pause/Cancel ($lowest) sit under the Add model button (${add.top})", lowest <= add.top && lowest <= rootHeight)
+    assertTrue("Pause/Cancel ($lowest) are cut by the list's edge (${list.bottom})", lowest <= list.bottom)
+    assertTrue("the list (${list.bottom}) runs under the Add model button (${add.top})", list.bottom <= add.top)
+    assertTrue("Pause/Cancel ($lowest) sit under the Add model button (${add.top})", lowest <= add.top)
+    // And the end of the list: the last recommended card is whole above the button too.
+    val lastTitle = RECOMMENDED.last().title
+    compose.onNode(hasScrollAction()).performScrollToNode(hasText(lastTitle))
+    compose.waitForIdle()
+    val last = compose.onAllNodesWithText(lastTitle).onFirst().fetchSemanticsNode().boundsInRoot
+    assertTrue("the last card's title ($last) is under the Add model button (${add.top})", last.bottom <= add.top)
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_queued_large_font_${suffix(dark)}.png")
   }
 
@@ -671,21 +762,27 @@ class UiAuditTest {
   private fun drawerSearchTypedExitAndSelect(dark: Boolean, permanent: Boolean) {
     val query = mutableStateOf("")
     val opened = mutableListOf<String>()
+    // A long history: the hits and the history rows below the field fill the viewport, so a list
+    // that kept the field anchored on exit would leave the navigation offscreen above it.
+    val history = listOf(HistoryBucket.TODAY to listOf(orchard) + (1..30).map { ConversationSummary("c$it", "Chat $it", false, 1_794_000_000_000L - it, null) })
     setContent(dark) {
       val drawer: @Composable () -> Unit = {
         DrawerContent(
           Destination.CHAT,
           null,
           query.value,
-          listOf(HistoryBucket.TODAY to listOf(orchard)),
+          history,
           DrawerActions(onSearch = { query.value = it }, onOpenChat = { opened += it }),
         )
       }
       if (permanent) CompositionLocalProvider(LocalPermanentDrawer provides true) { drawer() } else drawer()
     }
     val field = compose.onNodeWithTag("drawer_search_input")
-    compose.onNodeWithText("Settings").assertExists()
+    compose.onNodeWithText("New chat").assertIsDisplayed()
     compose.onNodeWithContentDescription("Clear search").assertDoesNotExist()
+    // On the short phone the field starts offscreen below the navigation: scroll to it like a user.
+    compose.onNodeWithTag("drawer_viewport").performScrollToNode(hasTestTag("drawer_search_input"))
+    compose.waitForIdle()
 
     field.performTextInput("Orchard")
     compose.waitForIdle()
@@ -703,17 +800,30 @@ class UiAuditTest {
     compose.onNodeWithContentDescription("Clear search").performClick()
     compose.waitForIdle()
     assertEquals("", query.value)
-    compose.onNodeWithText("New chat").assertExists()
-    compose.onNodeWithText("Settings").assertExists()
+    assertNavigationAtTheTop()
 
-    // Select: opening a hit ends the search too.
+    // Select: opening a hit ends the search too, with no swipe needed to find the navigation.
+    compose.onNodeWithTag("drawer_viewport").performScrollToNode(hasTestTag("drawer_search_input"))
+    compose.waitForIdle()
     field.performTextInput("Orchard")
     compose.waitForIdle()
     hit.performClick()
     compose.waitForIdle()
     assertEquals(listOf("o1"), opened)
     assertEquals("", query.value)
-    compose.onNodeWithText("Settings").assertExists()
+    assertNavigationAtTheTop()
+  }
+
+  // Without any further gesture the first things the drawer shows are New chat and the destinations.
+  private fun assertNavigationAtTheTop() {
+    val newChat = compose.onNodeWithText("New chat")
+    newChat.assertIsDisplayed()
+    assertWhole("New chat", newChat)
+    val viewport = compose.onNodeWithTag("drawer_viewport").fetchSemanticsNode().boundsInRoot
+    val top = newChat.fetchSemanticsNode().boundsInRoot.top
+    assertTrue("New chat ($top) is not at the top of the drawer (${viewport.top})", top < viewport.top + with(compose.density) { 64.dp.toPx() })
+    val chat = compose.onNode(hasText("Chat") and hasAnyAncestor(hasTestTag("drawer_viewport")))
+    chat.assertIsDisplayed()
   }
 
   @Test @Config(qualifiers = "en-w640dp-h240dp")
@@ -798,6 +908,13 @@ class UiAuditTest {
   @Test @Config(qualifiers = "en-w320dp-h640dp")
   fun benchmarkChipsWrapDark() = benchmarkLargeFont(dark = true)
 
+  // The test library has no "at most" width assertion: compare the measured px with the limit.
+  private fun assertWidthAtMost(tag: String, limit: androidx.compose.ui.unit.Dp) {
+    val width = compose.onNodeWithTag(tag).fetchSemanticsNode().size.width
+    val max = with(compose.density) { limit.toPx() }
+    assertTrue("$tag is $width px wide, more than the $max px column", width <= max + 0.5f)
+  }
+
   // UI-23: Benchmark and Model settings keep the readable column on tablets.
   private fun tabletColumns(dark: Boolean) {
     val bench = mutableStateOf(true)
@@ -807,10 +924,10 @@ class UiAuditTest {
     }
     val window = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
     assertTrue("the tablet window ($window px) must be wider than the column", window > with(compose.density) { 720.dp.toPx() })
-    compose.onNodeWithTag(BENCH_CONTENT_TAG).assertWidthIsAtMost(720.dp)
+    assertWidthAtMost(BENCH_CONTENT_TAG, 720.dp)
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/benchmark_tablet_${suffix(dark)}.png")
     compose.runOnIdle { bench.value = false }
-    compose.onNodeWithTag(MODEL_SETTINGS_CONTENT_TAG).assertWidthIsAtMost(720.dp)
+    assertWidthAtMost(MODEL_SETTINGS_CONTENT_TAG, 720.dp)
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/model_settings_tablet_${suffix(dark)}.png")
   }
 

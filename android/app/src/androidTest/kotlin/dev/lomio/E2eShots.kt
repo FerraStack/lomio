@@ -42,35 +42,45 @@ object E2eShots {
     return ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(cmd)).use { it.readBytes() }
   }
 
-  /**
-   * Saves a screenshot as [name] and measures it from the saved file itself: the frame that is
-   * published is the frame that is judged. Returns the contrast of each navigation glyph (the
-   * three buttons, or the gesture handle) against the bar behind it, in reading order; empty when
-   * no glyph is found in [region].
-   */
-  fun captureAndMeasure(name: String, region: Rect, horizontal: Boolean): List<Double> {
-    capture(name)
-    val bytes = shellBytes("cat $DIR/$name.png")
-    val shot = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return emptyList()
-    return glyphContrasts(shot, region, horizontal)
-  }
+  /** Where the three buttons sit along a bar (fractions of its length): Back, Home and Recents each get their own part. */
+  val BUTTON_SLOTS: List<ClosedFloatingPointRange<Float>> = listOf(0.15f..0.383f, 0.383f..0.617f, 0.617f..0.85f)
+
+  /** The gesture handle is centred on the bar. */
+  val HANDLE_SLOT: List<ClosedFloatingPointRange<Float>> = listOf(0.3f..0.7f)
 
   /**
-   * The glyphs of a bar are the runs, along its long axis, of lines that hold pixels differing from
-   * the bar's most common colour; each run is measured on its own (contrast of its furthest
-   * colour against that background), so one readable glyph cannot hide an unreadable one.
-   * [horizontal] is true for a bottom bar (glyphs side by side), false for a side bar.
+   * Saves a screenshot as [name] and measures it from the saved file itself: the frame that is
+   * published is the frame that is judged. Returns, for each of [slots], the contrast of the glyph
+   * found in that part of the navigation bar against the bar behind it (1.0 when there is none).
    */
-  fun glyphContrasts(shot: Bitmap, region: Rect, horizontal: Boolean): List<Double> {
+  fun captureAndMeasure(name: String, region: Rect, horizontal: Boolean, slots: List<ClosedFloatingPointRange<Float>>): List<Double> {
+    capture(name)
+    val bytes = shellBytes("cat $DIR/$name.png")
+    val shot = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return slots.map { 1.0 }
+    return slotContrasts(shot, region, horizontal, slots)
+  }
+
+  /** Fewer ink pixels than this, or a mark thinner than [MIN_EXTENT] pixels, is not a glyph. */
+  private const val MIN_INK = 60
+  private const val MIN_EXTENT = 6
+
+  /**
+   * One glyph per slot, each judged on its own: a slot that holds no compact mark of real size
+   * (an invisible button) scores 1.0, and an unrelated mark elsewhere on the bar cannot stand in for
+   * it. A glyph's contrast is that of its 90th-percentile ink pixel against the bar's most common
+   * colour, so a single stray pixel does not make an unreadable glyph pass.
+   * [horizontal] is true for a bottom bar (parts side by side), false for a side bar.
+   */
+  fun slotContrasts(shot: Bitmap, region: Rect, horizontal: Boolean, slots: List<ClosedFloatingPointRange<Float>>): List<Double> {
     val r = Rect(region)
-    if (!r.intersect(0, 0, shot.width, shot.height) || r.isEmpty) return emptyList()
+    if (!r.intersect(0, 0, shot.width, shot.height) || r.isEmpty) return slots.map { 1.0 }
     val w = r.width()
     val h = r.height()
     val pixels = IntArray(w * h)
     shot.getPixels(pixels, 0, w, r.left, r.top, w, h)
     val counts = HashMap<Int, Int>()
     for (p in pixels) counts.merge(p or (0xFF shl 24), 1) { a, b -> a + b }
-    val background = counts.maxByOrNull { it.value }?.key ?: return emptyList()
+    val background = counts.maxByOrNull { it.value }?.key ?: return slots.map { 1.0 }
     fun ink(p: Int): Boolean {
       val q = p or (0xFF shl 24)
       return abs(Color.red(q) - Color.red(background)) + abs(Color.green(q) - Color.green(background)) +
@@ -79,27 +89,25 @@ object E2eShots {
     val lines = if (horizontal) w else h
     val across = if (horizontal) h else w
     fun at(line: Int, i: Int) = if (horizontal) pixels[i * w + line] else pixels[line * w + i]
-    val hasInk = BooleanArray(lines) { line -> (0 until across).count { ink(at(line, it)) } >= 2 }
-    val runs = ArrayList<IntRange>()
-    var start = -1
-    var lastInk = -1
-    for (line in 0 until lines) {
-      if (!hasInk[line]) continue
-      if (start >= 0 && line - lastInk > 12) {
-        runs += start..lastInk
-        start = -1
-      }
-      if (start < 0) start = line
-      lastInk = line
-    }
-    if (start >= 0) runs += start..lastInk
-    return runs.map { run ->
-      var best = 1.0
-      for (line in run) for (i in 0 until across) {
+    return slots.map { slot ->
+      val from = (slot.start * lines).toInt().coerceIn(0, lines)
+      val to = (slot.endInclusive * lines).toInt().coerceIn(from, lines)
+      val contrasts = ArrayList<Double>()
+      var minLine = Int.MAX_VALUE
+      var maxLine = -1
+      var minAcross = Int.MAX_VALUE
+      var maxAcross = -1
+      for (line in from until to) for (i in 0 until across) {
         val p = at(line, i)
-        if (ink(p)) best = maxOf(best, ColorUtils.calculateContrast(p or (0xFF shl 24), background))
+        if (!ink(p)) continue
+        contrasts += ColorUtils.calculateContrast(p or (0xFF shl 24), background)
+        minLine = minOf(minLine, line)
+        maxLine = maxOf(maxLine, line)
+        minAcross = minOf(minAcross, i)
+        maxAcross = maxOf(maxAcross, i)
       }
-      best
+      val compact = maxLine - minLine + 1 >= MIN_EXTENT && maxAcross - minAcross + 1 >= MIN_EXTENT
+      if (contrasts.size < MIN_INK || !compact) 1.0 else contrasts.sorted()[(contrasts.size * 9) / 10]
     }
   }
 }

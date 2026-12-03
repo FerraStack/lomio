@@ -175,13 +175,14 @@ class ChatActions(
   val onSummarize: () -> Unit = {},
   val onCopy: (String) -> Unit = {},
   val onShare: (String) -> Unit = {},
-  val onDeleteMessage: (messageId: String) -> Unit = {},
+  /** Both writes below carry the chat the dialog was opened in; the receiver drops them if another chat is open now. */
+  val onDeleteMessage: (conversationId: String, messageId: String) -> Unit = { _, _ -> },
   /** Show the previous (-1) or next (+1) version of a message. */
   val onStepVersion: (messageId: String, step: Int) -> Unit = { _, _ -> },
   val onEdit: (messageId: String, text: String) -> Unit = { _, _ -> },
   val onToggleThinking: () -> Unit = {},
-  val onRename: (String) -> Unit = {},
-  val onSetSystemPrompt: (String) -> Unit = {},
+  val onRename: (conversationId: String, title: String) -> Unit = { _, _ -> },
+  val onSetSystemPrompt: (conversationId: String, prompt: String) -> Unit = { _, _ -> },
   val onSetGeneration: (GenerationSettings) -> Unit = {},
   val onSaveGenerationAsModelDefault: () -> Unit = {},
   val onOpenModelSettings: () -> Unit = {},
@@ -418,7 +419,14 @@ fun ChatScreen(
         )
       },
       confirmButton = {
-        TextButton(onClick = { deletingRaw = null; actions.onDeleteMessage(m.id) }) {
+        TextButton(
+          onClick = {
+            // The chat the dialog was opened in, not the one on screen at the moment of the tap.
+            val origin = deletingRaw?.first
+            deletingRaw = null
+            origin?.let { actions.onDeleteMessage(it, m.id) }
+          }
+        ) {
           Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
         }
       },
@@ -484,8 +492,9 @@ fun ChatScreen(
       )
     "rename" ->
       TextInputDialog(stringResource(R.string.chat_rename_title), chatTitle(state.title), singleLine = true, onDismiss = { dialogRaw = null }) {
-        actions.onRename(it)
+        val origin = dialogRaw?.first
         dialogRaw = null
+        origin?.let { id -> actions.onRename(id, it) }
       }
     "system" ->
       TextInputDialog(
@@ -495,8 +504,9 @@ fun ChatScreen(
         hint = stringResource(R.string.chat_system_prompt_hint),
         onDismiss = { dialogRaw = null },
       ) {
-        actions.onSetSystemPrompt(it)
+        val origin = dialogRaw?.first
         dialogRaw = null
+        origin?.let { id -> actions.onSetSystemPrompt(id, it) }
       }
   }
 }

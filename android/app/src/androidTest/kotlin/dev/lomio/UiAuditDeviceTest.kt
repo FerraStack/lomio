@@ -7,10 +7,20 @@ import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -18,6 +28,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
@@ -42,6 +53,11 @@ import dev.lomio.data.db.MessageStatus
 import dev.lomio.data.db.ModelEntity
 import dev.lomio.data.db.ModelSource
 import dev.lomio.data.db.ModelState
+import dev.lomio.data.hf.HfModel
+import dev.lomio.ui.ROUTE_VIEWPORT_TAG
+import dev.lomio.ui.models.HfActions
+import dev.lomio.ui.models.HfSearchScreen
+import dev.lomio.ui.models.HfUiState
 import dev.lomio.data.settings.ThemeMode
 import dev.lomio.domain.UiMessage
 import dev.lomio.launch.LaunchIntents
@@ -96,6 +112,56 @@ class UiAuditDeviceTest {
       compose.onNodeWithText("Delete chat?").assertDoesNotExist()
       val existing = runBlocking { c.chats.observeHistory("").first().map { it.id } }
       assertTrue(a.id in existing && b.id in existing)
+    } finally {
+      runBlocking {
+        c.chats.delete(a.id)
+        c.chats.delete(b.id)
+        c.settings.update { it.copy(onboardingDone = previous.onboardingDone) }
+      }
+    }
+  }
+
+  /**
+   * Rename and System prompt are opened in chat A with a draft typed; a launcher shortcut then
+   * opens chat B in the same activity. Neither dialog may survive into B, and the stored title and
+   * system prompt of both chats stay as they were (the stale-Save write itself is covered by
+   * ChatEditsTest).
+   */
+  @Test
+  fun renameAndSystemPromptDraftsNeverReachTheChatAShortcutOpens() {
+    val c = app.container
+    val previous = runBlocking { c.settings.current() }
+    val (a, b) = runBlocking {
+      c.settings.update { it.copy(onboardingDone = true) }
+      c.chats.create(modelId = null, title = "Orchard plan A").also {
+        c.chats.addMessage(it.id, MessageRole.USER, "Plant pears by the gate.")
+        c.chats.setSystemPrompt(it.id, "Answer as a gardener")
+      } to c.chats.create(modelId = null, title = "Orchard plan B").also {
+        c.chats.addMessage(it.id, MessageRole.USER, "Plant plums by the fence.")
+        c.chats.setSystemPrompt(it.id, "Answer as a guide")
+      }
+    }
+    try {
+      for ((menuItem, dialogTitle) in listOf("Rename" to "Rename chat", "System prompt" to "System prompt (this chat)")) {
+        openChat(a.id)
+        waitForText("Plant pears by the gate.")
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText(menuItem, substring = true).performClick()
+        compose.onNodeWithText(dialogTitle).assertIsDisplayed()
+        compose.onNode(hasSetTextAction() and hasAnyAncestor(isDialog())).performTextReplacement("Hijacked by the draft")
+        val activity = compose.activity
+        openChat(b.id)
+        waitForText("Plant plums by the fence.")
+        assertTrue(activity === compose.activity)
+        compose.waitForIdle()
+        compose.onNodeWithText(dialogTitle).assertDoesNotExist()
+        compose.onNodeWithText("Save").assertDoesNotExist()
+        val stored = runBlocking { c.chats.conversation(a.id) to c.chats.conversation(b.id) }
+        assertEquals("Orchard plan A", stored.first?.title)
+        assertEquals("Answer as a gardener", stored.first?.systemPrompt)
+        assertEquals("Orchard plan B", stored.second?.title)
+        assertEquals("Answer as a guide", stored.second?.systemPrompt)
+      }
     } finally {
       runBlocking {
         c.chats.delete(a.id)
@@ -212,11 +278,14 @@ class UiAuditDeviceTest {
   /**
    * UI-02 on the real route: the four non-chat text-entry screens (message Search, Hugging Face
    * search, Settings, Model settings) are opened in MainActivity, so the production `imePadding()`
-   * in LomioRoot is what keeps them clear of the real keyboard. A field is focused, the keyboard
-   * is shown, and the field must sit whole above it; the frame is saved for both themes.
+   * in LomioRoot is what keeps them clear of the real keyboard. For each screen, in both themes and
+   * in portrait and in a short landscape viewport, a field is focused and the keyboard shown; then,
+   * on the full (unclipped) bounds, the field, the screen's viewport and the last item of the
+   * scroll range (what the user must still reach) have to sit above the keyboard. The check itself
+   * is proven to fail on a layout without the padding by [theKeyboardCheckFailsWithoutImePadding].
    */
   @Test
-  fun everyNonChatTextEntryScreenKeepsItsFieldAboveTheRealKeyboard() {
+  fun everyNonChatTextEntryScreenKeepsItsFieldAndItsLastItemAboveTheRealKeyboard() {
     val c = app.container
     val previous = runBlocking { c.settings.current() }
     val chat = runBlocking {
@@ -226,32 +295,38 @@ class UiAuditDeviceTest {
     }
     withDeviceControls {
       try {
-        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
-        for (dark in listOf(false, true)) {
-          val suffix = if (dark) "dark" else "light"
-          runBlocking { c.settings.update { it.copy(theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT) } }
+        for ((orientation, expected, shape) in
+          listOf(
+            Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT, "portrait"),
+            Triple(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE, "short"),
+          )) {
+          rotate(orientation, expected)
+          for (dark in listOf(false, true)) {
+            val suffix = "${shape}_${if (dark) "dark" else "light"}"
+            runBlocking { c.settings.update { it.copy(theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT) } }
 
-          // Hugging Face search (Models -> search icon).
-          showChatScreen(chat.id)
-          openDrawerDestination("Models")
-          compose.onNodeWithContentDescription("Search Hugging Face").performClick()
-          focusAndAssertAboveKeyboard("hf_search", suffix, scroll = false) { it.onFirst() }
-          // Model settings (Models -> tune button of the model card).
-          showChatScreen(chat.id)
-          openDrawerDestination("Models")
-          compose.onNodeWithContentDescription("Settings for ${auditModel.displayName}").performClick()
-          focusAndAssertAboveKeyboard("model_settings", suffix, scroll = true) { it.onLast() }
-          // Settings.
-          showChatScreen(chat.id)
-          openDrawerDestination("Settings")
-          waitForText("Show generation stats")
-          focusAndAssertAboveKeyboard("settings", suffix, scroll = true) { it.onLast() }
-          // Message search, reached through the drawer's search field.
-          showChatScreen(chat.id)
-          openDrawerDestination(null)
-          compose.onNodeWithTag("drawer_search_input").performTextReplacement("Keyboard")
-          compose.onNodeWithText("Search messages for", substring = true).performClick()
-          focusAndAssertAboveKeyboard("search", suffix, scroll = false) { it.onFirst() }
+            // Hugging Face search (Models -> search icon).
+            showChatScreen(chat.id)
+            openDrawerDestination("Models")
+            compose.onNodeWithContentDescription("Search Hugging Face").performClick()
+            focusAndAssertClearOfKeyboard("hf_search", suffix, scroll = false) { it.onFirst() }
+            // Model settings (Models -> tune button of the model card).
+            showChatScreen(chat.id)
+            openDrawerDestination("Models")
+            compose.onNodeWithContentDescription("Settings for ${auditModel.displayName}").performClick()
+            focusAndAssertClearOfKeyboard("model_settings", suffix, scroll = true) { it.onLast() }
+            // Settings.
+            showChatScreen(chat.id)
+            openDrawerDestination("Settings")
+            waitForText("Show generation stats")
+            focusAndAssertClearOfKeyboard("settings", suffix, scroll = true) { it.onLast() }
+            // Message search, reached through the drawer's search field.
+            showChatScreen(chat.id)
+            openDrawerDestination(null)
+            compose.onNodeWithTag("drawer_search_input").performTextReplacement("Keyboard")
+            compose.onNodeWithText("Search messages for", substring = true).performClick()
+            focusAndAssertClearOfKeyboard("search", suffix, scroll = false) { it.onFirst() }
+          }
         }
       } finally {
         showChatScreen(chat.id)
@@ -260,6 +335,45 @@ class UiAuditDeviceTest {
           c.db.models().delete(auditModel.id)
           c.settings.update { it.copy(theme = previous.theme, dynamicColor = previous.dynamicColor, onboardingDone = previous.onboardingDone) }
         }
+      }
+    }
+  }
+
+  /**
+   * The keyboard check must be able to fail: the same production search screen, with a long result
+   * list, hosted exactly as LomioRoot hosts it but without the keyboard padding, has to be reported
+   * (its last result ends under the keyboard); with the padding it has to pass. Both themes.
+   */
+  @Test
+  fun theKeyboardCheckFailsWithoutImePadding() = withDeviceControls {
+    rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+    val hits = (1..40).map { HfModel("org/control-model-$it-GGUF", "org", 1_000L * it, it.toLong(), null, false) }
+    for (dark in listOf(false, true)) {
+      val suffix = if (dark) "dark" else "light"
+      for (padded in listOf(false, true)) {
+        val activity = compose.activity
+        compose.runOnIdle {
+          activity.setContent {
+            LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) {
+              val background = MaterialTheme.colorScheme.background.toArgb()
+              SideEffect { activity.window.setBackgroundDrawable(ColorDrawable(background)) }
+              // The structure of LomioRoot: the keyboard padding, then the screen's own area.
+              Box(Modifier.fillMaxSize().then(if (padded) Modifier.imePadding() else Modifier)) {
+                Box(Modifier.fillMaxSize().testTag(ROUTE_VIEWPORT_TAG)) {
+                  HfSearchScreen(HfUiState(results = hits), HfActions())
+                }
+              }
+            }
+          }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasSetTextAction()).performClick()
+        awaitIme(true)
+        val problems = keyboardProblems(compose.onNode(hasSetTextAction()))
+        capture("e2e_audit_ime_control_${if (padded) "padded" else "unpadded"}_$suffix", enforceContrast = false)
+        if (padded) assertTrue("the padded control must pass the check: $problems", problems.isEmpty())
+        else assertTrue("the check did not notice a screen without imePadding", problems.isNotEmpty())
+        dismissIme()
       }
     }
   }
@@ -299,7 +413,7 @@ class UiAuditDeviceTest {
     }
   }
 
-  private fun focusAndAssertAboveKeyboard(
+  private fun focusAndAssertClearOfKeyboard(
     screen: String,
     suffix: String,
     scroll: Boolean,
@@ -312,19 +426,62 @@ class UiAuditDeviceTest {
     field.performClick()
     awaitIme(true)
     if (scroll) field.performScrollTo()
-    val height = compose.runOnIdle { compose.activity.window.decorView.height }
-    val reached =
-      runCatching {
-        compose.waitUntil(5_000) {
-          val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
-          val b = field.fetchSemanticsNode().boundsInRoot
-          ime > 0 && b.top >= 0f && b.bottom <= height - ime + 1f
-        }
-      }.isSuccess
-    val b = field.fetchSemanticsNode().boundsInRoot
-    val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
+    // The layout settles a moment after the keyboard reports itself shown.
+    runCatching { compose.waitUntil(5_000) { keyboardProblems(field, lastItem = false).isEmpty() } }
+    val problems = keyboardProblems(field)
     capture("e2e_audit_${screen}_ime_$suffix", enforceContrast = false)
-    assertTrue("$screen: the focused field $b is under the keyboard (window height $height, keyboard $ime)", reached)
+    assertTrue("$screen ($suffix): $problems", problems.isEmpty())
+  }
+
+  /**
+   * What is wrong with the layout while the keyboard is up, measured on full (unclipped) bounds:
+   * the focused field, the screen's viewport and, at the end of the scroll range, the last item
+   * must each be whole (not truncated or empty) and end above the keyboard. Empty when all hold.
+   */
+  private fun keyboardProblems(field: SemanticsNodeInteraction, lastItem: Boolean = true): List<String> {
+    val height = compose.runOnIdle { compose.activity.window.decorView.height }
+    val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
+    if (ime <= 0) return listOf("no keyboard is shown")
+    val problems = mutableListOf<String>()
+    fun check(what: String, node: SemanticsNodeInteraction) {
+      val n = node.fetchSemanticsNode()
+      val top = n.positionInRoot.y
+      val bottom = top + n.size.height
+      val seen = n.boundsInRoot
+      if (n.size.width <= 0 || n.size.height <= 0) {
+        problems += "$what has no size"
+        return
+      }
+      if (abs(seen.top - top) > 1f || abs(seen.bottom - bottom) > 1f) {
+        problems += "$what is cut: full $top..$bottom, visible ${seen.top}..${seen.bottom}"
+      }
+      if (top < -1f || bottom > height - ime + 1f) problems += "$what ($top..$bottom) is not above the keyboard, which starts at ${height - ime}"
+    }
+    check("the focused field", field)
+    check("the screen's viewport", compose.onNodeWithTag(ROUTE_VIEWPORT_TAG))
+    if (lastItem) {
+      val lists = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(hasTestTag(ROUTE_VIEWPORT_TAG)))
+      if (lists.fetchSemanticsNodes().isNotEmpty()) {
+        val list = lists.onFirst()
+        scrollToEnd(list)
+        if (list.onChildren().fetchSemanticsNodes().isNotEmpty()) check("the last item of the scroll range", list.onChildren().onLast())
+      }
+    }
+    return problems
+  }
+
+  /** Swipes a vertical list up until its last child stops moving. */
+  private fun scrollToEnd(list: SemanticsNodeInteraction) {
+    var previous = Float.NaN
+    repeat(15) {
+      val children = list.onChildren()
+      if (children.fetchSemanticsNodes().isEmpty()) return
+      val top = children.onLast().fetchSemanticsNode().positionInRoot.y
+      if (top == previous) return
+      previous = top
+      list.performTouchInput { swipeUp() }
+      compose.waitForIdle()
+    }
   }
 
   /** The app theme [dark]; the system theme is set to the opposite. */
@@ -456,27 +613,31 @@ class UiAuditDeviceTest {
   }
 
   /**
-   * Saves the frame and measures each navigation glyph on that saved file. The system repaints the
-   * glyphs a moment after the appearance flags change, so with [enforceContrast] it re-captures
-   * until every glyph (three buttons, or the gesture handle) has 3:1 against its bar, then fails
-   * with the per-glyph values. Without it (keyboard open) the ratios are only logged.
+   * Saves the frame and measures each navigation glyph on that saved file, each in its own part of
+   * the bar: Back, Home and Recents separately (3-button), or the handle in the middle (gesture).
+   * A button that is missing or invisible scores 1:1, whatever else is drawn on the bar. The system
+   * repaints the glyphs a moment after the appearance flags change, so with [enforceContrast] it
+   * re-captures until every glyph has 3:1 against its bar, then fails with the per-glyph values.
+   * Without it (keyboard open) the ratios are only logged.
    */
   private fun capture(name: String, enforceContrast: Boolean = true) {
     val region = navigationRegion()
     val horizontal = insets().getInsets(WindowInsetsCompat.Type.navigationBars()).bottom > 0
     val tappable = insets().getInsets(WindowInsetsCompat.Type.tappableElement())
-    val expected = if (tappable.left + tappable.right + tappable.bottom > 0) 3 else 1
+    val buttons = tappable.left + tappable.right + tappable.bottom > 0
+    val expected = if (buttons) 3 else 1
+    val slots = if (buttons) E2eShots.BUTTON_SLOTS else E2eShots.HANDLE_SLOT
     var glyphs = emptyList<Double>()
-    fun ok() = glyphs.size >= expected && glyphs.all { it >= 3.0 }
+    fun ok() = glyphs.size == expected && glyphs.all { it >= 3.0 }
     if (enforceContrast) {
       runCatching {
         compose.waitUntil(15_000) {
-          glyphs = E2eShots.captureAndMeasure(name, region, horizontal)
+          glyphs = E2eShots.captureAndMeasure(name, region, horizontal, slots)
           ok()
         }
       }
     } else {
-      glyphs = E2eShots.captureAndMeasure(name, region, horizontal)
+      glyphs = E2eShots.captureAndMeasure(name, region, horizontal, slots)
     }
     val report = glyphs.joinToString { "%.2f".format(it) }
     Log.i("UiAuditDevice", "$name: navigation glyph contrast [$report] (expected $expected glyphs) in $region")

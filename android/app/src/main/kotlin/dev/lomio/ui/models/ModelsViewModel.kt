@@ -10,7 +10,6 @@ import dev.lomio.data.db.ModelSource
 import dev.lomio.data.db.downloadBytes
 import dev.lomio.data.db.hasVision
 import dev.lomio.data.hf.HfFile
-import dev.lomio.data.hf.HfSort
 import dev.lomio.data.hf.Projectors
 import dev.lomio.data.hf.Shards
 import dev.lomio.domain.MemoryFit
@@ -156,7 +155,8 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
 
   // --- Hugging Face search ---
 
-  private val browser =
+  /** Driven through [dev.lomio.ui.HfRoute], which also keeps the route's saved state. */
+  val browser =
     HfBrowser(
       scope = viewModelScope,
       fetchSearch = { query, sort -> c.hfClient.search(query, sort) },
@@ -181,21 +181,6 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
       searchFailed = { c.text.getString(R.string.hf_search_failed) },
       listFailed = { c.text.getString(R.string.hf_list_failed) },
     )
-  val hf: StateFlow<HfUiState> = browser.state
-
-  fun startSearch() = browser.startSearch()
-
-  fun restoreSearch(query: String, sort: HfSort) = browser.restoreSearch(query, sort)
-
-  fun setQuery(q: String) = browser.setQuery(q)
-
-  fun setSort(sort: HfSort) = browser.setSort(sort)
-
-  fun openRepo(repo: String) = browser.openRepo(repo)
-
-  /** Back inside the HF screen: repo → search. Returns false when the screen should close. */
-  fun hfBack(): Boolean = browser.back()
-
   fun downloadRecommended(r: RecommendedModel) = download(r.toHfFile())
 
   fun download(file: HfFile) =
