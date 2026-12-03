@@ -1,24 +1,42 @@
 package dev.lomio
 
+import android.app.Activity
+import android.app.Application
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.text.TextRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -30,7 +48,8 @@ import org.junit.runner.RunWith
  * (and `adb`) fire them: `am start -a android.intent.action.SEND ...` and the text-selection
  * menu's PROCESS_TEXT. The text must land as a draft in a new chat, with the chips above it, and
  * nothing may be sent or stored as a chat until the user presses Send. Hostile intents (sent
- * straight at the activity, bypassing the manifest filters) must change nothing.
+ * straight at the activity, bypassing the manifest filters) must change nothing. The draft must
+ * survive first-run onboarding, a rotation and the system recreating the app from its saved state.
  */
 @RunWith(AndroidJUnit4::class)
 class ShareInEndToEndTest {
@@ -40,24 +59,43 @@ class ShareInEndToEndTest {
   private val app
     get() = instrumentation.targetContext.applicationContext as LomioApp
 
+  private class Shell(val output: String, val exit: Int)
+
   /**
-   * Runs [script] in a shell, like `adb shell` does. (`executeShellCommand(String)` splits on
-   * whitespace and ignores quotes, so a multi-word extra would arrive in pieces.) `am` reports
-   * a refused or unresolvable start as "Error:"; that fails the test rather than pass by doing nothing.
+   * Runs [script] in a shell, like `adb shell` does, and returns everything it printed (stdout and
+   * stderr together) with its exit status. (`executeShellCommand(String)` splits on whitespace and
+   * ignores quotes, so a multi-word extra would arrive in pieces.)
    */
-  private fun sh(script: String): String {
+  private fun shell(script: String): Shell {
     val (stdout, stdin) = instrumentation.uiAutomation.executeShellCommandRw("sh")
-    ParcelFileDescriptor.AutoCloseOutputStream(stdin).use { it.write("$script\n".toByteArray()) }
+    ParcelFileDescriptor.AutoCloseOutputStream(stdin).use { it.write("($script) 2>&1\necho EXIT=$?\n".toByteArray()) }
     val out = ParcelFileDescriptor.AutoCloseInputStream(stdout).use { it.readBytes().decodeToString() }
-    assertTrue("am failed: $out", !out.contains("Error") && !out.contains("Exception"))
-    return out
+    val exit = Regex("EXIT=(\\d+)").findAll(out).lastOrNull()?.groupValues?.get(1)?.toInt()
+    assertTrue("the shell never reported an exit status: $out", exit != null)
+    return Shell(out, exit!!)
+  }
+
+  /**
+   * `am start -W [args]`, which must have delivered the intent: exit status 0, no error on either
+   * stream, and the activity manager's own "Status: ok". A refused or unresolvable start fails
+   * here, so a test can never pass by sending nothing.
+   */
+  private fun start(args: String): String {
+    val r = shell("am start -W $args")
+    assertEquals("am start failed (exit ${r.exit}): ${r.output}", 0, r.exit)
+    assertFalse("am start reported an error: ${r.output}", r.output.contains("Error") || r.output.contains("Exception"))
+    assertTrue("am start did not deliver the intent: ${r.output}", r.output.contains("Status: ok"))
+    return r.output
   }
 
   private var chatsBefore = 0
+  private var previousOnboardingDone = true
+  private val unloadedModels = mutableListOf<String>()
 
   @Before
   fun noFirstRunScreens() {
     runBlocking {
+      previousOnboardingDone = app.container.settings.settings.first().onboardingDone
       // With no model, first-run screens would cover the chat.
       app.container.settings.update { it.copy(onboardingDone = true) }
       chatsBefore = app.container.chats.observeHistory("").first().size
@@ -65,16 +103,34 @@ class ShareInEndToEndTest {
     compose.waitForIdle()
   }
 
+  @After
+  fun restoreSettings() {
+    runBlocking { app.container.settings.update { it.copy(onboardingDone = previousOnboardingDone) } }
+  }
+
   private fun draftShown(text: String, substring: Boolean = false) =
     compose.onAllNodes(hasSetTextAction() and hasText(text, substring = substring)).fetchSemanticsNodes().isNotEmpty()
 
+  private fun draftText(): String =
+    compose.onNode(hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
   private fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+  private fun attachedImages() = compose.onAllNodesWithContentDescription("Attached image 1").fetchSemanticsNodes().size
 
   private fun noChatWasCreated() = assertEquals(chatsBefore, runBlocking { app.container.chats.observeHistory("").first().size })
 
+  private fun storedImages() = File(app.filesDir, "attachments").walkTopDown().filter { it.isFile }.count()
+
+  @Test
+  fun aFailedStartFailsTheTest() {
+    // The helper itself: an activity that doesn't exist must not look like a delivered share.
+    assertThrows(AssertionError::class.java) { start("-n dev.lomio/.NoSuchActivity -a android.intent.action.SEND") }
+  }
+
   @Test
   fun sharedTextLandsAsADraftWithChips() {
-    sh("am start -W -a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$LINK_TEXT'")
+    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$LINK_TEXT'")
     compose.waitUntil(15_000) { draftShown(LINK_TEXT) }
     compose.waitUntil(5_000) { shown("Summarize") && shown("Translate") && shown("Explain") }
     Thread.sleep(500)
@@ -88,7 +144,7 @@ class ShareInEndToEndTest {
 
   @Test
   fun selectedTextFromAskLomioLandsAsADraft() {
-    sh("am start -W -a android.intent.action.PROCESS_TEXT -t text/plain -p dev.lomio --es android.intent.extra.PROCESS_TEXT '$SELECTION'")
+    start("-a android.intent.action.PROCESS_TEXT -t text/plain -p dev.lomio --es android.intent.extra.PROCESS_TEXT '$SELECTION'")
     compose.waitUntil(15_000) { draftShown(SELECTION) }
     compose.waitUntil(5_000) { shown("Explain") }
     Thread.sleep(500)
@@ -97,54 +153,253 @@ class ShareInEndToEndTest {
   }
 
   @Test
-  fun oversizedTextIsCutWithAVisibleNote() {
+  fun oversizedTextIsCutWithAStatusOnTheFirstScreen() {
     val big = "lorem ipsum ".repeat(600) // 7,199 characters once trimmed
-    sh("am start -W -a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$big'")
-    compose.waitUntil(15_000) { draftShown("[Shortened: showing the first ", substring = true) }
-    assertTrue(draftShown("of 7199 characters.]", substring = true))
-    // The text itself is cut: it is far shorter than what was sent.
-    assertTrue(!draftShown("lorem ipsum ".repeat(590), substring = true))
+    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$big'")
+    compose.waitUntil(15_000) { draftShown("lorem ipsum", substring = true) }
+    // The status is a line of its own above the draft, on the first screen: displayed, not just present.
+    compose.waitUntil(5_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag("share_truncated")).fetchSemanticsNodes().isNotEmpty() }
+    val status = compose.onNodeWithTag("share_truncated")
+    status.assertIsDisplayed()
+    val window = compose.onRoot().fetchSemanticsNode().boundsInRoot
+    val at = status.fetchSemanticsNode().boundsInRoot
+    assertTrue("the status ($at) is outside the window ($window)", at.top >= window.top && at.bottom <= window.bottom && at.left >= window.left && at.right <= window.right)
+    assertTrue("the status ($at) sits below the message field", at.bottom <= compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot.top)
+    // The text itself is cut and carries no marker.
+    val text = draftText()
+    assertTrue("the draft is far shorter than what was sent: ${text.length}", text.length < 6_100)
+    assertFalse(text.contains("Shortened"))
+    Thread.sleep(500)
+    E2eShots.capture("e2e_share_4_cut_status")
     noChatWasCreated()
   }
 
   @Test
   fun intentsThatBypassTheFiltersChangeNothing() {
+    // A draft that hostile intents must not replace.
+    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$BASELINE'")
+    compose.waitUntil(15_000) { draftShown(BASELINE) }
+    val imagesBefore = storedImages()
+
     // Straight at the activity, so the manifest's filters can't help: the parser alone refuses them.
-    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t application/pdf --es android.intent.extra.TEXT 'wrong type'")
-    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file:///data/local/tmp/e2e-model.gguf")
-    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM http://example.org/a.png")
-    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.SEND -t text/plain --ei android.intent.extra.TEXT 42")
-    sh("am start -W -n dev.lomio/.MainActivity -a android.intent.action.PROCESS_TEXT")
-    Thread.sleep(2_000)
-    compose.waitForIdle()
-    assertTrue(!draftShown("wrong type"))
-    assertTrue(!shown("Summarize"))
-    assertEquals(0, compose.onAllNodesWithContentDescription("Attached image 1").fetchSemanticsNodes().size)
+    // Each start is checked to have been delivered (exit status, "Status: ok"), and after each one the
+    // draft is still the baseline.
+    val hostile =
+      listOf(
+        "-a android.intent.action.SEND -t application/pdf --es android.intent.extra.TEXT 'wrong type'",
+        "-a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file:///data/local/tmp/e2e-model.gguf",
+        "-a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM http://example.org/a.png",
+        "-a android.intent.action.SEND -t text/plain --ei android.intent.extra.TEXT 42",
+        "-a android.intent.action.PROCESS_TEXT",
+      )
+    var leaked = false
+    for (args in hostile) {
+      start("-n dev.lomio/.MainActivity $args")
+      compose.waitForIdle()
+      leaked = leaked || draftShown("wrong type") || attachedImages() > 0
+      assertTrue("a hostile intent replaced the draft: $args", draftShown(BASELINE))
+    }
+
+    // The observable end: intents reach the activity in the order they were sent, so once a valid
+    // share that came after them is on screen, every hostile one has been handled. (The wait polls
+    // for anything the hostile ones may have shown on the way.)
+    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$CANARY'")
+    compose.waitUntil(15_000) {
+      leaked = leaked || draftShown("wrong type") || attachedImages() > 0
+      draftShown(CANARY)
+    }
+    assertFalse("a hostile intent showed its content", leaked)
+    assertEquals("a hostile intent copied an image", imagesBefore, storedImages())
+    assertEquals(0, attachedImages())
     noChatWasCreated()
   }
 
   @Test
   fun aSharedImageIsAttachedAndAFakeOneIsRefused() {
     val resolver = instrumentation.targetContext.contentResolver
-    val image = insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "lomio-share-test.png", "image/png") { out ->
-      val bmp = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(200, 90, 40)) }
-      bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-    }
+    val image = pngImage("lomio-share-test.png", 64, 48)
     // Declared as an image, but the provider says it's text.
     val fake = insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "lomio-share-test.txt", "text/plain") { it.write("not an image".toByteArray()) }
     try {
       share(image)
-      compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Attached image 1").fetchSemanticsNodes().isNotEmpty() }
+      compose.waitUntil(15_000) { attachedImages() > 0 }
       compose.waitUntil(5_000) { shown("Summarize") }
       Thread.sleep(500)
       E2eShots.capture("e2e_share_3_image")
 
       share(fake)
       compose.waitUntil(15_000) { shown("That file isn't an image, so it wasn't attached") }
+      // The refusal is on screen right now: this is the frame of it.
+      E2eShots.capture("e2e_share_5_image_rejected")
+      assertEquals("the refused file must not leave an attachment", 0, attachedImages())
       noChatWasCreated()
     } finally {
       resolver.delete(image, null, null)
       resolver.delete(fake, null, null)
+    }
+  }
+
+  @Test
+  fun anImageWithTooManyPixelsIsRefusedAndLeavesNoCopy() {
+    val resolver = instrumentation.targetContext.contentResolver
+    // A tiny file with a huge header: 16,385 x 1 pixels, over the side limit.
+    val wide = pngImage("lomio-share-wide.png", 16_385, 1)
+    val before = storedImages()
+    try {
+      share(wide)
+      compose.waitUntil(15_000) { shown("The resolution of that image is too high to attach") }
+      assertEquals(0, attachedImages())
+      assertEquals("no stored image, thumbnail or partial copy", before, storedImages())
+      assertEquals("no temporary import file is left", emptyList<String>(), File(app.filesDir, "attachments").listFiles().orEmpty().map { it.name }.filter { it.startsWith("import-") })
+      noChatWasCreated()
+    } finally {
+      resolver.delete(wide, null, null)
+    }
+  }
+
+  // ---- First run: the share outlives onboarding ----
+
+  private fun withoutModels() {
+    runBlocking {
+      app.container.modelManager.unload()
+      for (m in app.container.models.observeModels().first()) app.container.models.delete(m.id)
+    }
+  }
+
+  @Test
+  fun aShareThatOpenedTheAppBeforeOnboardingIsStillThereOnceAfterSkipping() {
+    withoutModels()
+    runBlocking { app.container.settings.update { it.copy(onboardingDone = false) } }
+    compose.waitUntil(15_000) { shown("Get started") }
+
+    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$LINK_TEXT'")
+    // Still on the welcome screen: nothing of the share is shown, and nothing was lost.
+    compose.waitForIdle()
+    assertTrue(shown("Get started"))
+    compose.onNodeWithText("Get started").performClick()
+    compose.waitUntil(15_000) { shown("Skip for now") }
+    compose.onNodeWithText("Skip for now").performClick()
+
+    // The chat opens on the original share: exactly once, unsent, Send off without a model.
+    compose.waitUntil(15_000) { draftShown(LINK_TEXT) }
+    assertEquals(LINK_TEXT, draftText())
+    compose.waitUntil(5_000) { shown("Summarize") && shown("Translate") && shown("Explain") }
+    compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+    assertTrue(shown("What you shared is saved as a draft. Choose a model to send it."))
+    Thread.sleep(500)
+    E2eShots.capture("e2e_share_6_after_onboarding")
+    noChatWasCreated()
+  }
+
+  // ---- Recreation: rotation, and the system recreating the app from its saved state ----
+
+  /** What a process death does to the view models: gone, after the activity state was saved. */
+  private val killViewModels =
+    object : Application.ActivityLifecycleCallbacks {
+      @Volatile var armed = false
+
+      override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
+        if (armed) (activity as ComponentActivity).viewModelStore.clear()
+      }
+
+      override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+      override fun onActivityStarted(activity: Activity) = Unit
+
+      override fun onActivityResumed(activity: Activity) = Unit
+
+      override fun onActivityPaused(activity: Activity) = Unit
+
+      override fun onActivityStopped(activity: Activity) = Unit
+
+      override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+      override fun onActivityDestroyed(activity: Activity) = Unit
+    }
+
+  private fun recreate(processDeath: Boolean) {
+    killViewModels.armed = processDeath
+    app.registerActivityLifecycleCallbacks(killViewModels)
+    try {
+      compose.activityRule.scenario.recreate()
+    } finally {
+      killViewModels.armed = false
+      app.unregisterActivityLifecycleCallbacks(killViewModels)
+    }
+    compose.waitForIdle()
+  }
+
+  /** A shared image with a caption, a chip chosen and an edit at the end: the whole draft. */
+  private fun makeADraft(image: Uri): String {
+    val caption = "Caption: $LINK_TEXT"
+    val intent =
+      Intent(Intent.ACTION_SEND)
+        .setType("image/png")
+        .setPackage(app.packageName)
+        .putExtra(Intent.EXTRA_STREAM, image)
+        .putExtra(Intent.EXTRA_TEXT, caption)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    instrumentation.runOnMainSync { compose.activity.startActivity(intent) }
+    compose.waitUntil(15_000) { draftShown(caption) && attachedImages() > 0 }
+    compose.onNodeWithText("Translate").performClick()
+    compose.waitUntil(5_000) { draftShown("Translate this.", substring = true) }
+    val field = compose.onNode(hasSetTextAction())
+    field.performTextInputSelection(TextRange(draftText().length))
+    field.performTextInput("\n\nmy own edit")
+    compose.waitUntil(5_000) { draftShown("my own edit", substring = true) }
+    return draftText()
+  }
+
+  private fun assertTheWholeDraft(expected: String) {
+    compose.waitUntil(15_000) { draftShown(expected) }
+    assertEquals("text, with the chosen instruction and the edit", expected, draftText())
+    compose.onNodeWithText("Translate").assertIsSelected()
+    assertEquals("the copied image", 1, attachedImages())
+    compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+    noChatWasCreated()
+  }
+
+  @Test
+  fun theDraftSurvivesRotationAndSavedStateRecreationFromTheChat() {
+    withoutModels()
+    val image = pngImage("lomio-share-restore.png", 64, 48)
+    try {
+      val draft = makeADraft(image)
+
+      recreate(processDeath = false) // rotation: the same view model
+      assertTheWholeDraft(draft)
+
+      recreate(processDeath = true) // saved state only: a new view model
+      assertTheWholeDraft(draft)
+      Thread.sleep(500)
+      E2eShots.capture("e2e_share_7_restored")
+
+      // A fresh share after the restoration is not suppressed: it replaces the restored draft.
+      start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$CANARY'")
+      compose.waitUntil(15_000) { draftShown(CANARY) }
+      assertEquals(CANARY, draftText())
+      assertEquals("the image belonged to the first share", 0, attachedImages())
+    } finally {
+      instrumentation.targetContext.contentResolver.delete(image, null, null)
+    }
+  }
+
+  @Test
+  fun theDraftSurvivesSavedStateRecreationWhileOnTheModelsScreen() {
+    withoutModels()
+    val image = pngImage("lomio-share-models.png", 64, 48)
+    try {
+      val draft = makeADraft(image)
+      compose.onNodeWithText("Browse models").performClick()
+      compose.waitUntil(15_000) { shown("Add model") } // the Models screen
+
+      recreate(processDeath = true)
+      // Still on Models; back to the chat, and the draft is whole.
+      compose.waitUntil(15_000) { shown("Add model") } // the Models screen
+      instrumentation.runOnMainSync { compose.activity.onBackPressedDispatcher.onBackPressed() }
+      assertTheWholeDraft(draft)
+    } finally {
+      instrumentation.targetContext.contentResolver.delete(image, null, null)
     }
   }
 
@@ -157,6 +412,11 @@ class ShareInEndToEndTest {
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     instrumentation.runOnMainSync { compose.activity.startActivity(intent) }
   }
+
+  private fun pngImage(name: String, width: Int, height: Int): Uri =
+    insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, name, "image/png") { out ->
+      Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(200, 90, 40)) }.compress(Bitmap.CompressFormat.PNG, 100, out)
+    }
 
   private fun insert(collection: Uri, name: String, mime: String, write: (java.io.OutputStream) -> Unit): Uri {
     val resolver = instrumentation.targetContext.contentResolver
@@ -173,5 +433,7 @@ class ShareInEndToEndTest {
   private companion object {
     const val LINK_TEXT = "Worth reading: https://example.org/lviv-guide?lang=en"
     const val SELECTION = "The quick brown fox jumps over the lazy dog"
+    const val BASELINE = "Baseline draft that hostile intents must not replace"
+    const val CANARY = "Canary share sent after the hostile intents"
   }
 }
