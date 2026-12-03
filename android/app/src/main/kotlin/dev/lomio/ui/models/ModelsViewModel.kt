@@ -10,7 +10,6 @@ import dev.lomio.data.db.ModelSource
 import dev.lomio.data.db.downloadBytes
 import dev.lomio.data.db.hasVision
 import dev.lomio.data.hf.HfFile
-import dev.lomio.data.hf.HfSort
 import dev.lomio.data.hf.Projectors
 import dev.lomio.data.hf.Shards
 import dev.lomio.domain.MemoryFit
@@ -18,15 +17,11 @@ import dev.lomio.domain.ModelShape
 import dev.lomio.engine.LoadOutcome
 import dev.lomio.llama.EngineState
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import dev.lomio.R
 import dev.lomio.data.download.InsufficientStorageException
@@ -160,83 +155,41 @@ class ModelsViewModel(private val c: AppContainer) : ViewModel() {
 
   // --- Hugging Face search ---
 
-  private val _hf = MutableStateFlow(HfUiState())
-  val hf: StateFlow<HfUiState> = _hf.asStateFlow()
-  private var searchJob: Job? = null
-
-  fun startSearch() {
-    if (_hf.value.results.isEmpty()) search(debounce = false)
-  }
-
-  fun setQuery(q: String) {
-    _hf.update { it.copy(query = q) }
-    search(debounce = true)
-  }
-
-  fun setSort(sort: HfSort) {
-    _hf.update { it.copy(sort = sort) }
-    search(debounce = false)
-  }
-
-  private fun search(debounce: Boolean) {
-    searchJob?.cancel()
-    searchJob =
-      viewModelScope.launch {
-        if (debounce) delay(350)
-        _hf.update { it.copy(loading = true, error = null) }
-        val s = _hf.value
-        runCatching { c.hfClient.search(s.query, s.sort) }
-          .onSuccess { r -> _hf.update { it.copy(loading = false, results = r) } }
-          .onFailure { e -> _hf.update { it.copy(loading = false, error = e.message ?: c.text.getString(R.string.hf_search_failed)) } }
-      }
-  }
-
-  fun openRepo(repo: String) {
-    _hf.update { it.copy(repo = repo, files = emptyList(), projector = null, filesLoading = true, error = null) }
-    viewModelScope.launch {
-      runCatching { c.hfClient.ggufFiles(repo) }
-        .onSuccess { files ->
-          val mem = c.memory.current()
-          val existing = c.models.all().mapNotNull { m -> m.hfFile?.let { m.hfRepo to it } }.toSet()
-          // A repo with an mmproj file is a vision model: the projector downloads with any quant.
-          val projector = Projectors.pick(files)
-          _hf.update {
-            it.copy(
-              filesLoading = false,
-              projector = projector,
-              // The parts of a split model become one row (downloaded together, loaded via part 1).
-              files =
-                Shards.group(files).map { f ->
-                  val vision = projector != null && !f.isProjector
-                  // Without the header we only know the size: estimate with weights + overhead.
-                  val shape =
-                    ModelShape(f.sizeBytes, null, null, null, null, projectorBytes = if (vision) projector!!.sizeBytes else 0)
-                  val fit = MemoryFit.verdict(MemoryFit.estimate(shape, DEFAULT_CTX), mem.availableBytes, mem.totalBytes)
-                  HfFileRow(f, fit, (f.repo to f.path) in existing, vision = vision)
-                },
-            )
-          }
-        }
-        .onFailure { e -> _hf.update { it.copy(filesLoading = false, error = e.message ?: c.text.getString(R.string.hf_list_failed)) } }
-    }
-  }
-
-  /** Back inside the HF screen: repo → search. Returns false when the screen should close. */
-  fun hfBack(): Boolean {
-    if (_hf.value.repo == null) return false
-    _hf.update { it.copy(repo = null, files = emptyList(), error = null) }
-    return true
-  }
-
+  /** Driven through [dev.lomio.ui.HfRoute], which also keeps the route's saved state. */
+  val browser =
+    HfBrowser(
+      scope = viewModelScope,
+      fetchSearch = { query, sort -> c.hfClient.search(query, sort) },
+      fetchRepo = { repo ->
+        val files = c.hfClient.ggufFiles(repo)
+        val mem = c.memory.current()
+        val existing = c.models.all().mapNotNull { m -> m.hfFile?.let { m.hfRepo to it } }.toSet()
+        // A repo with an mmproj file is a vision model: the projector downloads with any quant.
+        val projector = Projectors.pick(files)
+        HfRepoListing(
+          projector,
+          // The parts of a split model become one row (downloaded together, loaded via part 1).
+          Shards.group(files).map { f ->
+            val vision = projector != null && !f.isProjector
+            // Without the header we only know the size: estimate with weights + overhead.
+            val shape = ModelShape(f.sizeBytes, null, null, null, null, projectorBytes = if (vision) projector!!.sizeBytes else 0)
+            val fit = MemoryFit.verdict(MemoryFit.estimate(shape, DEFAULT_CTX), mem.availableBytes, mem.totalBytes)
+            HfFileRow(f, fit, (f.repo to f.path) in existing, vision = vision)
+          },
+        )
+      },
+      searchFailed = { c.text.getString(R.string.hf_search_failed) },
+      listFailed = { c.text.getString(R.string.hf_list_failed) },
+    )
   fun downloadRecommended(r: RecommendedModel) = download(r.toHfFile())
 
   fun download(file: HfFile) =
     viewModelScope.launch {
       // Files from an open repo listing bring the repo's projector along (if any).
-      val projector = _hf.value.projector?.takeIf { it.repo == file.repo && !file.isProjector }
+      val projector = browser.state.value.projector?.takeIf { it.repo == file.repo && !file.isProjector }
       runCatching { c.models.download(file, projector) }
         .onSuccess {
-          _hf.update { s -> s.copy(files = s.files.map { if (it.file == file) it.copy(alreadyAdded = true) else it }) }
+          browser.update { s -> s.copy(files = s.files.map { if (it.file == file) it.copy(alreadyAdded = true) else it }) }
           message.value = c.text.getString(R.string.models_downloading_msg, file.fileName)
         }
         .onFailure { e ->

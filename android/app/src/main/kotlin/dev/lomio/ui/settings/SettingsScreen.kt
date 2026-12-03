@@ -6,6 +6,12 @@ import androidx.compose.foundation.layout.size
 
 import androidx.compose.foundation.layout.Spacer
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.semantics.semantics
 
 import androidx.compose.ui.semantics.liveRegion
@@ -35,6 +41,8 @@ import dev.lomio.ui.components.DrawerMenuButton
 import dev.lomio.ui.components.readableWidth
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -80,8 +88,11 @@ import androidx.compose.ui.res.stringResource
 import dev.lomio.R
 import dev.lomio.ui.components.systemPromptText
 
+/** A secret: the password keyboard type keeps it out of suggestions and autocorrect. */
+internal val TOKEN_KEYBOARD_OPTIONS = KeyboardOptions(keyboardType = KeyboardType.Password)
+
 /** Global settings (RESEARCH.md §9.3). Every change is applied immediately via [onChange]. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
   settings: AppSettings,
@@ -172,7 +183,12 @@ fun SettingsScreen(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
-      Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      // Wraps to a second line instead of cutting a button off (long translations, large text).
+      FlowRow(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         OutlinedButton(onClick = { exportDialog = true }) {
           Icon(Icons.Outlined.FileDownload, null, Modifier.size(18.dp))
           Spacer(Modifier.size(8.dp))
@@ -193,6 +209,8 @@ fun SettingsScreen(
         supportingText = { Text(stringResource(R.string.settings_hf_token_sub)) },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
+        // A secret: the password keyboard type keeps it out of suggestions and autocorrect.
+        keyboardOptions = TOKEN_KEYBOARD_OPTIONS,
         modifier = Modifier.fillMaxWidth(),
       )
       TokenTestRow(enabled = settings.hfToken.isNotBlank(), state = tokenCheck, onTest = onTestToken)
@@ -308,6 +326,7 @@ private fun LocalTextField(
   minLines: Int = 1,
   singleLine: Boolean = false,
   visualTransformation: VisualTransformation = VisualTransformation.None,
+  keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
   var text by rememberSaveable { mutableStateOf(initial) }
   OutlinedTextField(
@@ -321,6 +340,7 @@ private fun LocalTextField(
     minLines = minLines,
     singleLine = singleLine,
     visualTransformation = visualTransformation,
+    keyboardOptions = keyboardOptions,
     modifier = modifier,
   )
 }
@@ -333,12 +353,19 @@ private fun Section(title: String) {
 
 @Composable
 fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-  Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) {
+  // The whole row is the switch: one TalkBack item named by its title, and a big touch target.
+  Row(
+    Modifier.fillMaxWidth()
+      .clip(RoundedCornerShape(12.dp))
+      .toggleable(checked, role = Role.Switch, onValueChange = onChange)
+      .padding(vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(Modifier.weight(1f).padding(end = 16.dp)) {
       Text(title, style = MaterialTheme.typography.bodyLarge)
       subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
-    Switch(checked = checked, onCheckedChange = onChange)
+    Switch(checked = checked, onCheckedChange = null)
   }
 }
 
@@ -359,6 +386,7 @@ fun SliderRow(
       Text(valueText?.invoke(value) ?: String.format(LocalLocale.current.platformLocale, format, value), style = MaterialTheme.typography.bodyMedium)
     }
     Slider(
+      modifier = Modifier.semantics { contentDescription = label },
       value = value.coerceIn(range),
       onValueChange = onChange,
       valueRange = range,

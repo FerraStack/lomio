@@ -135,10 +135,15 @@ class ChatRepository(
     conversations.setLeaf(conversationId, MessageTree.newestLeafUnder(all, target))
   }
 
-  /** Deletes [messageId] and the replies below it; another version (or the parent) is shown. */
+  /**
+   * Deletes [messageId] and the replies below it; another version (or the parent) is shown.
+   * A message that is not in [conversationId] changes nothing: no row is deleted and the
+   * conversation's branch stays as it was.
+   */
   suspend fun deleteMessage(conversationId: String, messageId: String) =
     db.withTransaction {
       val all = messages.list(conversationId)
+      if (all.none { it.id == messageId }) return@withTransaction
       val leaf = MessageTree.leafAfterDelete(all, messageId)
       messages.deleteAll(MessageTree.subtree(all, messageId))
       conversations.setLeaf(conversationId, leaf)
@@ -194,7 +199,13 @@ class ChatRepository(
     val parentId =
       when (parent) {
         Parent.Leaf -> messages(conversationId).lastOrNull()?.id
-        is Parent.Of -> parent.id
+        is Parent.Of -> {
+          // The parent must belong to this conversation, or the branch path would stop at it.
+          require(parent.id == null || messages.get(parent.id)?.conversationId == conversationId) {
+            "Parent message is not in this conversation"
+          }
+          parent.id
+        }
       }
     val m =
       MessageEntity(

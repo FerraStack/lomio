@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -190,7 +192,8 @@ fun StorageScreen(state: StorageUiState, actions: StorageActions, modifier: Modi
       LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize().widthIn(max = 720.dp).testTag(STORAGE_LIST_TAG),
+        // widthIn first: after fillMaxSize the parent's fixed width wins and the cap does nothing.
+        modifier = Modifier.widthIn(max = 720.dp).fillMaxSize().testTag(STORAGE_LIST_TAG),
       ) {
         item(key = "summary") { Summary(state) }
         if (state.unused.isNotEmpty()) {
@@ -233,7 +236,7 @@ private fun Summary(state: StorageUiState) {
       Segment(stringResource(R.string.storage_seg_models), state.modelsBytes, MaterialTheme.colorScheme.primary),
       Segment(stringResource(R.string.storage_seg_other), state.otherBytes, MaterialTheme.colorScheme.tertiary),
       Segment(stringResource(R.string.storage_seg_system), others, MaterialTheme.colorScheme.outline),
-      Segment(stringResource(R.string.storage_seg_free), state.freeBytes, MaterialTheme.colorScheme.surfaceContainerHighest),
+      Segment(stringResource(R.string.storage_seg_free), state.freeBytes, MaterialTheme.colorScheme.surfaceContainerHighest, outlined = true),
     )
   val description =
     stringResource(
@@ -275,7 +278,7 @@ private fun Summary(state: StorageUiState) {
   }
 }
 
-private data class Segment(val label: String, val bytes: Long, val color: Color)
+private data class Segment(val label: String, val bytes: Long, val color: Color, val outlined: Boolean = false)
 
 /** Proportional bar; a non-zero slice is always at least a sliver so it stays visible. */
 @Composable
@@ -288,10 +291,13 @@ private fun UsageBar(segments: List<Segment>, modifier: Modifier = Modifier) {
   }
 }
 
+internal fun freeLegendOutline(scheme: ColorScheme): Color = scheme.outline
+
 @Composable
 private fun Legend(s: Segment) {
   Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 3.dp)) {
-    Box(Modifier.size(10.dp).clip(CircleShape).background(s.color))
+    val border = if (s.outlined) Modifier.border(1.dp, freeLegendOutline(MaterialTheme.colorScheme), CircleShape) else Modifier
+    Box(Modifier.size(10.dp).background(s.color, CircleShape).then(border))
     Text(s.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 10.dp))
     Text(
       Format.bytes(s.bytes),

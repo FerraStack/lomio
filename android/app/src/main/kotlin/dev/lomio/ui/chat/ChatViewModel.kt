@@ -46,6 +46,9 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
       Local(think, err, loadErr, dismissed, images)
     }
 
+  /** Writes from a dialog opened in one chat: dropped once another chat is the open one. */
+  private val edits = ChatEdits(c.chats) { conversationId.value }
+
   private val conversation =
     conversationId.flatMapLatest { id -> if (id == null) flowOf(null) else c.chats.observeConversation(id) }
   private val dbMessages =
@@ -74,7 +77,9 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
         modelBits,
         c.settings.settings,
         local,
-      ) { (id, conv, msgs), gen, bits, settings, (think, err, loadErr, dismissed, pendingImages) ->
+      ) { (id, observed, msgs), gen, bits, settings, (think, err, loadErr, dismissed, pendingImages) ->
+        // Room can still be delivering the previous chat after the selected ID changes.
+        val conv = observed?.takeIf { it.id == id }
         assertMainThread("Chat UI state")
         val ready = bits.models.filter { it.state == ModelState.READY }
         val active = ready.firstOrNull { it.id == bits.activeId }
@@ -188,10 +193,9 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
     viewModelScope.launch { c.chats.stepVersion(id, messageId, step) }
   }
 
-  fun deleteMessage(messageId: String) {
+  fun deleteMessage(chatId: String, messageId: String) {
     if (c.chatService.isBusy) return
-    val id = conversationId.value ?: return
-    viewModelScope.launch { c.chats.deleteMessage(id, messageId) }
+    viewModelScope.launch { edits.deleteMessage(chatId, messageId) }
   }
 
   fun stop() = c.chatService.stop()
@@ -218,17 +222,18 @@ class ChatViewModel(private val c: AppContainer) : ViewModel() {
       }
     }
 
-  fun rename(title: String) = viewModelScope.launch { conversationId.value?.let { c.chats.rename(it, title) } }
+  fun rename(chatId: String, title: String) = viewModelScope.launch { edits.rename(chatId, title) }
 
-  fun setSystemPrompt(prompt: String) =
-    viewModelScope.launch { conversationId.value?.let { c.chats.setSystemPrompt(it, prompt) } }
+  fun setSystemPrompt(chatId: String, prompt: String) = viewModelScope.launch { edits.setSystemPrompt(chatId, prompt) }
 
-  fun delete(onDeleted: () -> Unit) =
+  fun delete(id: String) {
     viewModelScope.launch {
-      conversationId.value?.let { c.chats.delete(it) }
-      conversationId.value = null
-      onDeleted()
+      if (conversationId.value != id) return@launch
+      c.chats.delete(id)
+      // Do not close a different chat opened while the deletion was suspended.
+      conversationId.compareAndSet(id, null)
     }
+  }
 
   /** Per-chat sampler overrides; an empty set clears them. Creates the chat if needed. */
   fun setGenerationOverride(g: GenerationSettings) =

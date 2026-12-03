@@ -10,7 +10,12 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,8 +53,9 @@ import dev.lomio.ui.chat.ChatViewModel
 import dev.lomio.ui.drawer.Destination
 import dev.lomio.ui.drawer.DrawerActions
 import dev.lomio.ui.drawer.DrawerContent
-import dev.lomio.ui.models.HfActions
+import dev.lomio.data.hf.HfSort
 import dev.lomio.ui.models.HfSearchScreen
+import dev.lomio.ui.models.HfUiState
 import dev.lomio.ui.models.ModelsActions
 import dev.lomio.ui.models.ModelSettingsActions
 import dev.lomio.ui.models.ModelSettingsScreen
@@ -73,6 +79,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import dev.lomio.R
 
+/** Test tag of the area every screen is laid out in (inside the keyboard padding). */
+const val ROUTE_VIEWPORT_TAG = "route_viewport"
+
 /** Screens on the back stack. The chat screen shows whichever conversation ChatViewModel has open. */
 enum class Screen { CHAT, SEARCH, MODELS, HF_SEARCH, MODEL_SETTINGS, SETTINGS, BENCHMARK, ABOUT, STORAGE }
 
@@ -84,6 +93,33 @@ private fun Screen.destination() =
     Screen.BENCHMARK -> Destination.BENCHMARK
     Screen.ABOUT -> Destination.ABOUT
     Screen.STORAGE -> Destination.MODELS
+  }
+
+/**
+ * What a restored Hugging Face route must reload because its view model came back empty. The
+ * search the user had typed (query and sort) comes back with it, so Back from a restored repo
+ * lands on the same list and not on the default Trending one.
+ */
+internal sealed interface HfRestore {
+  data object None : HfRestore
+
+  data class Search(val query: String, val sort: HfSort) : HfRestore
+
+  data class Repo(val repo: String, val query: String, val sort: HfSort) : HfRestore
+}
+
+internal fun hfRestorePlan(
+  screen: Screen,
+  state: HfUiState,
+  savedRepo: String?,
+  savedQuery: String = "",
+  savedSort: HfSort = HfSort.TRENDING,
+): HfRestore =
+  when {
+    screen != Screen.HF_SEARCH -> HfRestore.None
+    state.repo != null || state.results.isNotEmpty() -> HfRestore.None
+    savedRepo != null -> HfRestore.Repo(savedRepo, savedQuery, savedSort)
+    else -> HfRestore.Search(savedQuery, savedSort)
   }
 
 @Composable
@@ -101,9 +137,12 @@ fun LomioRoot(
   val searchVm: SearchViewModel = viewModel { SearchViewModel(container) }
   val transferVm: TransferViewModel = viewModel { TransferViewModel(container) }
 
-  val backStack = remember { mutableStateListOf(Screen.CHAT) }
+  // Saved: a rotation or a font-size change must not throw the user back to the chat.
+  val backStack = rememberSaveable(saver = BackStackSaver) { mutableStateListOf(Screen.CHAT) }
   var settingsModelId by rememberSaveable { mutableStateOf<String?>(null) }
-  val screen = backStack.last()
+  val screen = backStack.lastOrNull() ?: Screen.CHAT
+  // The open Hugging Face repo and its search are saved here and reloaded after process death.
+  val hfRoute = rememberHfRoute(modelsVm.browser, screen)
   val drawer = rememberDrawerState(DrawerValue.Closed)
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
@@ -141,8 +180,8 @@ fun LomioRoot(
 
   BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
   BackHandler(enabled = !drawer.isOpen && backStack.size > 1) {
-    if (screen == Screen.HF_SEARCH && modelsVm.hfBack()) return@BackHandler
-    backStack.removeAt(backStack.lastIndex)
+    if (screen == Screen.HF_SEARCH && hfRoute.back()) return@BackHandler
+    backStack.popScreen()
   }
 
   val onboardingVm: OnboardingViewModel = viewModel { OnboardingViewModel(container) }
@@ -292,6 +331,11 @@ fun LomioRoot(
       )
     },
   ) {
+    // With edge-to-edge the window no longer resizes for the keyboard: every screen (search
+    // fields, settings text fields, ...) must make room for it itself.
+    Box(Modifier.fillMaxSize().then(if (screen == Screen.CHAT) Modifier else Modifier.imePadding())) {
+    // The area a screen gets: the tests measure it against the real keyboard.
+    Box(Modifier.fillMaxSize().testTag(ROUTE_VIEWPORT_TAG)) {
     when (screen) {
       Screen.CHAT ->
         ChatScreen(
@@ -314,8 +358,8 @@ fun LomioRoot(
               onCopy = { copy(context, it) },
               onEdit = chatVm::edit,
               onToggleThinking = chatVm::toggleThinking,
-              onRename = { chatVm.rename(it) },
-              onSetSystemPrompt = { chatVm.setSystemPrompt(it) },
+              onRename = { id, title -> chatVm.rename(id, title) },
+              onSetSystemPrompt = { id, prompt -> chatVm.setSystemPrompt(id, prompt) },
               onSetGeneration = { chatVm.setGenerationOverride(it) },
               onSaveGenerationAsModelDefault = chatVm::saveGenerationAsModelDefault,
               onOpenModelSettings = { container.modelManager.activeModelId.value?.let(::openModelSettings) },
@@ -323,7 +367,7 @@ fun LomioRoot(
                 chatState.conversationId?.let { startExport(ExportRequest(listOf(it), format, chatState.title)) }
               },
               onNewChat = { chatVm.open(null) },
-              onDelete = { chatVm.delete {} },
+              onDelete = chatVm::delete,
               onDismissCrash = chatVm::dismissCrash,
               onDismissGpuNotice = chatVm::dismissGpuNotice,
               onDismissLoadError = chatVm::dismissLoadError,
@@ -337,7 +381,7 @@ fun LomioRoot(
           state = state,
           actions =
             SearchActions(
-              onBack = { backStack.removeAt(backStack.lastIndex) },
+              onBack = { backStack.popScreen() },
               onQuery = searchVm::setQuery,
               onOpen = { r ->
                 chatVm.openAt(r.conversationId, r.messageId)
@@ -354,12 +398,12 @@ fun LomioRoot(
             ModelsActions(
               onOpenDrawer = { openDrawer() },
               onSearchHf = {
-                modelsVm.hfBack()
-                modelsVm.startSearch()
+                hfRoute.back()
+                hfRoute.startSearch()
                 navigate(Screen.HF_SEARCH)
               },
               onOpenRepo = { repo ->
-                modelsVm.openRepo(repo)
+                hfRoute.openRepo(repo)
                 navigate(Screen.HF_SEARCH)
               },
               onDownloadRecommended = {
@@ -379,15 +423,12 @@ fun LomioRoot(
         )
       }
       Screen.HF_SEARCH -> {
-        val state by modelsVm.hf.collectAsStateWithLifecycle()
+        val state by hfRoute.state.collectAsStateWithLifecycle()
         HfSearchScreen(
           state = state,
           actions =
-            HfActions(
-              onBack = { if (!modelsVm.hfBack()) backStack.removeAt(backStack.lastIndex) },
-              onQuery = modelsVm::setQuery,
-              onSort = modelsVm::setSort,
-              onOpenRepo = modelsVm::openRepo,
+            hfRoute.actions(
+              onExit = { backStack.popScreen() },
               onDownload = {
                 askNotificationPermission()
                 modelsVm.download(it)
@@ -403,7 +444,7 @@ fun LomioRoot(
             state = state,
             actions =
               ModelSettingsActions(
-                onBack = { backStack.removeAt(backStack.lastIndex) },
+                onBack = { backStack.popScreen() },
                 onRename = vm::rename,
                 onSystemPrompt = { vm.setSystemPrompt(it) },
                 onGen = { vm.setGeneration(it) },
@@ -457,7 +498,7 @@ fun LomioRoot(
           state = state,
           actions =
             StorageActions(
-              onBack = { backStack.removeAt(backStack.lastIndex) },
+              onBack = { backStack.popScreen() },
               onDelete = storageVm::delete,
               onClearCache = { storageVm.clearCache() },
               onClearChatCaches = { storageVm.clearChatCaches() },
@@ -466,6 +507,8 @@ fun LomioRoot(
             ),
         )
       }
+    }
+    }
     }
   }
 }

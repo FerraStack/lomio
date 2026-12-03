@@ -241,7 +241,8 @@ jobs:
               [ -f "$dir/$dark" ] && darkcell="<img src=\"$base/$dark\" width=\"260\">"
               echo "| \`$name\` | <img src=\"$base/$light\" width=\"260\"> | $darkcell |"
             done
-            emu=$(ls "$dir" | grep -E '^(emulator_|e2e_)' | sort || true)
+            # Paired audit emulator captures are already in the light/dark table.
+            emu=$(ls "$dir" | grep -E '^(emulator_|e2e_)' | grep -vE '^e2e_audit_.*_(light|dark)\.png$' | sort || true)
             if [ -n "$emu" ]; then
               echo
               echo "**Emulator (Pixel 7 profile, API 35, x86_64) — launch and end-to-end chat with a real GGUF:**"
