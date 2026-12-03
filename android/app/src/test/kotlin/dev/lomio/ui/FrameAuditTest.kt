@@ -1,12 +1,10 @@
 package dev.lomio.ui
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -14,6 +12,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyDescendant
@@ -22,12 +21,14 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -36,8 +37,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The frame audit has to fail on what it exists to catch. Each case here renders a frame with one
- * defect and asserts that [assertFrameIsClean] rejects it, next to the clean frame it accepts.
+ * The frame audit has to fail on what it exists to catch. Each case renders a frame with one
+ * defect and asserts that [assertFrameIsClean] rejects it, next to the clean frame it accepts; the
+ * measurement itself ([TextLine]) is checked on exact numbers, because a device lays text out in
+ * whole pixels and cannot produce a 0.75 px cut.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -103,9 +106,8 @@ class FrameAuditTest {
   fun aFewPixelsCutOffALineFail() {
     threeLinesInABox()
     val second = lines()[1].full
-    // 2 px short of the line's bottom: a sliver of the glyph box, nothing like half a line.
     clipTo(second.bottom - 2f)
-    assertTrue(failure { compose.assertFrameIsClean("sliver cut") }.contains("cut by an edge"))
+    assertTrue(failure { compose.assertFrameIsClean("2 px cut") }.contains("cut by an edge"))
   }
 
   @Test
@@ -115,6 +117,63 @@ class FrameAuditTest {
     assertEquals(listOf(false, false, true), lines().map { it.hidden })
     compose.assertFrameIsClean("edge between lines")
   }
+
+  // --- the measurement on exact numbers: a device cannot lay out a fractional cut, so build one ---
+
+  private val screen = Rect(0f, 0f, 1078f, 2399f)
+
+  /** A line whose box is y=100..163.4 and as wide as its node, clipped at [clipBottom]. */
+  private fun lineClippedAt(clipBottom: Float) =
+    TextLine(1, "line", Rect(64f, 100f, 1014f, 163.4f), Rect(64f, 100f, 300f, 163.4f), Rect(0f, 0f, 1078f, clipBottom))
+
+  @Test
+  fun aFractionalCutAboveTheToleranceFails() {
+    // 0.75 px of the line is cut: above 0.5 px, below 1.5 px, so it separates the two tolerances.
+    val line = lineClippedAt(163.4f - 0.75f)
+    assertTrue(!line.hidden && !line.whole)
+    assertTrue(line.problem("frame")!!.contains("cut by an edge"))
+  }
+
+  @Test
+  fun aCutWithinTheRoundingToleranceAndASliverPass() {
+    assertNull(lineClippedAt(163.4f - 0.4f).problem("rounding"))
+    // The next line's top 0.3 px in view: nothing to read, so the frame may end here.
+    val sliver = lineClippedAt(100.3f)
+    assertTrue(sliver.hidden)
+    assertNull(sliver.problem("sliver"))
+  }
+
+  @Test
+  fun aLineJustOverTheToleranceInViewCountsAsCut() {
+    val line = lineClippedAt(100.8f)
+    assertTrue(!line.hidden)
+    assertNotNull(line.problem("0.8 px of a line in view"))
+  }
+
+  /** A pinned control at x=900..1030, y=2000..2150. */
+  private val cover = Rect(900f, 2000f, 1030f, 2150f)
+
+  private fun centredLabel(inkLeft: Float, inkRight: Float, top: Float = 2050f) =
+    TextLine(2, "centred", Rect(64f, top, 1014f, top + 50f), Rect(inkLeft, top, inkRight, top + 50f), screen)
+
+  @Test
+  fun aCentredLabelClearOfTheButtonPassesEvenInANodeThatSpansIt() {
+    // Glyphs at x=480..590; the node x=64..1014 overlaps the button's x range, the glyphs do not.
+    val line = centredLabel(480f, 590f)
+    assertTrue(line.full.overlaps(cover))
+    assertNull(line.problem("clear", cover))
+  }
+
+  @Test
+  fun glyphsActuallyUnderTheButtonFailOnBothAxes() {
+    assertTrue(centredLabel(950f, 1010f).problem("under", cover)!!.contains("under the pinned control"))
+    // Same x as the button, but a line above it.
+    assertNull(centredLabel(950f, 1010f, top = 1900f).problem("above", cover))
+    // Touching edge to edge is not under it.
+    assertNull(centredLabel(800f, 900f).problem("beside", cover))
+  }
+
+  // --- the button check on real frames ---
 
   private fun textAndButton(textAt: Alignment) {
     compose.setContent {
@@ -141,37 +200,25 @@ class FrameAuditTest {
   }
 
   @Test
+  fun aCentredLabelWhoseNodeSpansTheButtonButWhoseGlyphsDoNotPasses() {
+    compose.setContent {
+      Box(Modifier.fillMaxSize()) {
+        Text("centred", Modifier.align(Alignment.BottomStart).fillMaxWidth(), textAlign = TextAlign.Center)
+        ExtendedFloatingActionButton(onClick = {}, modifier = Modifier.align(Alignment.BottomEnd), text = { Text("Add") }, icon = {})
+      }
+    }
+    compose.waitForIdle()
+    val label = lines().single { it.text == "centred" }
+    val button = compose.onAllNodes(addButton, useUnmergedTree = true).fetchSemanticsNodes().single().boundsInRoot
+    assertTrue("the node box must reach the button for this to prove anything: ${label.describe()} vs $button", label.full.overlaps(button))
+    assertTrue("glyphs must not: ${label.describe()} vs $button", !label.ink.overlaps(button))
+    compose.assertFrameIsClean("centred beside the button", covering = addButton)
+  }
+
+  @Test
   fun aButtonMatcherThatFindsNothingFails() {
     textAndButton(Alignment.TopStart)
     val message = failure { compose.assertFrameIsClean("no button", covering = hasClickAction() and hasAnyDescendant(hasText("Nowhere"))) }
     assertTrue(message, message.contains("exactly one node"))
-  }
-
-  /** Thirty rows of exactly 24 sp (63 px at this density) in a window of exactly five rows. */
-  private fun thirtyRowsInFiveRowWindow() {
-    compose.setContent {
-      Box(Modifier.height(120.dp)) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-          (1..30).forEach { Text("row $it of thirty", style = ROW) }
-        }
-      }
-    }
-    compose.waitForIdle()
-  }
-
-  @Test
-  fun aScrollOffsetIsFoundWhereNoLineIsHalfInViewAndTheWantedRowShows() {
-    thirtyRowsInFiveRowWindow()
-    compose.scrollToCleanFrame("rows", verticalScroll, mustShow = listOf("row 12 of thirty"), preferEnd = false)
-    compose.assertFrameIsClean("rows")
-    assertTrue(lines().any { it.text == "row 12 of thirty" && it.whole })
-  }
-
-  @Test
-  fun noScrollOffsetIsFoundWhenTheWantedRowCannotShowWhole() {
-    thirtyRowsInFiveRowWindow()
-    // Six rows are wanted at once in a window of five.
-    val six = (1..6).map { "row $it of thirty" }
-    assertTrue(failure { compose.scrollToCleanFrame("six rows", verticalScroll, mustShow = six, preferEnd = false) }.contains("no scroll offset"))
   }
 }

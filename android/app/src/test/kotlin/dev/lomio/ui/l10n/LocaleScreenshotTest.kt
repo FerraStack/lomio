@@ -73,14 +73,18 @@ import org.robolectric.annotation.GraphicsMode
 class LocaleScreenshotTest {
   @get:Rule val compose = createComposeRule()
 
-  private fun setScreen(dark: Boolean, rtl: Boolean = false, content: @Composable () -> Unit) {
-    compose.setContent {
-      // Forced explicitly: Robolectric's `ldrtl` qualifier doesn't reach Compose's layout direction.
-      val direction = if (rtl) LayoutDirection.Rtl else LocalLayoutDirection.current
-      CompositionLocalProvider(LocalInspectionMode provides true, LocalLayoutDirection provides direction) {
-        LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { content() }
-      }
+  /** The theme, inspection mode and layout direction every frame of this class is rendered in. */
+  private fun themed(dark: Boolean, rtl: Boolean = false): @Composable (@Composable () -> Unit) -> Unit = { content ->
+    // Forced explicitly: Robolectric's `ldrtl` qualifier doesn't reach Compose's layout direction.
+    val direction = if (rtl) LayoutDirection.Rtl else LocalLayoutDirection.current
+    CompositionLocalProvider(LocalInspectionMode provides true, LocalLayoutDirection provides direction) {
+      LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { content() }
     }
+  }
+
+  private fun setScreen(dark: Boolean, rtl: Boolean = false, content: @Composable () -> Unit) {
+    val theme = themed(dark, rtl)
+    compose.setContent { theme { content() } }
     compose.waitForIdle()
   }
 
@@ -251,14 +255,16 @@ class LocaleScreenshotTest {
     compose.onNodeWithText(skip).assertWhollyVisible(skip)
   }
 
-  /** The phone-size picker: heading and first cards, then the end of the list, each frame audited line by line. */
-  private fun shootPick(language: String, dark: Boolean) {
+  /**
+   * The phone-width picker: heading and first cards, then the end of the list, each frame ending on
+   * whole rows and audited line by line (see capturePickerPhoneFrames).
+   */
+  private fun shootPick(language: String, dark: Boolean, rtl: Boolean = false, name: String = "${language}_onboarding_2_pick") {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals(language, context.resources.configuration.locales[0].language)
-    setScreen(dark) { OnboardingScreen(pickState, OnboardingActions()) }
     val mode = if (dark) "dark" else "light"
-    compose.capturePickerPhoneFrames(context, language, pickState) { suffix ->
-      compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick${suffix}_$mode.png")
+    compose.capturePickerPhoneFrames(context, language, pickState, themed(dark, rtl)) { frame, suffix ->
+      frame.captureRoboImage("build/outputs/roborazzi/${name}${suffix}_$mode.png")
     }
   }
 
@@ -293,9 +299,8 @@ class LocaleScreenshotTest {
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_3_download_${if (dark) "dark" else "light"}.png")
   }
 
-  @Test
-  fun rtlOnboardingPick() =
-    shoot("rtl_onboarding_2_pick", rtl = true) { OnboardingScreen(onboarding.copy(step = OnboardingStep.PICK), OnboardingActions()) }
+  // English strings in a right-to-left layout: the same two audited phone frames as the other pickers.
+  @Test fun rtlOnboardingPick() = shootPick("en", dark = false, rtl = true, name = "rtl_onboarding_2_pick")
 
   @Test fun rtlChat() = shoot("rtl_chat", rtl = true) { ChatScreen(ruChat, ChatActions()) }
 

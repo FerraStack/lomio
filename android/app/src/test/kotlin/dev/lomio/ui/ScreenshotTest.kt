@@ -689,21 +689,22 @@ class ScreenshotTest {
 
   @Test fun onboardingPickDark() = shootPicker(dark = true)
 
-  /** The English picker with a pick other than the recommendation (Bonsai): two phone frames, each audited line by line. */
+  /** The English picker with a pick other than the recommendation (Bonsai): two phone-width frames ending on whole rows, each audited line by line. */
   private fun shootPicker(dark: Boolean) {
     val state = onboarding.copy(step = OnboardingStep.PICK, selected = 0)
-    compose.setContent {
-      CompositionLocalProvider(LocalInspectionMode provides true) {
-        LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) {
-          OnboardingScreen(state, OnboardingActions())
-        }
-      }
-    }
-    compose.waitForIdle()
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     org.junit.Assert.assertEquals("en", context.resources.configuration.locales[0].language)
-    compose.capturePickerPhoneFrames(context, "en", state) { suffix ->
-      compose.onRoot().captureRoboImage("build/outputs/roborazzi/onboarding_2_pick${suffix}_${if (dark) "dark" else "light"}.png")
+    compose.capturePickerPhoneFrames(
+      context,
+      "en",
+      state,
+      theme = { content ->
+        CompositionLocalProvider(LocalInspectionMode provides true) {
+          LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { content() }
+        }
+      },
+    ) { frame, suffix ->
+      frame.captureRoboImage("build/outputs/roborazzi/onboarding_2_pick${suffix}_${if (dark) "dark" else "light"}.png")
     }
   }
 
