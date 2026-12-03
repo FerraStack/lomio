@@ -168,7 +168,7 @@ fun DrawerContent(
       }
       item(key = "search-field") {
         Column {
-          if (searching) Spacer(Modifier.height(8.dp)) else HorizontalDivider(Modifier.padding(vertical = 8.dp))
+          if (!searching) HorizontalDivider(Modifier.padding(vertical = 8.dp))
           OutlinedTextField(
             value = query,
             onValueChange = actions.onSearch,
@@ -196,7 +196,6 @@ fun DrawerContent(
             icon = { Icon(Icons.AutoMirrored.Outlined.ManageSearch, null) },
             selected = false,
             onClick = { actions.onOpenSearch(query) },
-            modifier = Modifier.padding(top = 4.dp),
           )
         }
       }
@@ -210,13 +209,18 @@ fun DrawerContent(
         }
       }
       history.forEach { (bucket, items) ->
-        item(key = "h-${bucket.name}") {
-          Text(
-            bucket.title(),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-          )
+        // The hits of a search are one list: date headings would push the first hit under the keyboard
+        // of a short landscape window (the viewport above it holds the field, the message-search row
+        // and one hit, no more).
+        if (!searching) {
+          item(key = "h-${bucket.name}") {
+            Text(
+              bucket.title(),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+            )
+          }
         }
         items(items, key = { it.id }) { c ->
           HistoryRow(

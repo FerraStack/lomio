@@ -256,7 +256,7 @@ class UiAuditDeviceTest {
           val drawer = compose.onNodeWithTag("drawer_viewport")
           compose.onNodeWithContentDescription("Open menu").performClick()
           drawer.performScrollToNode(hasText("Settings"))
-          compose.onNodeWithText("Settings").performClick()
+          compose.onNode(hasText("Settings") and hasAnyAncestor(hasTestTag("drawer_viewport"))).performClick()
           waitForText("Show generation stats")
 
           val beforeRotation = compose.activity
@@ -529,7 +529,7 @@ class UiAuditDeviceTest {
       drawer.performScrollToNode(hasTestTag("drawer_search_input"))
     } else {
       drawer.performScrollToNode(hasText(destination))
-      compose.onNodeWithText(destination).performClick()
+      compose.onNode(hasText(destination) and hasAnyAncestor(hasTestTag("drawer_viewport"))).performClick()
     }
   }
 
@@ -605,7 +605,7 @@ class UiAuditDeviceTest {
         if (!insets().isVisible(WindowInsetsCompat.Type.ime())) problems += "the keyboard closed while scrolling to the end"
         if (scrolling.onChildren().fetchSemanticsNodes().isEmpty()) problems += "the list has no items to reach"
         else {
-          check("the last item of the scroll range", scrolling.onChildren().onLast())
+          check("the last item of the scroll range", lastLeaf(scrolling))
           if (list.isNotEmpty()) {
             val named = compose.onAllNodesWithText(list)
             if (named.fetchSemanticsNodes().isEmpty()) problems += "the last result '$list' is not on screen at the end of the list"
@@ -615,6 +615,13 @@ class UiAuditDeviceTest {
       }
     }
     return problems
+  }
+
+  /** The last node at the end of a list's last branch: a route may wrap its rows in one column. */
+  private fun lastLeaf(list: SemanticsNodeInteraction): SemanticsNodeInteraction {
+    var node = list.onChildren().onLast()
+    while (node.onChildren().fetchSemanticsNodes().isNotEmpty()) node = node.onChildren().onLast()
+    return node
   }
 
   private val HF_HITS = (1..40).map { "org/audit-hit-$it-GGUF" }
@@ -677,7 +684,8 @@ class UiAuditDeviceTest {
     if (runCatching { compose.onNodeWithText("Show generation stats").isDisplayed() }.getOrDefault(false)) return
     compose.onNodeWithContentDescription("Open menu").performClick()
     compose.onNodeWithTag("drawer_viewport").performScrollToNode(hasText("Settings"))
-    compose.onNodeWithText("Settings").performClick()
+    // The screen's own title can read "Settings" too: take the drawer's row.
+    compose.onNode(hasText("Settings") and hasAnyAncestor(hasTestTag("drawer_viewport"))).performClick()
     waitForText("Show generation stats")
   }
 
