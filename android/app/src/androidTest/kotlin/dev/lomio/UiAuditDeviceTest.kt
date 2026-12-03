@@ -43,6 +43,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
@@ -286,18 +288,31 @@ class UiAuditDeviceTest {
           // (not clipped by the viewport) and above the keyboard together.
           search.assertTextContains("Orchard")
           assertTrue("the keyboard closed before the result could be selected", insets().isVisible(WindowInsetsCompat.Type.ime()))
-          val kept = listOf(
+          // The field, the clear control and the message-search action must be whole above the keyboard
+          // together. The first hit must be too where the viewport has the room; a short window with a
+          // tall keyboard (landscape with the gesture bar's keyboard strip leaves about 150dp) cannot
+          // hold all four, and there the hit must be reachable: whole above the keyboard once scrolled to.
+          val together = listOf(
             "the query field" to search,
             "the clear control" to compose.onNodeWithContentDescription("Clear search"),
             "the message-search action" to compose.onNodeWithText("Search messages for", substring = true),
-            "the first hit" to compose.onNode(result),
           )
-          val problems = kept.flatMap { (what, node) -> wholeAboveKeyboard(what, node) }
-          capture("e2e_audit_drawer_ime_$suffix", enforceContrast = false)
-          assertTrue("drawer search ($suffix): $problems", problems.isEmpty())
+          val problems = together.flatMap { (what, node) -> wholeAboveKeyboard(what, node) }
           val field = search.fetchSemanticsNode().boundsInRoot
           val hit = compose.onNode(result).fetchSemanticsNode().boundsInRoot
           assertTrue("the hit must sit below the query field: $hit under $field", hit.top >= field.bottom)
+          val hitFits = wholeAboveKeyboard("the first hit", compose.onNode(result)).isEmpty()
+          capture("e2e_audit_drawer_ime_$suffix", enforceContrast = false)
+          assertTrue("drawer search ($suffix): $problems", problems.isEmpty())
+          if (!hitFits) {
+            drawer.performScrollToNode(result)
+            compose.waitForIdle()
+            val reachable = wholeAboveKeyboard("the first hit", compose.onNode(result))
+            capture("e2e_audit_drawer_ime_hit_reached_$suffix", enforceContrast = false)
+            assertTrue("drawer search ($suffix): the first hit is not reachable above the keyboard: $reachable", reachable.isEmpty())
+            drawer.performScrollToNode(hasTestTag("drawer_search_input"))
+            compose.waitForIdle()
+          }
           // (The frame above was taken with the keyboard up: a real keyboard sits over its own copy
           // of the navigation bar, so contrast is recorded there and enforced on closed frames.)
           // Clearing the query while the keyboard is up must put the navigation back in view: New chat
@@ -439,7 +454,9 @@ class UiAuditDeviceTest {
             showChatScreen(chat.id)
             openDrawerDestination("Models")
             // The card arrives with the Room flow, a moment after the screen: wait for it.
-            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Settings for ${auditModel.displayName}").fetchSemanticsNodes().isNotEmpty() }
+            runCatching {
+              compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Settings for ${auditModel.displayName}").fetchSemanticsNodes().isNotEmpty() }
+            }.onFailure { throw AssertionError("no card for ${auditModel.displayName} on the Models screen ($suffix); the screen:\n" + compose.onRoot().printToString(10), it) }
             compose.onNodeWithContentDescription("Settings for ${auditModel.displayName}").performClick()
             focusAndAssertClearOfKeyboard("model_settings", suffix, scroll = true, listLast = "") { it.onLast() }
             // Settings.
@@ -691,12 +708,15 @@ class UiAuditDeviceTest {
 
   private fun openSettings() {
     awaitStableActivity()
-    if (runCatching { compose.onNodeWithText("Show generation stats").isDisplayed() }.getOrDefault(false)) return
+    // Settings is a plain column: its rows exist even where a short (landscape) window shows only
+    // the first of them, so "open" means "present", not "displayed".
+    fun settingsOpen() = compose.onAllNodesWithText("Show generation stats").fetchSemanticsNodes().isNotEmpty()
+    if (settingsOpen()) return
     compose.onNodeWithContentDescription("Open menu").performClick()
     compose.onNodeWithTag("drawer_viewport").performScrollToNode(hasText("Settings"))
     // The screen's own title can read "Settings" too: take the drawer's row.
     compose.onNode(hasText("Settings") and hasAnyAncestor(hasTestTag("drawer_viewport"))).performClick()
-    waitForText("Show generation stats")
+    compose.waitUntil(10_000) { settingsOpen() }
   }
 
   @Test
