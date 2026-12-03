@@ -56,14 +56,38 @@ class NavigationMeasurementTest {
       val bar = Bar(horizontal, light)
       bar.mark(0.28f, Color.rgb(40, 40, 40))
       bar.mark(0.72f, Color.rgb(40, 40, 40))
-      // Home is there but as light as the bar; an unrelated mark sits next to Recents.
+      // Home is there but as light as the bar; an unrelated mark sits beside it, still in the part
+      // of the bar that used to count as Home's (0.59), and another next to Recents.
       bar.mark(0.5f, Color.rgb(245, 245, 245))
+      bar.mark(0.59f, Color.rgb(40, 40, 40))
       bar.mark(0.80f, Color.rgb(40, 40, 40))
       val c = measure(bar)
       assertTrue("Back reads: $c", c[0] >= 3.0)
       assertTrue("Home must fail on its own: $c", c[1] < 3.0)
       assertTrue("Recents reads: $c", c[2] >= 3.0)
     }
+  }
+
+  @Test
+  fun anInvisibleHomeFailsWithAMarkOnTheOtherSideOfItToo() {
+    for (horizontal in listOf(true, false)) {
+      val bar = Bar(horizontal, light)
+      bar.mark(0.28f, Color.rgb(40, 40, 40))
+      bar.mark(0.72f, Color.rgb(40, 40, 40))
+      bar.mark(0.5f, Color.rgb(245, 245, 245))
+      bar.mark(0.40f, Color.rgb(40, 40, 40))
+      val c = measure(bar)
+      assertTrue("Home must fail on its own: $c", c[1] < 3.0)
+    }
+  }
+
+  @Test
+  fun aHomeGlyphAHairOffCentreStillReads() {
+    val bar = Bar(horizontal = true, background = light)
+    bar.mark(0.28f, Color.rgb(40, 40, 40))
+    bar.mark(0.52f, Color.rgb(40, 40, 40))
+    bar.mark(0.72f, Color.rgb(40, 40, 40))
+    assertTrue("${measure(bar)}", measure(bar).all { it >= 3.0 })
   }
 
   @Test

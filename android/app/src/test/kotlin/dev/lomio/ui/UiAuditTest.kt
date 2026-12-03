@@ -692,30 +692,45 @@ class UiAuditTest {
     compose.onNodeWithText(pausedLabel, substring = true).assertIsDisplayed()
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_paused_large_font_${suffix(dark)}.png")
     // Bring the queued row into view the way assistive technology and focus do (no extra swipes):
-    // its status and both actions must be whole, inside the list's viewport, and that viewport
-    // must end above the Add model button, so nothing the list shows can be under it.
+    // its status and both actions must be whole (measured from their full, unclipped bounds, since
+    // a node's clipped bounds always look inside the list), inside the list's viewport, and that
+    // viewport must end above the Add model button, so nothing the list shows can be under it.
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(queuedLabel))
     compose.waitForIdle()
     val list = compose.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
-    val status = compose.onNodeWithText(queuedLabel).fetchSemanticsNode().boundsInRoot
-    val pause = compose.onNodeWithText(pauseAction).fetchSemanticsNode().boundsInRoot
-    val cancel = compose.onAllNodesWithText(cancelAction).onLast().fetchSemanticsNode().boundsInRoot
-    val add = compose.onNodeWithText(addLabel).fetchSemanticsNode().boundsInRoot
+    val status = whole(compose.onNodeWithText(queuedLabel))
+    val pause = whole(compose.onNodeWithText(pauseAction))
+    val cancel = whole(compose.onAllNodesWithText(cancelAction).onLast())
+    val add = whole(compose.onNodeWithText(addLabel))
     compose.onNodeWithText(pauseAction).assertIsDisplayed()
     compose.onAllNodesWithText(cancelAction).onLast().assertIsDisplayed()
     assertTrue("status is cut at the top of the list: $status $list", status.top >= list.top)
     assertTrue("status runs into Pause: $status $pause", status.bottom <= pause.top)
-    val lowest = maxOf(pause.bottom, cancel.bottom)
-    assertTrue("Pause/Cancel ($lowest) are cut by the list's edge (${list.bottom})", lowest <= list.bottom)
+    for ((name, box) in listOf("Pause" to pause, "Cancel" to cancel)) {
+      assertTrue("$name is cut at the top of the list: $box $list", box.top >= list.top)
+      assertTrue("$name is cut at the bottom of the list: $box $list", box.bottom <= list.bottom)
+      assertTrue("$name is cut at the sides of the list: $box $list", box.left >= list.left && box.right <= list.right)
+      assertTrue("$name sits under the Add model button: $box $add", box.bottom <= add.top)
+    }
     assertTrue("the list (${list.bottom}) runs under the Add model button (${add.top})", list.bottom <= add.top)
-    assertTrue("Pause/Cancel ($lowest) sit under the Add model button (${add.top})", lowest <= add.top)
-    // And the end of the list: the last recommended card is whole above the button too.
+    // The queued frame is the one just measured: status, Pause and Cancel whole, button clear.
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_queued_large_font_${suffix(dark)}.png")
+    // And the end of the list, as its own frame: the last recommended card is whole above the button too.
     val lastTitle = RECOMMENDED.last().title
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(lastTitle))
     compose.waitForIdle()
-    val last = compose.onAllNodesWithText(lastTitle).onFirst().fetchSemanticsNode().boundsInRoot
+    val last = whole(compose.onAllNodesWithText(lastTitle).onFirst())
     assertTrue("the last card's title ($last) is under the Add model button (${add.top})", last.bottom <= add.top)
-    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_queued_large_font_${suffix(dark)}.png")
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_last_card_large_font_${suffix(dark)}.png")
+  }
+
+  /** A node's full bounds in the root, not clipped to its scroll container like `boundsInRoot`. */
+  private data class Whole(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+  private fun whole(node: SemanticsNodeInteraction): Whole {
+    val n = node.fetchSemanticsNode()
+    val at = n.positionInRoot
+    return Whole(at.x, at.y, at.x + n.size.width, at.y + n.size.height)
   }
 
   @Test @Config(qualifiers = "ru-w320dp-h640dp")
@@ -813,6 +828,46 @@ class UiAuditTest {
     assertEquals("", query.value)
     assertNavigationAtTheTop()
   }
+
+  // UI-26 entry: the drawer is scrolled so a destination (About) is the first item on screen and the
+  // field sits just beneath it; typing a query that matches a long history removes that item. The
+  // list must start at the field, not keep the old index (which points below the field), so the
+  // field, the clear control, message search and the first hit are whole inside the viewport.
+  private fun drawerSearchEntryFromAScrolledDrawer(dark: Boolean) {
+    val query = mutableStateOf("")
+    val history = listOf(HistoryBucket.TODAY to listOf(orchard) + (1..30).map { ConversationSummary("c$it", "Orchard note $it", false, 1_794_000_000_000L - it, null) })
+    setContent(dark) {
+      DrawerContent(Destination.CHAT, null, query.value, history, DrawerActions(onSearch = { query.value = it }))
+    }
+    val viewport = compose.onNodeWithTag("drawer_viewport")
+    viewport.performScrollToNode(hasText("About") and hasAnyAncestor(hasTestTag("drawer_viewport")))
+    compose.waitForIdle()
+    compose.onNodeWithTag("drawer_search_input").performTextInput("Orchard")
+    compose.waitForIdle()
+    val box = viewport.fetchSemanticsNode().boundsInRoot
+    val parts =
+      listOf(
+        "query field" to compose.onNodeWithTag("drawer_search_input"),
+        "clear control" to compose.onNodeWithContentDescription("Clear search"),
+        "message search" to compose.onNodeWithText("Search messages for", substring = true),
+        "first hit" to compose.onNodeWithText("Orchard notes"),
+      )
+    for ((what, node) in parts) {
+      node.assertIsDisplayed()
+      val w = whole(node)
+      assertTrue("$what is cut by the drawer viewport: $w in $box", w.top >= box.top - 0.5f && w.bottom <= box.bottom + 0.5f)
+    }
+    val field = whole(parts[0].second)
+    val hit = whole(parts[3].second)
+    assertTrue("the first hit sits below the field: $hit under $field", hit.top >= field.bottom)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/drawer_search_entry_scrolled_${suffix(dark)}.png")
+  }
+
+  @Test @Config(qualifiers = "en-w640dp-h240dp")
+  fun drawerSearchEntryFromAScrolledDrawerLight() = drawerSearchEntryFromAScrolledDrawer(dark = false)
+
+  @Test @Config(qualifiers = "en-w640dp-h240dp")
+  fun drawerSearchEntryFromAScrolledDrawerDark() = drawerSearchEntryFromAScrolledDrawer(dark = true)
 
   // Without any further gesture the first things the drawer shows are New chat and the destinations.
   private fun assertNavigationAtTheTop() {

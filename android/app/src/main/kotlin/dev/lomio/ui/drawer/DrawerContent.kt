@@ -114,13 +114,16 @@ fun DrawerContent(
     // IME leaves a short viewport (landscape). The field's clear button (or opening a hit) brings
     // the navigation back.
     val searching = query.isNotBlank()
-    // Leaving the search view inserts the navigation above the field, and a lazy list keeps the
-    // first visible item (the field) anchored: with a long history the viewport would stay on the
-    // field and New chat and the destinations would sit offscreen above it. Go back to the top.
+    // Entering or leaving the search view removes or inserts the navigation above the field. A lazy
+    // list keeps its first visible item anchored by key, but when that item is itself removed (a
+    // destination scrolled to the top) it falls back to the old index, which now points below the
+    // field and the clear control; leaving inserts the navigation above the anchored field. Either
+    // way the viewport must start at the top of the new layout: the field, the clear control, the
+    // message-search action and the first hit.
     val listState = rememberLazyListState()
     var wasSearching by remember { mutableStateOf(searching) }
     LaunchedEffect(searching) {
-      if (wasSearching && !searching) listState.scrollToItem(0)
+      if (wasSearching != searching) listState.scrollToItem(0)
       wasSearching = searching
     }
     LazyColumn(state = listState, modifier = Modifier.imePadding().padding(horizontal = 12.dp).testTag("drawer_viewport")) {

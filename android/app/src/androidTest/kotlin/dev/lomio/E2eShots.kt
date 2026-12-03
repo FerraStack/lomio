@@ -42,8 +42,13 @@ object E2eShots {
     return ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(cmd)).use { it.readBytes() }
   }
 
-  /** Where the three buttons sit along a bar (fractions of its length): Back, Home and Recents each get their own part. */
-  val BUTTON_SLOTS: List<ClosedFloatingPointRange<Float>> = listOf(0.15f..0.383f, 0.383f..0.617f, 0.617f..0.85f)
+  /**
+   * Where the three buttons sit along a bar (fractions of its length): Back, Home and Recents each get
+   * their own part. Home is centred on the bar, so its part is a narrow window around the middle: a
+   * dark mark elsewhere in what used to be Home's third (an unrelated mark beside an invisible Home)
+   * lies outside it and cannot stand in for the glyph.
+   */
+  val BUTTON_SLOTS: List<ClosedFloatingPointRange<Float>> = listOf(0.15f..0.383f, 0.435f..0.565f, 0.617f..0.85f)
 
   /** The gesture handle is centred on the bar. */
   val HANDLE_SLOT: List<ClosedFloatingPointRange<Float>> = listOf(0.3f..0.7f)

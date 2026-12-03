@@ -30,7 +30,7 @@ class HfRoute internal constructor(
   sortState: MutableState<String>,
 ) {
   private var repo by repoState
-  private var query by queryState
+  private var savedQuery by queryState
   private var sortName by sortState
 
   val state: StateFlow<HfUiState> get() = browser.state
@@ -49,7 +49,7 @@ class HfRoute internal constructor(
   }
 
   fun setQuery(q: String) {
-    query = q
+    savedQuery = q
     browser.setQuery(q)
   }
 
@@ -71,7 +71,7 @@ class HfRoute internal constructor(
   /** After process death the restored route has an empty browser: load what the user had open. */
   internal fun restore(screen: Screen) {
     val sort = HfSort.entries.firstOrNull { it.name == sortName } ?: HfSort.TRENDING
-    when (val plan = hfRestorePlan(screen, browser.state.value, repo, query, sort)) {
+    when (val plan = hfRestorePlan(screen, browser.state.value, repo, savedQuery, sort)) {
       is HfRestore.Repo -> {
         browser.restoreSearch(plan.query, plan.sort)
         openRepo(plan.repo)

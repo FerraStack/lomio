@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollTo
@@ -53,6 +55,7 @@ import dev.lomio.data.db.MessageStatus
 import dev.lomio.data.db.ModelEntity
 import dev.lomio.data.db.ModelSource
 import dev.lomio.data.db.ModelState
+import dev.lomio.data.hf.HfClient
 import dev.lomio.data.hf.HfModel
 import dev.lomio.ui.ROUTE_VIEWPORT_TAG
 import dev.lomio.ui.models.HfActions
@@ -74,6 +77,11 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.runner.RunWith
 
 /** Captures real system bars and IME in the API 35 CI emulator. */
@@ -112,6 +120,55 @@ class UiAuditDeviceTest {
       compose.onNodeWithText("Delete chat?").assertDoesNotExist()
       val existing = runBlocking { c.chats.observeHistory("").first().map { it.id } }
       assertTrue(a.id in existing && b.id in existing)
+    } finally {
+      runBlocking {
+        c.chats.delete(a.id)
+        c.chats.delete(b.id)
+        c.settings.update { it.copy(onboardingDone = previous.onboardingDone) }
+      }
+    }
+  }
+
+  /**
+   * The message Delete dialog of chat A is open when a launcher shortcut opens chat B in the same
+   * activity. The dialog must close (a confirm could otherwise reach B's tree), and the stored
+   * messages and the shown leaf of both chats stay exactly as they were.
+   */
+  @Test
+  fun messageDeleteDialogOfOneChatNeverChangesEitherChatWhenAShortcutSwitches() {
+    val c = app.container
+    val previous = runBlocking { c.settings.current() }
+    val (a, b) = runBlocking {
+      c.settings.update { it.copy(onboardingDone = true) }
+      c.chats.create(modelId = null, title = "Orchard plan A").also {
+        c.chats.addMessage(it.id, MessageRole.USER, "Plant pears by the gate.")
+        c.chats.addMessage(it.id, MessageRole.ASSISTANT, "Pears need full sun.")
+      } to c.chats.create(modelId = null, title = "Orchard plan B").also {
+        c.chats.addMessage(it.id, MessageRole.USER, "Plant plums by the fence.")
+        c.chats.addMessage(it.id, MessageRole.ASSISTANT, "Plums like clay.")
+        c.chats.setPinned(it.id, true)
+      }
+    }
+    fun snapshot(id: String) = runBlocking { c.chats.allMessages(id).map { it.id }.sorted() to c.chats.conversation(id)?.leafId }
+    try {
+      val before = snapshot(a.id) to snapshot(b.id)
+      assertEquals(2, before.first.first.size)
+      assertEquals(2, before.second.first.size)
+      openChat(a.id)
+      waitForText("Plant pears by the gate.")
+      compose.onNodeWithText("Plant pears by the gate.").performTouchInput { longClick() }
+      compose.onNodeWithText("Delete").performClick()
+      compose.onNodeWithText("Delete message?").assertIsDisplayed()
+
+      // Same intent and flags as the pinned shortcut, delivered to the already running activity.
+      val activity = compose.activity
+      openChat(b.id)
+      waitForText("Plant plums by the fence.")
+      assertTrue(activity === compose.activity)
+      compose.waitForIdle()
+      compose.onNodeWithText("Delete message?").assertDoesNotExist()
+      assertEquals("chat A's messages and leaf are unchanged", before.first, snapshot(a.id))
+      assertEquals("chat B's messages and leaf are unchanged", before.second, snapshot(b.id))
     } finally {
       runBlocking {
         c.chats.delete(a.id)
@@ -175,8 +232,13 @@ class UiAuditDeviceTest {
   fun drawerSearchWithImeAndRotationWithOppositeSystemTheme() {
     val c = app.container
     val previous = runBlocking { c.settings.current() }
+    // A long history that matches the query, newest last created: the real hits fill the drawer.
+    val extras =
+      runBlocking {
+        c.settings.update { it.copy(onboardingDone = true, dynamicColor = false) }
+        (1..25).map { c.chats.create(modelId = null, title = "Orchard note $it") }
+      }
     val history = runBlocking {
-      c.settings.update { it.copy(onboardingDone = true, dynamicColor = false) }
       c.chats.create(modelId = null, title = "Orchard notes").also {
         c.chats.addMessage(it.id, MessageRole.USER, "Plant a pear tree.")
       }
@@ -208,22 +270,36 @@ class UiAuditDeviceTest {
           capture("e2e_audit_settings_rotated_$suffix")
 
           compose.onNodeWithContentDescription("Open menu").performClick()
-          drawer.performScrollToNode(hasTestTag("drawer_search_input"))
+          // Scroll just enough for a destination (About) to be the first item on screen with the
+          // field beneath it: entering search removes that item, and the list must not keep its
+          // old index, which would sit below the field and the clear control.
+          drawer.performScrollToNode(hasText("About") and hasAnyAncestor(hasTestTag("drawer_viewport")))
           val search = compose.onNodeWithTag("drawer_search_input")
+          if (!search.isDisplayed()) search.performScrollTo()
           search.assertIsDisplayed().performClick()
           awaitIme(true)
-          search.performTextReplacement("Orchard")
+          // Real key events, as a person typing, not a semantics shortcut.
+          E2eShots.shell("input text Orchard")
           val result = hasText("Orchard notes")
-          // The query and a selectable hit must be on screen together, with the keyboard up.
-          search.assertIsDisplayed().assertTextContains("Orchard")
-          compose.waitUntil(5_000) { compose.onNode(result).isDisplayed() }
+          compose.waitUntil(10_000) { compose.onNode(result).isDisplayed() }
+          // The query, the clear control, the message-search action and the first hit must be whole
+          // (not clipped by the viewport) and above the keyboard together.
+          search.assertTextContains("Orchard")
+          assertTrue("the keyboard closed before the result could be selected", insets().isVisible(WindowInsetsCompat.Type.ime()))
+          val kept = listOf(
+            "the query field" to search,
+            "the clear control" to compose.onNodeWithContentDescription("Clear search"),
+            "the message-search action" to compose.onNodeWithText("Search messages for", substring = true),
+            "the first hit" to compose.onNode(result),
+          )
+          val problems = kept.flatMap { (what, node) -> wholeAboveKeyboard(what, node) }
+          capture("e2e_audit_drawer_ime_$suffix", enforceContrast = false)
+          assertTrue("drawer search ($suffix): $problems", problems.isEmpty())
           val field = search.fetchSemanticsNode().boundsInRoot
           val hit = compose.onNode(result).fetchSemanticsNode().boundsInRoot
           assertTrue("the hit must sit below the query field: $hit under $field", hit.top >= field.bottom)
-          assertTrue("the keyboard closed before the result could be selected", insets().isVisible(WindowInsetsCompat.Type.ime()))
-          // A real keyboard sits over its own copy of the navigation bar: its glyph colours are the
-          // keyboard's, not the app's, so contrast is recorded here and enforced on closed frames.
-          capture("e2e_audit_drawer_ime_$suffix", enforceContrast = false)
+          // (The frame above was taken with the keyboard up: a real keyboard sits over its own copy
+          // of the navigation bar, so contrast is recorded there and enforced on closed frames.)
           compose.onNode(result).performClick()
           // The keyboard can cover the whole short chat viewport: close it, then check the destination.
           dismissIme()
@@ -233,10 +309,27 @@ class UiAuditDeviceTest {
         if (initialNight in listOf("yes", "no", "auto")) E2eShots.shell("cmd uimode night $initialNight")
         runBlocking {
           c.chats.delete(history.id)
+          extras.forEach { c.chats.delete(it.id) }
           c.settings.update { it.copy(theme = previous.theme, dynamicColor = previous.dynamicColor, onboardingDone = previous.onboardingDone) }
         }
       }
     }
+  }
+
+  /** Problems with [node] on its full (unclipped) bounds: cut by an edge, empty, or not above the keyboard. */
+  private fun wholeAboveKeyboard(what: String, node: SemanticsNodeInteraction): List<String> {
+    val n = runCatching { node.fetchSemanticsNode() }.getOrNull() ?: return listOf("$what is not on screen")
+    val height = compose.runOnIdle { compose.activity.window.decorView.height }
+    val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
+    val top = n.positionInRoot.y
+    val bottom = top + n.size.height
+    val seen = n.boundsInRoot
+    val problems = mutableListOf<String>()
+    if (ime <= 0) problems += "no keyboard is shown"
+    if (n.size.width <= 0 || n.size.height <= 0) problems += "$what has no size"
+    if (abs(seen.top - top) > 1f || abs(seen.bottom - bottom) > 1f) problems += "$what is cut: full $top..$bottom, visible ${seen.top}..${seen.bottom}"
+    if (top < -1f || bottom > height - ime + 1f) problems += "$what ($top..$bottom) is not above the keyboard, which starts at ${height - ime}"
+    return problems
   }
 
   /**
@@ -293,6 +386,9 @@ class UiAuditDeviceTest {
       c.db.models().upsert(auditModel)
       c.chats.create(modelId = null, title = "Keyboard check").also { c.chats.addMessage(it.id, MessageRole.USER, "Keyboard check message.") }
     }
+    // The Hugging Face search runs on the real route, but against fixed answers instead of the
+    // network: forty results, so the scroll range is real and its last item is a known one.
+    val realHf = seedHfSearch(HF_HITS)
     withDeviceControls {
       try {
         for ((orientation, expected, shape) in
@@ -309,26 +405,28 @@ class UiAuditDeviceTest {
             showChatScreen(chat.id)
             openDrawerDestination("Models")
             compose.onNodeWithContentDescription("Search Hugging Face").performClick()
-            focusAndAssertClearOfKeyboard("hf_search", suffix, scroll = false) { it.onFirst() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(HF_HITS.first().substringAfter('/')).fetchSemanticsNodes().isNotEmpty() }
+            focusAndAssertClearOfKeyboard("hf_search", suffix, scroll = false, listLast = HF_HITS.last().substringAfter('/')) { it.onFirst() }
             // Model settings (Models -> tune button of the model card).
             showChatScreen(chat.id)
             openDrawerDestination("Models")
             compose.onNodeWithContentDescription("Settings for ${auditModel.displayName}").performClick()
-            focusAndAssertClearOfKeyboard("model_settings", suffix, scroll = true) { it.onLast() }
+            focusAndAssertClearOfKeyboard("model_settings", suffix, scroll = true, listLast = "") { it.onLast() }
             // Settings.
             showChatScreen(chat.id)
             openDrawerDestination("Settings")
             waitForText("Show generation stats")
-            focusAndAssertClearOfKeyboard("settings", suffix, scroll = true) { it.onLast() }
+            focusAndAssertClearOfKeyboard("settings", suffix, scroll = true, listLast = "") { it.onLast() }
             // Message search, reached through the drawer's search field.
             showChatScreen(chat.id)
             openDrawerDestination(null)
             compose.onNodeWithTag("drawer_search_input").performTextReplacement("Keyboard")
             compose.onNodeWithText("Search messages for", substring = true).performClick()
-            focusAndAssertClearOfKeyboard("search", suffix, scroll = false) { it.onFirst() }
+            focusAndAssertClearOfKeyboard("search", suffix, scroll = false, listLast = "") { it.onFirst() }
           }
         }
       } finally {
+        restoreHfClient(realHf)
         showChatScreen(chat.id)
         runBlocking {
           c.chats.delete(chat.id)
@@ -369,7 +467,7 @@ class UiAuditDeviceTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasSetTextAction()).performClick()
         awaitIme(true)
-        val problems = keyboardProblems(compose.onNode(hasSetTextAction()))
+        val problems = keyboardProblems(compose.onNode(hasSetTextAction()), list = "control-model-40-GGUF")
         capture("e2e_audit_ime_control_${if (padded) "padded" else "unpadded"}_$suffix", enforceContrast = false)
         if (padded) assertTrue("the padded control must pass the check: $problems", problems.isEmpty())
         else assertTrue("the check did not notice a screen without imePadding", problems.isNotEmpty())
@@ -413,10 +511,19 @@ class UiAuditDeviceTest {
     }
   }
 
+  /**
+   * Focuses the route's field, shows the keyboard and judges two states, each captured when it is
+   * judged: the focused one (the field whole above the keyboard) and the reachable one (after
+   * scrolling to the end of the list, the last item whole above the keyboard). [listLast] names the
+   * route's list: null for a route without one, "" when the list's last item is not a known text,
+   * otherwise the text of the last seeded result, which must be on screen. A route that should
+   * have a list but has none (still loading, failed) is reported, not skipped.
+   */
   private fun focusAndAssertClearOfKeyboard(
     screen: String,
     suffix: String,
     scroll: Boolean,
+    listLast: String?,
     pick: (SemanticsNodeInteractionCollection) -> SemanticsNodeInteraction,
   ) {
     val fields = compose.onAllNodes(hasSetTextAction() and !hasAnyAncestor(hasTestTag("drawer_viewport")))
@@ -427,18 +534,25 @@ class UiAuditDeviceTest {
     awaitIme(true)
     if (scroll) field.performScrollTo()
     // The layout settles a moment after the keyboard reports itself shown.
-    runCatching { compose.waitUntil(5_000) { keyboardProblems(field, lastItem = false).isEmpty() } }
-    val problems = keyboardProblems(field)
-    capture("e2e_audit_${screen}_ime_$suffix", enforceContrast = false)
-    assertTrue("$screen ($suffix): $problems", problems.isEmpty())
+    runCatching { compose.waitUntil(5_000) { keyboardProblems(field, list = null).isEmpty() } }
+    val focused = keyboardProblems(field, list = null)
+    capture("e2e_audit_${screen}_ime_focused_$suffix", enforceContrast = false)
+    assertTrue("$screen ($suffix) focused: $focused", focused.isEmpty())
+    if (listLast != null) {
+      val reachable = keyboardProblems(field, list = listLast)
+      capture("e2e_audit_${screen}_ime_reachable_$suffix", enforceContrast = false)
+      assertTrue("$screen ($suffix) reachable: $reachable", reachable.isEmpty())
+    }
   }
 
   /**
    * What is wrong with the layout while the keyboard is up, measured on full (unclipped) bounds:
-   * the focused field, the screen's viewport and, at the end of the scroll range, the last item
-   * must each be whole (not truncated or empty) and end above the keyboard. Empty when all hold.
+   * the focused field and the screen's viewport must be whole (not truncated or empty) and end
+   * above the keyboard. With [list] (not null) the route must also have a scroll range with items;
+   * after scrolling to its end the last item (and, for a non-empty [list], the item with that
+   * text) must be whole and above the keyboard too. Empty when all hold.
    */
-  private fun keyboardProblems(field: SemanticsNodeInteraction, lastItem: Boolean = true): List<String> {
+  private fun keyboardProblems(field: SemanticsNodeInteraction, list: String?): List<String> {
     val height = compose.runOnIdle { compose.activity.window.decorView.height }
     val ime = insets().getInsets(WindowInsetsCompat.Type.ime()).bottom
     if (ime <= 0) return listOf("no keyboard is shown")
@@ -459,15 +573,57 @@ class UiAuditDeviceTest {
     }
     check("the focused field", field)
     check("the screen's viewport", compose.onNodeWithTag(ROUTE_VIEWPORT_TAG))
-    if (lastItem) {
+    if (list != null) {
       val lists = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(hasTestTag(ROUTE_VIEWPORT_TAG)))
-      if (lists.fetchSemanticsNodes().isNotEmpty()) {
-        val list = lists.onFirst()
-        scrollToEnd(list)
-        if (list.onChildren().fetchSemanticsNodes().isNotEmpty()) check("the last item of the scroll range", list.onChildren().onLast())
+      if (lists.fetchSemanticsNodes().isEmpty()) {
+        problems += "the route has no scrollable list to reach (still loading or failed?)"
+      } else {
+        val scrolling = lists.onFirst()
+        scrollToEnd(scrolling)
+        if (scrolling.onChildren().fetchSemanticsNodes().isEmpty()) problems += "the list has no items to reach"
+        else {
+          check("the last item of the scroll range", scrolling.onChildren().onLast())
+          if (list.isNotEmpty()) {
+            val named = compose.onAllNodesWithText(list)
+            if (named.fetchSemanticsNodes().isEmpty()) problems += "the last result '$list' is not on screen at the end of the list"
+            else check("the last result '$list'", named.onFirst())
+          }
+        }
       }
     }
     return problems
+  }
+
+  private val HF_HITS = (1..40).map { "org/audit-hit-$it-GGUF" }
+
+  /**
+   * Replaces the app's Hugging Face client with one that answers every request with [ids] as the
+   * search result, and returns the original so it can be put back.
+   */
+  private fun seedHfSearch(ids: List<String>): HfClient {
+    val body = ids.joinToString(prefix = "[", postfix = "]") { """{"id":"$it","author":"org","downloads":1000,"likes":1}""" }
+    val http =
+      OkHttpClient.Builder()
+        .addInterceptor { chain ->
+          Response.Builder()
+            .request(chain.request())
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(body.toResponseBody("application/json".toMediaType()))
+            .build()
+        }
+        .build()
+    val container = app.container
+    val field = AppContainer::class.java.getDeclaredField("hfClient").apply { isAccessible = true }
+    val original = field.get(container) as HfClient
+    field.set(container, HfClient(http))
+    return original
+  }
+
+  private fun restoreHfClient(original: HfClient) {
+    val field = AppContainer::class.java.getDeclaredField("hfClient").apply { isAccessible = true }
+    field.set(app.container, original)
   }
 
   /** Swipes a vertical list up until its last child stops moving. */
