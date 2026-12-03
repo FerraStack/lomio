@@ -896,8 +896,10 @@ class UiAuditDeviceTest {
     compose.onNodeWithText("Delete chat?").assertIsDisplayed()
   }
 
+  // While the activity is relaunched (rotation, theme, navigation mode) no compose hierarchy exists for a
+  // moment: that reads as "not yet", not as a failure.
   private fun waitForText(text: String) =
-    compose.waitUntil(10_000) { compose.onNodeWithText(text).isDisplayed() }
+    compose.waitUntil(10_000) { runCatching { compose.onNodeWithText(text).isDisplayed() }.getOrDefault(false) }
 
   private fun rotate(request: Int, expected: Int) {
     compose.activityRule.scenario.onActivity { it.requestedOrientation = request }
