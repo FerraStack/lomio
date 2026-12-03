@@ -228,7 +228,12 @@ private fun RecommendedCard(card: RecommendedCardState, actions: ModelsActions) 
         Text(r.repo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
       Text(recommendedNote(r), style = MaterialTheme.typography.bodyMedium)
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      // Centred: the vision badge is shorter than a chip, and beside one it would sit at the top of the line.
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+      ) {
         listOf(
           tierLabel(r.tier),
           stringResource(R.string.rec_min_ram, r.minRamGb),
