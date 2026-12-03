@@ -80,6 +80,13 @@ class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long =
     const val MAX_IMPORT_BYTES = 64L * 1024 * 1024
 
     /**
+     * Longest title, prompt, message or reasoning text taken in. A database row over the 2 MB cursor
+     * window cannot be read back (the chat would never open); 200,000 characters is 800 KB at worst
+     * and far above any reply a phone model writes.
+     */
+    const val MAX_FIELD_CHARS = 200_000
+
+    /**
      * Reads an export from [input], refusing more than [max] bytes. The size is checked as the bytes
      * arrive, so a file that lies about its length (or a stream with none) is cut off, not buffered.
      */
@@ -175,6 +182,12 @@ class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long =
     if (file.format != ArchiveFile.FORMAT) throw ArchiveException(NOT_LOMIO)
     if (file.version > 1) throw ArchiveException(NEWER_VERSION)
     if (file.version < 1) throw ArchiveException(NOT_LOMIO)
+    val tooLong =
+      file.conversations.any { c ->
+        listOfNotNull(c.title, c.systemPrompt, c.generationJson).any { it.length > MAX_FIELD_CHARS } ||
+          c.messages.any { m -> listOfNotNull(m.content, m.reasoning, m.statsJson).any { it.length > MAX_FIELD_CHARS } }
+      }
+    if (tooLong) throw ArchiveException(TOO_LARGE)
     var imported = 0
     var skipped = 0
     db.withTransaction {

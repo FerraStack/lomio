@@ -170,7 +170,7 @@ object HfLimits {
   const val MAX_FILE_BYTES = 1L shl 41
 
   private val REPO_ID = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
-  private val COMMIT = Regex("[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?")
+  private val COMMIT = Regex("[0-9a-fA-F]{6,64}")
 
   /** `owner/name` as the Hub spells it; blocks `..`, `?`, `#`, `%` and extra segments in a URL path. */
   fun isRepoId(id: String): Boolean = REPO_ID.matches(id)

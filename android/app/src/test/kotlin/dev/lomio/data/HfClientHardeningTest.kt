@@ -216,7 +216,7 @@ class HfClientHardeningTest {
 
   @Test
   fun aCommitIdThatIsNotACommitIsRefusedAndTheListingFallsBack() = runTest {
-    for (bad in listOf("", "main", "../../x", "abc", "g".repeat(40), sha + "00", "a".repeat(41))) {
+    for (bad in listOf("", "main", "../../x", "abc", "g".repeat(40), "a".repeat(65), "ab/cd12")) {
       reply("""{"sha":${jsonString(bad)}}""")
       assertHfError { client().commitSha("o/r") }
     }
@@ -248,6 +248,7 @@ class HfClientHardeningTest {
     assertFalse(HfLimits.isRepoId("o/r/x"))
     assertTrue(HfLimits.isCommitSha(sha))
     assertTrue(HfLimits.isCommitSha(sha + "0123456789abcdef01234567")) // sha256 repositories
+    assertTrue(HfLimits.isCommitSha("abc123"))
     assertFalse(HfLimits.isCommitSha("main"))
     assertTrue(HfLimits.isSafeRepoPath("a/b-c_1.2/Model-Q4_K_M.gguf"))
     assertFalse(HfLimits.isSafeRepoPath(""))

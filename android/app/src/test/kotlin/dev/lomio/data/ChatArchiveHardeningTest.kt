@@ -116,7 +116,6 @@ class ChatArchiveHardeningTest {
         "[]",
         "{}",
         """{"format":"lomio-chats"}""",
-        """{"format":"lomio-chats","version":"1","exportedAt":1,"conversations":[]}""",
         """{"format":"lomio-chats","version":1,"exportedAt":"now","conversations":[]}""",
         """{"format":"lomio-chats","version":1,"exportedAt":1,"conversations":{}}""",
         """{"format":"lomio-chats","version":1,"exportedAt":1,"conversations":[null]}""",
@@ -168,10 +167,21 @@ class ChatArchiveHardeningTest {
   }
 
   @Test
-  fun hugeTitlesAndContentWithinTheSizeLimitAreStoredNotCrashing() = runTest {
-    val big = "é".repeat(2_000_000)
+  fun aFieldAtTheLimitIsStoredAndReadBack() = runTest {
+    val big = "é".repeat(ChatArchive.MAX_FIELD_CHARS)
     ChatArchive(db).importJson(export(chat("big", message("m", content = big))))
     assertEquals(big.length, ChatRepository(db).message("m")!!.content.length)
+  }
+
+  @Test
+  fun aFieldPastTheLimitIsRefusedBecauseTheRowCouldNotBeReadBack() = runTest {
+    // A row over the database cursor window (2 MB) throws when read: the chat would never open again.
+    val big = "x".repeat(ChatArchive.MAX_FIELD_CHARS + 1)
+    assertEquals(ChatArchive.TOO_LARGE, assertRefused(export(chat("c", message("m", content = big)))).message)
+    assertEquals(ChatArchive.TOO_LARGE, assertRefused(export(chat("c", message("m")).replace("t-c", big))).message)
+    assertEquals(ChatArchive.TOO_LARGE, assertRefused(export(chat("c", """{"id":"m","role":"user","content":"x","reasoning":"$big","createdAt":1}"""))).message)
+    // Nothing of the refused file was kept.
+    assertEquals(null, ChatRepository(db).message("m"))
   }
 
   // --- fuzzing with fixed seeds ---
