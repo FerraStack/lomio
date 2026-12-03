@@ -317,7 +317,7 @@ class UiAuditDeviceTest {
           assertTrue("New chat ($clearedTop..$clearedBottom) is under the keyboard, which starts at $keyboardTop", clearedBottom <= keyboardTop + 1f)
           capture("e2e_audit_drawer_cleared_$suffix", enforceContrast = false)
           // Type the query again to open the hit.
-          if (!search.isDisplayed()) search.performScrollTo()
+          drawer.performScrollToNode(hasTestTag("drawer_search_input"))
           search.performClick()
           awaitIme(true)
           E2eShots.shell("input text Orchard")

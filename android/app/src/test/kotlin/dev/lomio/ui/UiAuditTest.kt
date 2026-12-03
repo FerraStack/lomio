@@ -723,7 +723,8 @@ class UiAuditTest {
     val lastTitle = RECOMMENDED.last().title
     compose.onNode(hasScrollAction()).performScrollToNode(hasText(lastTitle))
     compose.waitForIdle()
-    val last = whole(compose.onAllNodesWithText(lastTitle).onFirst())
+    // The title as its own text: the card that merges it can be taller than the viewport at this size.
+    val last = whole(compose.onAllNodesWithText(lastTitle, useUnmergedTree = true).onFirst())
     assertTrue("the last card's title ($last) is under the Add model button (${add.top})", last.bottom <= add.top)
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/${locale}_models_last_card_large_font_${suffix(dark)}.png")
   }
