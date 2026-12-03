@@ -122,10 +122,10 @@
     <string name="models_imported_msg">Імпортовано: %1$s</string>
     <string name="models_import_failed">Не вдалося імпортувати: %1$s</string>
     <string name="models_downloading_msg">Завантажуємо %1$s</string>
-    <string name="rec_gemma1b">Маленька й швидка — для телефонів із 4–6 ГБ.</string>
-    <string name="rec_qwen17">Модель із міркуваннями та перемикачем «Думати».</string>
-    <string name="rec_llama3b">Надійний універсал для телефонів із 8 ГБ.</string>
-    <string name="rec_gemma4b">Найкраща якість у списку; потрібно від 8 ГБ ОЗП.</string>
+    <string name="rec_tier_tiny">Крихітна</string>
+    <string name="rec_tier_small">Мала</string>
+    <string name="rec_tier_medium">Середня</string>
+    <string name="rec_min_ram">Орієнтир: %1$d ГБ ОЗП</string>
     <string name="memory_wont_fit_title">Найімовірніше, не вміститься в пам’ять</string>
     <string name="memory_tight_title">Пам’яті впритул</string>
     <string name="memory_needs">Моделі %1$s потрібно близько %2$s, доступно близько %3$s.</string>

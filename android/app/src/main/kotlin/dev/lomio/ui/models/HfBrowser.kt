@@ -30,6 +30,8 @@ class HfBrowser(
   private val searchFailed: () -> String,
   private val listFailed: () -> String,
   private val debounceMs: Long = 350,
+  /** Called when the open repo is left (see [back]), so a caller holding state about it can drop it. */
+  private val onRepoClosed: () -> Unit = {},
 ) {
   private val _state = MutableStateFlow(HfUiState())
   val state: StateFlow<HfUiState> = _state.asStateFlow()
@@ -96,6 +98,7 @@ class HfBrowser(
     if (_state.value.repo == null) return false
     repoRequest.cancel()
     repoJob?.cancel()
+    onRepoClosed()
     _state.update { it.copy(repo = null, files = emptyList(), projector = null, filesLoading = false, repoError = null) }
     // After a restored repo the search list is empty: load it so the screen is not blank.
     if (_state.value.results.isEmpty()) search(debounce = false)

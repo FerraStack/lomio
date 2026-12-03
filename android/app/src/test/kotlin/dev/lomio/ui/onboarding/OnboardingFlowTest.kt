@@ -10,8 +10,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import dev.lomio.data.db.ModelEntity
+import dev.lomio.data.db.ModelSource
+import dev.lomio.data.db.ModelState
 import dev.lomio.data.settings.ThemeMode
 import dev.lomio.domain.Fit
+import dev.lomio.ui.components.Format
 import dev.lomio.ui.models.RECOMMENDED
 import dev.lomio.ui.theme.LomioTheme
 import org.junit.Assert.assertEquals
@@ -27,6 +31,47 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = RobolectricDeviceQualifiers.Pixel7)
 class OnboardingFlowTest {
   @get:Rule val compose = createComposeRule()
+
+  @Test
+  @Config(qualifiers = "+en-rUS")
+  fun downloadProgressIncludesThePartlyDownloadedProjector() {
+    val model = RECOMMENDED.single { it.title == "Qwen3.5 2B" }
+    val projector = requireNotNull(model.projector)
+    val row = ModelEntity(
+      id = "starter",
+      source = ModelSource.HF,
+      displayName = model.title,
+      sizeBytes = model.sizeBytes,
+      state = ModelState.DOWNLOADING,
+      bytesDone = 1_800_000_000,
+      createdAt = 0,
+      mmprojFile = projector.file,
+      mmprojSize = projector.sizeBytes,
+    )
+    val download = row.toStarterDownload() as StarterDownload.Running
+    assertTrue(row.bytesDone in (row.sizeBytes + 1) until model.totalBytes)
+    assertEquals(1_949_063_104L, download.total)
+    assertEquals(1_800_000_000L, download.bytesDone)
+    assertEquals(row.sizeBytes, (row.copy(mmprojSize = null).toStarterDownload() as StarterDownload.Running).total)
+    assertEquals(StarterDownload.Ready, row.copy(state = ModelState.READY).toStarterDownload())
+    assertEquals(
+      StarterDownload.Failed("paused by error"),
+      row.copy(state = ModelState.ERROR, errorMessage = "paused by error").toStarterDownload(),
+    )
+    compose.setContent {
+      LomioTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+        OnboardingScreen(
+          OnboardingUiState(step = OnboardingStep.DOWNLOAD, download = download),
+          OnboardingActions(),
+        )
+      }
+    }
+    compose.onNodeWithText("92%").assertExists()
+    compose.onNodeWithText(
+      "${Format.bytes(1_800_000_000)} of ${Format.bytes(1_949_063_104)}.",
+      substring = true,
+    ).assertExists()
+  }
 
   @Test
   fun welcomeToPickToDownload() {

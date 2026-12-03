@@ -1,0 +1,135 @@
+# Recommended models (refreshed 2026-12-02)
+
+The starter list on the Models screen and in onboarding lives in
+`android/app/src/main/assets/recommended_models.json`. This page records how the current
+list was chosen, so the next refresh can repeat it. Hub metadata and file sizes were checked
+on 2026-12-02 UTC; release dates come from the publishers. Sizes are exact bytes.
+
+## How to refresh
+
+1. Search Hugging Face for new small instruct models (sort by created/trending, filter
+   `text-generation` / `image-text-to-text`) and pick candidates per tier.
+2. Check the architecture is supported by the llama.cpp revision pinned in
+   `android/llama/llama.cpp` (list below), and that a vision model's projector type exists in
+   `tools/mtmd/clip-impl.h` at that revision.
+3. Edit the JSON in display order. Pin the verified Hub commit so sizes and SHA-256 values
+   cannot drift. Catalog v1 requires a single GGUF for weights and, if used, a single GGUF for
+   the projector. Do not put a numbered GGUF shard in either field.
+4. Run `python3 -I scripts/verify-recommended-models.py` (checks each file, size and sha256 at
+   the pinned revision), then `testDebugUnitTest` (the catalog test parses the file).
+
+## llama.cpp support at the pinned revision
+
+The submodule points at llama.cpp commit `cd959bae99ff` (2026-11-04, "bump version to 0.9.0").
+Read from that revision on GitHub:
+
+| Need | Where | Result |
+|---|---|---|
+| `qwen35` (Qwen3.5 text) | `src/llama-arch.cpp` | supported |
+| Bonsai 2 `Q2_0` and its Hadamard rotation | `src/models/qwen35.cpp`, `ggml/src/ggml-cpu/arch/arm/quants.c` | pin is 554 commits ahead of the publisher's minimum [b11556](https://github.com/ggml-org/llama.cpp/releases/tag/b11556); ARM `Q2_0` dot product is present |
+| `gemma4` (Gemma 4) | `src/llama-arch.cpp` | supported |
+| `lfm3` (LFM3) | `src/llama-arch.cpp` | supported |
+| Qwen3.5 vision projector | `conversion/qwen3vl.py` registers `Qwen3_5ForConditionalGeneration`; `qwen3vl_merger` in `tools/mtmd/clip-impl.h` | supported |
+| Gemma 4 vision projector | `gemma4v` in `tools/mtmd/clip-impl.h`, `tools/mtmd/models/gemma4v.cpp` | supported |
+| libmtmd in the app's build | `android/llama/src/main/cpp/CMakeLists.txt` links `mtmd` | yes |
+
+No bump is needed for the chosen list.
+
+## Chosen list (7 entries)
+
+Q4_0 is preferred for models of 3B and up because ARM kernels repack it. LFM3 uses a
+quantization-aware Q4_0 build. Bonsai uses the upstream-compatible Q2_0 packing for its ternary
+weights. Qwen3.5 2B keeps the less compressed Q4_K_M weights and F16 projector as an alternative.
+Each GGUF is pinned to a Hub commit. Vision models download the projector next to the weights.
+"Native context" is the training context from the GGUF header; the app opens chats at 4096.
+
+| Tier | Model | Repo / file | Weights | Projector | Quant | RAM target | License | Public release | Native ctx | Vision |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tiny | Bonsai 2 2B | [prism-ml/Ternary-Bonsai-2-2B-gguf](https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf) `Ternary-Bonsai-2-2B-Q2_0.gguf` | 546,689,504 | `Ternary-Bonsai-2-2B-mmproj-Q8_0.gguf` 364,664,352 | Q2_0 | 3 GB | Apache-2.0 | 2026-10-15 | 262,144 | yes |
+| tiny | LFM3 1.7B | [LiquidAI/LFM3-1.7B-GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) `LFM3-1.7B-QAD-Q4_0.gguf` | 1,049,615,680 | none | Q4_0 (QAD) | 3 GB | LFM Open License v1.0 | 2026-10-27 | 262,144 | no |
+| tiny | Qwen3.5 2B | [unsloth/Qwen3.5-2B-GGUF](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) `Qwen3.5-2B-Q4_K_M.gguf` | 1,280,835,840 | `mmproj-F16.gguf` 668,227,264 | Q4_K_M | 6 GB | Apache-2.0 | 2026-03-02 | 262,144 | yes |
+| small | Gemma 4 E2B | [ggml-org/gemma-4-E2B-it-GGUF](https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF) `gemma-4-E2B-it-Q4_0.gguf` | 2,841,481,184 | `mmproj-gemma-4-E2B-it-Q8_0.gguf` 557,368,096 | Q4_0 | 8 GB | Apache-2.0 | 2026-04-02 | 131,072 | yes |
+| small | Qwen3.5 4B | [unsloth/Qwen3.5-4B-GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) `Qwen3.5-4B-Q4_0.gguf` | 2,583,221,408 | `mmproj-F16.gguf` 672,423,616 | Q4_0 | 8 GB | Apache-2.0 | 2026-03-02 | 262,144 | yes |
+| medium | Gemma 4 E4B | [ggml-org/gemma-4-E4B-it-GGUF](https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF) `gemma-4-E4B-it-Q4_0.gguf` | 4,590,807,392 | `mmproj-gemma-4-E4B-it-Q8_0.gguf` 559,874,848 | Q4_0 | 12 GB | Apache-2.0 | 2026-04-02 | 131,072 | yes |
+| medium | Qwen3.5 9B | [unsloth/Qwen3.5-9B-GGUF](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) `Qwen3.5-9B-Q4_0.gguf` | 5,379,417,312 | `mmproj-F16.gguf` 918,166,080 | Q4_0 | 16 GB | Apache-2.0 | 2026-03-02 | 262,144 | yes |
+
+Notes:
+
+- Release dates come from the [Qwen release history](https://github.com/QwenLM/Qwen3.8#news),
+  [Gemma 4 launch](https://blog.google/innovation-and-ai/technology/developers-tools/gemma-4/),
+  [LFM3 launch](https://www.liquid.ai/blog/lfm3) and
+  [Bonsai 2 2B/4B/9B launch](https://prismml.com/news/bonsai-2-family). The Bonsai Hub repo was
+  created in September, but its [first file commit](https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf/commits/main)
+  and public announcement are in October.
+- "Tier" follows the weights (tiny < 1.5 GB, small about 2-3 GB, medium 4-6 GB); the total
+  download of a vision model also includes the projector, and that total is what the app shows.
+- The RAM target is a planning estimate, not a minimum requirement or a performance guarantee.
+  It is the first nominal device class in 2/3/4/6/8/12/16 GiB that returns `FITS` in
+  `MemoryFit` before reading the downloaded header. That estimate includes weights, the
+  unknown-shape cache allowance, runtime buffers and the projector with its buffers. It assumes
+  the app has the maximum permitted budget (70% of nominal RAM, with a further 15% margin
+  for `FITS`). Actual reported and available RAM may be lower. For example, Gemma 4 E2B needs
+  about 4.94 GB against the 4.51 GB budget on a full 6 GiB device. Qwen3.5 4B and Gemma 4 E4B
+  likewise exceed their former 6 and 8 GB targets. The in-app fit status uses actual available
+  RAM, and the test checks each nominal target with the same pre-download estimator.
+- Gemma 4 E2B/E4B store roughly 5B/8B parameters with per-layer embeddings but compute with
+  2.3B/4.5B "effective" parameters (model card), which is why a 2B-class model is a 2.8 GB file.
+- LFM3 is the only entry that is not Apache-2.0: it uses Liquid AI's own LFM Open License
+  (model card: `license: other`, `lfm1.0`). Lomio only links to it; the user downloads it.
+- Every vision model here is natively multimodal; the app attaches the projector automatically.
+  Gemma 4 E2B/E4B also accept audio upstream, which Lomio does not use.
+- File sizes, SHA-256 and pinned commits were re-checked with
+  `scripts/verify-recommended-models.py`. Independently, all 13 files answered HTTP 200 at
+  `resolve/<commit>/<file>` with the expected `Content-Length`.
+
+## Recent alternatives and tradeoffs
+
+- **Bonsai 2 2B vs. Qwen3.5 2B.** The catalog now puts Bonsai first for the lowest storage
+  and RAM tier. Its Q2_0 weights and Q8_0 projector total 911,353,856 bytes, about 53% less
+  than Qwen's 1,949,063,104 bytes. The same Lomio estimator needs 1.55 GB for Bonsai and
+  3.00 GB for Qwen. PrismML reports better instruction following but lower knowledge,
+  reasoning and OCR scores than full-precision Qwen3.5 2B. That is not a head-to-head test
+  of these Android GGUFs. We keep Qwen's less compressed Q4_K_M weights and F16 projector
+  for users who can spare the resources and prefer less compression. Both Bonsai files'
+  headers match the pinned runtime (`qwen35` and `qwen3vl_merger`). Do not substitute
+  Bonsai's smaller PQ2_0 or PTQ1_0 variants, which require its llama.cpp fork.
+  [Publisher benchmarks](https://prismml.com/news/bonsai-2-family) · [GGUF model card](https://huggingface.co/prism-ml/Ternary-Bonsai-2-2B-gguf)
+- **Ornith 1.5 9B vs. Qwen3.5 9B.** August's MIT-licensed Ornith uses the same `qwen35`
+  architecture, a `qwen3vl_merger` projector and 262,144-token native context. The publisher
+  reports 70.6 vs. 53.2 on SWE-bench Verified, but the setup uses an agent harness and a
+  256K context, not short chat or image prompts on a phone. Its official
+  `Ornith-1.5-9B-Q4_K_M.gguf` and `mmproj-Ornith-1.5-9B-BF16.gguf` total 6,701,795,488
+  bytes versus Qwen's 6,297,583,392. Lomio estimates 9.45 GB vs. 8.91 GB. At 12 GiB
+  nominal, that puts Ornith over budget and Qwen in `TIGHT`; both target 16 GB for
+  `FITS`. Keep Qwen in the general-chat and vision slot for its smaller download and
+  memory footprint. Revisit Ornith if a leaner build has evidence for those tasks.
+  [Publisher launch](https://ornith.ai/ornith_1_5.html) · [GGUF files and benchmarks](https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF)
+
+## Considered and not chosen
+
+| Model | Why not |
+|---|---|
+| Qwen3.5 0.8B ([unsloth](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF), 532 MB) | Too weak to recommend as a chat model; LFM3 1.7B covers the low-RAM tier. Still easy to find through Hugging Face search. |
+| Gemma 4 E2B/E4B QAT ([google/gemma-4-E4B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf)) | Better quality-aware Q4_0, but 5.15 GB weights and a 0.99 GB BF16-only projector (E4B), 3.35 GB for E2B; the plain Q4_0 builds fit their tiers. A good swap when the target phones are bigger. |
+| Gemma 4 12B QAT ([google/gemma-4-12B-it-qat-q4_0-gguf](https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf), 6.98 GB) | Beyond the 4-6 GB medium tier. |
+| Granite 4.2 3B ([ibm-granite/granite-4.2-3b-GGUF](https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF), 2.13 GB Q4_0, Apache-2.0, 2026-08-12) | Supported (`granite`), but text-only and not clearly ahead of the Qwen3.5 4B / Gemma 4 E2B pair. |
+| MiniCPM5 2B ([openbmb/MiniCPM5-2B-GGUF](https://huggingface.co/openbmb/MiniCPM5-2B-GGUF), 1.56 GB Q4_K_M, Apache-2.0, 2026-09-05) | Text only; the list already has two models at this size. |
+| LFM3-VL 2B ([LiquidAI/LFM3-VL-2B-GGUF](https://huggingface.co/LiquidAI/LFM3-VL-2B-GGUF)) | Supported (`lfm3vl`), but the same license caveat and Qwen3.5 2B already covers small vision. |
+| Qwen3.6 / Qwen3.8 families | Only large models (27B and bigger, MoE) turned up on Hugging Face searches today; no phone-sized release found. |
+| Previous list: Gemma 3 1B/4B, Qwen3 1.7B, Llama 3.2 3B | Superseded by Gemma 4 and Qwen3.5 (2024-2025 releases). Already-downloaded copies keep working; they are ordinary rows in the user's library. |
+
+## Deferred
+
+- **Microsoft Aion-1.0-Instruct 2.3B** ([model](https://huggingface.co/microsoft/Aion-1.0-Instruct-2.3B),
+  MIT, 2026-11-18): newest small instruct model found, but the architecture (`aion_instruct`)
+  does not exist in `src/llama-arch.cpp` at the pinned llama.cpp revision and there is no
+  publisher GGUF yet (only community conversions). Revisit after a llama.cpp bump.
+- Remote catalog refresh (fetching this list from a server) was out of scope for this change;
+  the JSON asset is the single place to edit.
+
+## Sources
+
+- Hugging Face model, tree and file pages linked above (read via the public API on 2026-12-02).
+- llama.cpp at the pinned commit: [`src/llama-arch.cpp`](https://github.com/ggml-org/llama.cpp/blob/cd959bae99ff4bed22bef2604f45241c09bbb8c8/src/llama-arch.cpp),
+  [`tools/mtmd/clip-impl.h`](https://github.com/ggml-org/llama.cpp/blob/cd959bae99ff4bed22bef2604f45241c09bbb8c8/tools/mtmd/clip-impl.h),
+  [`conversion/qwen3vl.py`](https://github.com/ggml-org/llama.cpp/blob/cd959bae99ff4bed22bef2604f45241c09bbb8c8/conversion/qwen3vl.py).

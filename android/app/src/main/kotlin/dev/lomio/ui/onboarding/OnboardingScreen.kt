@@ -216,7 +216,7 @@ private fun Feature(icon: ImageVector, title: String, body: String) {
 @Composable
 private fun ColumnScope.Pick(state: OnboardingUiState, actions: OnboardingActions) {
   Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(24.dp))
     Text(stringResource(R.string.onboarding_pick_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)) {
       Icon(Icons.Outlined.Memory, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
@@ -230,28 +230,29 @@ private fun ColumnScope.Pick(state: OnboardingUiState, actions: OnboardingAction
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       state.options.forEachIndexed { i, o -> OptionCard(o, selected = i == state.selected, recommended = i == state.recommendedIndex()) { actions.onSelect(i) } }
     }
-    Text(
-      stringResource(R.string.onboarding_pick_note),
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(top = 16.dp),
-    )
     Spacer(Modifier.height(16.dp))
   }
+  // The note belongs to the Download button, so it stays in view next to it instead of at the end of the list.
+  Text(
+    stringResource(R.string.onboarding_pick_note),
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+  )
   val pick = state.options.getOrNull(state.selected)
   Button(
     onClick = actions.onDownload,
     enabled = pick != null,
     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
   ) {
-    Text(pick?.let { stringResource(R.string.onboarding_download_size, Format.bytes(it.model.sizeBytes)) } ?: stringResource(R.string.onboarding_download))
+    Text(pick?.let { stringResource(R.string.onboarding_download_size, Format.bytes(it.model.totalBytes)) } ?: stringResource(R.string.onboarding_download))
   }
   TextButton(onClick = actions.onSkip, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text(stringResource(R.string.onboarding_skip)) }
 }
 
 /** The preselected recommendation is shown with a "Recommended" tag even after the user changes the pick. */
 private fun OnboardingUiState.recommendedIndex(): Int =
-  dev.lomio.domain.Onboarding.recommend(options.map { it.model.sizeBytes }, options.map { it.fit })
+  dev.lomio.domain.Onboarding.recommend(options.map { it.model.totalBytes }, options.map { it.fit })
 
 @Composable
 private fun OptionCard(o: StarterOption, selected: Boolean, recommended: Boolean, onClick: () -> Unit) {
@@ -290,7 +291,7 @@ private fun OptionCard(o: StarterOption, selected: Boolean, recommended: Boolean
       Text(dev.lomio.ui.models.recommendedNote(o.model), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
         Text(
-          "${Format.bytes(o.model.sizeBytes)} · ${o.model.quant}",
+          "${Format.bytes(o.model.totalBytes)} · ${o.model.quant}",
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
