@@ -74,7 +74,7 @@ class HfBrowser(
         val result = runCatching { fetchSearch(s.query, s.sort) }
         if (result.exceptionOrNull() is CancellationException || !searchRequest.isCurrent(token)) return@launch
         result
-          .onSuccess { r -> _state.update { it.copy(loading = false, results = r) } }
+          .onSuccess { r -> _state.update { it.copy(loading = false, results = r, searched = true) } }
           .onFailure { e -> _state.update { it.copy(loading = false, searchError = e.message ?: searchFailed()) } }
       }
   }

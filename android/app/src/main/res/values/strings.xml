@@ -62,6 +62,7 @@
     <string name="message_regenerate">Regenerate</string>
     <string name="message_more_actions">More actions</string>
     <string name="message_stopped">Stopped</string>
+    <string name="message_stats">%1$d tok · %2$.1f tok/s · TTFT %3$d ms</string>
     <string name="message_failed">Generation failed</string>
     <string name="message_context_full">Cut off — context full. Start a new chat or increase the context size.</string>
     <string name="message_previous_version">Previous version</string>
@@ -144,6 +145,9 @@
     <string name="hf_tight">Tight</string>
     <string name="hf_wont_fit">Won\'t fit</string>
     <string name="hf_search_failed">Search failed</string>
+    <string name="hf_no_results">No models found. Try other words.</string>
+    <string name="hf_downloads_count">Downloads: %1$s</string>
+    <string name="hf_likes_count">Likes: %1$s</string>
     <string name="hf_list_failed">Failed to list files</string>
     <string name="settings_title">Settings</string>
     <string name="settings_appearance">Appearance</string>

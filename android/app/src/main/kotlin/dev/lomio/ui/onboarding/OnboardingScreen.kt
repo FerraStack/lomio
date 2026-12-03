@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -254,6 +256,7 @@ private fun ColumnScope.Pick(state: OnboardingUiState, actions: OnboardingAction
 private fun OnboardingUiState.recommendedIndex(): Int =
   dev.lomio.domain.Onboarding.recommend(options.map { it.model.totalBytes }, options.map { it.fit })
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OptionCard(o: StarterOption, selected: Boolean, recommended: Boolean, onClick: () -> Unit) {
   val shape = RoundedCornerShape(16.dp)
@@ -273,7 +276,13 @@ private fun OptionCard(o: StarterOption, selected: Boolean, recommended: Boolean
   ) {
     RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(horizontal = 4.dp))
     Column(Modifier.weight(1f).padding(start = 4.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      // Flow rows: with a long title or large text the tag and the fit note drop to the next line
+      // instead of being squeezed or pushed out of the card.
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+      ) {
         Text(o.model.title, style = MaterialTheme.typography.titleMedium)
         if (recommended) {
           Text(
@@ -281,15 +290,19 @@ private fun OptionCard(o: StarterOption, selected: Boolean, recommended: Boolean
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimary,
             modifier =
-              Modifier.padding(start = 8.dp)
-                .clip(RoundedCornerShape(50))
+              Modifier.clip(RoundedCornerShape(50))
                 .background(MaterialTheme.colorScheme.primary)
                 .padding(horizontal = 8.dp, vertical = 2.dp),
           )
         }
       }
       Text(dev.lomio.ui.models.recommendedNote(o.model), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = 4.dp),
+      ) {
         Text(
           "${Format.bytes(o.model.totalBytes)} · ${o.model.quant}",
           style = MaterialTheme.typography.labelMedium,
@@ -310,7 +323,7 @@ private fun FitTag(fit: Fit?) {
       Fit.WONT_FIT -> Triple(stringResource(R.string.onboarding_fit_too_big), MaterialTheme.colorScheme.error, Icons.Outlined.WarningAmber)
       null -> return
     }
-  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 10.dp)) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
     Icon(icon, null, Modifier.size(14.dp), tint = color)
     Text(text, style = MaterialTheme.typography.labelMedium, color = color, modifier = Modifier.padding(start = 4.dp))
   }

@@ -177,4 +177,39 @@ class HfBrowserTest {
     assertEquals("live", f.state.query)
     assertEquals(HfSort.TRENDING, f.state.sort)
   }
+
+  /** UI-33: an empty list means "nothing found" only once a search answered; a failure or a pending search is not that. */
+  @Test
+  fun searchedIsSetOnlyByAnAnsweredSearch() = runTest {
+    val gate = CompletableDeferred<List<HfModel>>()
+    var answer: suspend () -> List<HfModel> = { gate.await() }
+    val f = Fixture(this, repo = { listing(it) })
+    f.search = { _, _ -> answer() }
+    assertTrue("nothing asked yet", !f.state.searched)
+
+    f.browser.startSearch()
+    runCurrent()
+    assertTrue(f.state.loading)
+    assertTrue("a pending search has not answered", !f.state.searched)
+
+    gate.complete(emptyList())
+    runCurrent()
+    assertTrue(f.state.results.isEmpty())
+    assertTrue("an answer of no models is an answer", f.state.searched)
+
+    // A failed next search is an error, not "nothing found": the page shows the error first.
+    answer = { error("offline") }
+    f.browser.setSort(HfSort.LIKES)
+    runCurrent()
+    assertEquals("offline", f.state.searchError)
+    assertTrue(f.state.results.isEmpty())
+
+    // A fresh browser whose first search fails never claims "nothing found".
+    val failing = Fixture(this, repo = { listing(it) })
+    failing.search = { _, _ -> error("offline") }
+    failing.browser.startSearch()
+    runCurrent()
+    assertEquals("offline", failing.state.searchError)
+    assertTrue(!failing.state.searched)
+  }
 }
