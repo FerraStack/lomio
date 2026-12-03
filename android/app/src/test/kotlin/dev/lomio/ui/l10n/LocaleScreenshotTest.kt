@@ -196,22 +196,15 @@ class LocaleScreenshotTest {
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingWelcome() = shoot("ru_onboarding_1_welcome") { OnboardingScreen(onboarding, OnboardingActions()) }
 
-  @Test @Config(qualifiers = "+ru") fun ruOnboardingPick() = shootPick("ru", dark = false)
+  // The picker is captured in a window tall enough for the whole list: at phone size the list scrolls,
+  // so some card always runs under the pinned download button with its title half cut.
+  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPick() = shootPick("ru", dark = false)
 
-  @Test @Config(qualifiers = "+ru") fun ruOnboardingPickDark() = shootPick("ru", dark = true)
+  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickDark() = shootPick("ru", dark = true)
 
-  @Test @Config(qualifiers = "+uk") fun ukOnboardingPick() = shootPick("uk", dark = false)
+  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPick() = shootPick("uk", dark = false)
 
-  @Test @Config(qualifiers = "+uk") fun ukOnboardingPickDark() = shootPick("uk", dark = true)
-
-  // The same picker in a window tall enough for the whole list, so every card is in one frame.
-  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickAll() = shootPickAll("ru", dark = false)
-
-  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickAllDark() = shootPickAll("ru", dark = true)
-
-  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickAll() = shootPickAll("uk", dark = false)
-
-  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickAllDark() = shootPickAll("uk", dark = true)
+  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickDark() = shootPick("uk", dark = true)
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingDownload() = shootDownload("ru", dark = false)
 
@@ -249,20 +242,8 @@ class LocaleScreenshotTest {
     compose.onNodeWithText(skip).assertWhollyVisible(skip)
   }
 
-  /**
-   * The unscrolled picker at phone size, heading first. A card is always running past the scroll
-   * edge below the last whole one; the tall frames ([shootPickAll]) show every card in one piece.
-   */
+  /** The unscrolled picker, heading first, in a window tall enough for it: all seven cards, the note and both buttons, none cut. */
   private fun shootPick(language: String, dark: Boolean) {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    assertEquals(language, context.resources.configuration.locales[0].language)
-    setScreen(dark) { OnboardingScreen(pickState, OnboardingActions()) }
-    assertPickFrame(language, cards = 4)
-    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_${if (dark) "dark" else "light"}.png")
-  }
-
-  /** The whole picker in a window tall enough for it: all seven cards, the note and both buttons, none cut. */
-  private fun shootPickAll(language: String, dark: Boolean) {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals(language, context.resources.configuration.locales[0].language)
     setScreen(dark) { OnboardingScreen(pickState, OnboardingActions()) }
@@ -270,7 +251,7 @@ class LocaleScreenshotTest {
     val note = context.getString(R.string.onboarding_pick_note)
     compose.onNodeWithText(note).assertWhollyVisible(note)
     compose.assertFrameIsClean("$language pick, whole list")
-    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_all_${if (dark) "dark" else "light"}.png")
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/${language}_onboarding_2_pick_${if (dark) "dark" else "light"}.png")
   }
 
   /** The projector counts in the total: weights done and part of the projector, from the real catalog values. */
