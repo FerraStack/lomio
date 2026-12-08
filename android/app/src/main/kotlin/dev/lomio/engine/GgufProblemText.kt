@@ -4,9 +4,12 @@ import android.content.res.Resources
 import dev.lomio.R
 import dev.lomio.llama.GgufProblem
 
-/** [GgufProblem] in the app's language; the llama module has no resources of its own. */
-fun GgufProblem.localized(resources: Resources): String =
-  resources.getString(
+/**
+ * [GgufProblem] in the app's language; the llama module has no resources of its own. With
+ * [projector], the text first says that the refused file is the model's image (vision) file.
+ */
+fun GgufProblem.localized(resources: Resources, projector: Boolean = false): String {
+  val reason = resources.getString(
     when (this) {
       GgufProblem.UNREADABLE -> R.string.gguf_unreadable
       GgufProblem.TOO_SMALL -> R.string.gguf_too_small
@@ -24,3 +27,5 @@ fun GgufProblem.localized(resources: Resources): String =
       GgufProblem.CHANGED -> R.string.gguf_changed
     }
   )
+  return if (projector) resources.getString(R.string.gguf_projector, reason) else reason
+}

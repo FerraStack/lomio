@@ -16,6 +16,7 @@ import dev.lomio.data.ModelRepository
 import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.ModelState
 import dev.lomio.data.hf.HfClient
+import dev.lomio.data.networkMessage
 import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.engine.localized
 import dev.lomio.llama.GgufHeader
@@ -163,7 +164,7 @@ class DownloadRunner(private val c: DownloadDeps) {
         // The projector is held to the stricter rules it is loaded with (see PinnedFiles).
         val problem = GgufHeader.inspect(piece.dest, piece.isProjector).problem ?: continue
         piece.dest.delete()
-        throw InvalidModelFileException(problem)
+        throw InvalidModelFileException(problem, piece.isProjector)
       }
       val ready =
         c.models.withMetadata(
@@ -193,7 +194,7 @@ class DownloadRunner(private val c: DownloadDeps) {
       if (transient && attempt < MAX_ATTEMPTS) {
         // Network dropped for longer than the downloader's own retries: back off and resume
         // when connectivity returns.
-        settle(modelId, dest, ModelState.QUEUED, c.text.getString(R.string.dl_waiting_network, e.message.orEmpty()))
+        settle(modelId, dest, ModelState.QUEUED, c.text.getString(R.string.dl_waiting_network, e.networkMessage(c.text) ?: e.message.orEmpty()))
         DownloadOutcome.RETRY
       } else {
         settle(modelId, dest, ModelState.ERROR, userMessage(e))
@@ -245,8 +246,8 @@ class DownloadRunner(private val c: DownloadDeps) {
       e is SizeMismatchException && e.actual > e.expected -> c.text.getString(R.string.dl_size_over, Format.bytes(e.expected))
       // The shortfall, not the size received: two close sizes would round to the same text.
       e is SizeMismatchException -> c.text.getString(R.string.dl_size_short, Format.bytes(e.expected - e.actual), Format.bytes(e.expected))
-      e is InvalidModelFileException -> e.problem.localized(c.text)
-      else -> e.message ?: e.javaClass.simpleName
+      e is InvalidModelFileException -> e.problem.localized(c.text, e.projector)
+      else -> e.networkMessage(c.text) ?: e.message ?: e.javaClass.simpleName
     }
 
   companion object {

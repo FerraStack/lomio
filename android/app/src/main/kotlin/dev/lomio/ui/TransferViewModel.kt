@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.res.Resources
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.data.transfer.ArchiveException
@@ -97,8 +98,10 @@ class TransferViewModel(private val archive: ChatArchive, private val resources:
     withContext(Dispatchers.IO) {
       runCatching {
         val empty = resolver.openInputStream(uri)?.use { it.read() == -1 } == true
-        if (empty) DocumentsContract.deleteDocument(resolver, uri)
+        if (empty) check(DocumentsContract.deleteDocument(resolver, uri)) { "the provider did not delete it" }
       }
+        // Only logged: the user is already told why the export failed.
+        .onFailure { Log.w(TAG, "could not remove the empty export document", it) }
     }
 
   fun import(resolver: ContentResolver, uri: Uri) =
@@ -143,5 +146,6 @@ class TransferViewModel(private val archive: ChatArchive, private val resources:
 
   private companion object {
     const val MAX_TITLE_CHARS = 120
+    const val TAG = "TransferViewModel"
   }
 }

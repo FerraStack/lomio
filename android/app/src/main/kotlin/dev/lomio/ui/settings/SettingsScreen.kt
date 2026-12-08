@@ -31,6 +31,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 
 import dev.lomio.data.hf.TokenCheck
+import dev.lomio.data.networkMessage
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.material.icons.outlined.FileUpload
 
 import androidx.compose.material.icons.outlined.FileDownload
@@ -408,11 +410,19 @@ sealed interface TokenCheckState {
   data class Done(val result: TokenCheck) : TokenCheckState
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TokenTestRow(enabled: Boolean, state: TokenCheckState?, onTest: () -> Unit) {
-  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-    OutlinedButton(onClick = onTest, enabled = enabled && state != TokenCheckState.Checking) { Text(stringResource(R.string.token_test)) }
-    Spacer(Modifier.size(12.dp))
+  // A result too long to fit beside the button moves below it and gets the full width, so a long
+  // translation or a large font never squeezes it into a column that breaks inside words.
+  FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    OutlinedButton(
+      onClick = onTest,
+      enabled = enabled && state != TokenCheckState.Checking,
+      modifier = Modifier.align(Alignment.CenterVertically),
+    ) {
+      Text(stringResource(R.string.token_test))
+    }
     val (text, color, icon) =
       when (val s = state) {
         null -> Triple(null, MaterialTheme.colorScheme.onSurfaceVariant, null)
@@ -421,19 +431,24 @@ private fun TokenTestRow(enabled: Boolean, state: TokenCheckState?, onTest: () -
           when (val r = s.result) {
             is TokenCheck.Valid -> Triple(stringResource(R.string.token_valid, r.user), MaterialTheme.colorScheme.primary, Icons.Outlined.CheckCircle)
             is TokenCheck.Rejected -> Triple(stringResource(R.string.token_rejected), MaterialTheme.colorScheme.error, Icons.Outlined.ErrorOutline)
-            is TokenCheck.Unreachable -> Triple(stringResource(R.string.token_unreachable, r.message), MaterialTheme.colorScheme.error, Icons.Outlined.CloudOff)
+            is TokenCheck.Unreachable -> {
+              val why = r.cause.networkMessage(LocalResources.current) ?: r.cause.message ?: r.cause.javaClass.simpleName
+              Triple(stringResource(R.string.token_unreachable, why), MaterialTheme.colorScheme.error, Icons.Outlined.CloudOff)
+            }
           }
       }
-    if (state == TokenCheckState.Checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-    icon?.let { Icon(it, null, Modifier.size(18.dp), tint = color) }
     text?.let {
-      Text(
-        it,
-        style = MaterialTheme.typography.bodySmall,
-        color = color,
-        maxLines = 2,
-        modifier = Modifier.padding(start = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
-      )
+      Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
+        if (state == TokenCheckState.Checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        icon?.let { i -> Icon(i, null, Modifier.size(18.dp), tint = color) }
+        Text(
+          it,
+          style = MaterialTheme.typography.bodySmall,
+          color = color,
+          // No line limit: the reason an unreachable check gives must show whole in every language.
+          modifier = Modifier.padding(start = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+      }
     }
   }
 }

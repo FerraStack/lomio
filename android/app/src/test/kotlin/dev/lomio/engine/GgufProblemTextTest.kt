@@ -28,6 +28,14 @@ class GgufProblemTextTest {
     assertEquals(GgufProblem.entries.map { it.message }, texts())
   }
 
+  @Test
+  fun theProjectorTextNamesTheImageFileAndKeepsTheReason() {
+    assertEquals(
+      "The model's image (vision) file can't be used. A setting in the file's header has the wrong value type.",
+      GgufProblem.WRONG_VALUE_TYPE.localized(resources, projector = true),
+    )
+  }
+
   @Test @Config(qualifiers = "ru") fun russian() = assertTranslated("ru")
 
   @Test @Config(qualifiers = "uk") fun ukrainian() = assertTranslated("uk")

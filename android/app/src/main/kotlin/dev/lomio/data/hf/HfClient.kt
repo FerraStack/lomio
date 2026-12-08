@@ -151,8 +151,14 @@ object GgufNames {
 /** A reply from the Hub that Lomio refuses: too large, not the expected JSON, or carrying unsafe values. */
 open class HfApiException(message: String) : IOException(message)
 
+/** The Hub answered a request with an HTTP error. */
+class HubStatusException(val code: Int) : IOException("Hugging Face returned HTTP $code")
+
+/** Not `owner/name`: refused before any request. */
+class HfRepoIdException(val repo: String) : HfApiException("Not a Hugging Face repository id: $repo")
+
 /** A repository lists more than Lomio shows: refused as a whole, so no part of a model is silently left out. */
-class HfListingLimitException(repo: String) :
+class HfListingLimitException(val repo: String) :
   HfApiException("$repo lists more than ${HfLimits.MAX_FILES} GGUF files (or ${HfLimits.MAX_TREE_ENTRIES} entries): too many to show")
 
 /**
@@ -211,7 +217,8 @@ sealed interface TokenCheck {
   /** Hugging Face refused the token (HTTP 401/403). */
   data class Rejected(val code: Int) : TokenCheck
 
-  data class Unreachable(val message: String) : TokenCheck
+  /** [cause] says why; the screen words it in the app's language. */
+  data class Unreachable(val cause: IOException) : TokenCheck
 }
 
 class HfClient(
@@ -334,7 +341,7 @@ class HfClient(
   }
 
   private fun requireRepo(repo: String) {
-    if (!HfLimits.isRepoId(repo)) throw HfApiException("Not a Hugging Face repository id: ${repo.take(80)}")
+    if (!HfLimits.isRepoId(repo)) throw HfRepoIdException(repo.take(80))
   }
 
   /** Parses [text] as [T]; any JSON that doesn't fit becomes one [HfApiException], not a crash. */
@@ -366,14 +373,12 @@ class HfClient(
         http.newCall(req).execute().use { resp ->
           when {
             resp.code == 401 || resp.code == 403 -> TokenCheck.Rejected(resp.code)
-            !resp.isSuccessful -> TokenCheck.Unreachable("HTTP ${resp.code}")
+            !resp.isSuccessful -> TokenCheck.Unreachable(HubStatusException(resp.code))
             else -> TokenCheck.Valid(decode<ApiWhoAmI>(readBounded(resp), "account").name.take(HfLimits.MAX_FIELD_CHARS))
           }
         }
-      } catch (e: HfApiException) {
-        TokenCheck.Unreachable("unexpected reply")
       } catch (e: IOException) {
-        TokenCheck.Unreachable(e.message ?: e.javaClass.simpleName)
+        TokenCheck.Unreachable(e)
       }
     }
 
@@ -393,7 +398,7 @@ class HfClient(
         authHeaders(url.toString()).forEach { (k, v) -> header(k, v) }
       }.build()
       http.newCall(req).execute().use { resp ->
-        if (!resp.isSuccessful) throw IOException("Hugging Face returned HTTP ${resp.code}")
+        if (!resp.isSuccessful) throw HubStatusException(resp.code)
         readBounded(resp)
       }
     }

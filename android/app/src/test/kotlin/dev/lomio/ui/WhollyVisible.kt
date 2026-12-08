@@ -84,7 +84,7 @@ fun TextLine.problem(frame: String, cover: Rect? = null, scrollArea: Rect? = nul
  * A node that merges its descendants or edits text has a size that is not the text's own, and keeps
  * the semantics layout.
  */
-private fun SemanticsNode.drawnLayout(semantics: TextLayoutResult): TextLayoutResult {
+internal fun SemanticsNode.drawnLayout(semantics: TextLayoutResult): TextLayoutResult {
   if (config.isMergingSemanticsOfDescendants || config.contains(SemanticsProperties.EditableText)) return semantics
   val input = semantics.layoutInput
   return TextMeasurer(input.fontFamilyResolver, input.density, input.layoutDirection)
