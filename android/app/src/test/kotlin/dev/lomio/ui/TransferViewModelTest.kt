@@ -9,15 +9,16 @@ import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.transfer.ChatArchive
 import java.io.File
+import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,10 +44,12 @@ class TransferViewModelTest {
   private lateinit var document: File
   private lateinit var provider: FakeDocuments
   private val toasts = mutableListOf<String>()
+  // One thread standing in for the main one: what is queued on it runs in order.
+  private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
   @Before
   fun setUp() {
-    Dispatchers.setMain(UnconfinedTestDispatcher())
+    Dispatchers.setMain(main)
     db = LomioDatabase.inMemory(ctx)
     document = tmp.newFile("export.json")
     provider = FakeDocuments.register(document)
@@ -56,6 +59,7 @@ class TransferViewModelTest {
   fun tearDown() {
     db.close()
     Dispatchers.resetMain()
+    main.close()
   }
 
   /** Exports a one-message chat with a backup limit of [maxFileBytes] and returns the view model once done. */
@@ -64,9 +68,11 @@ class TransferViewModelTest {
     val chat = chats.create(null, "Trip")
     chats.addMessage(chat.id, MessageRole.USER, "hello")
     val vm = TransferViewModel(ChatArchive(db, clock = { 1 }, maxFileBytes = maxFileBytes)) { ctx.resources }
-    val collector = launch(Dispatchers.Unconfined) { vm.messages.onEach { toasts += it }.collect() }
+    val collector = launch(Dispatchers.Main) { vm.messages.collect { toasts += it } }
+    withContext(Dispatchers.Main) {} // subscribed
     vm.export(ctx.contentResolver, FakeDocuments.URI, ExportRequest(listOf(chat.id), ExportFormat.JSON)).join()
-    collector.cancel()
+    withContext(Dispatchers.Main) {} // a toast, if any was sent, has arrived
+    collector.cancelAndJoin()
     vm
   }
 
