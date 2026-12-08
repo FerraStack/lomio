@@ -7,6 +7,8 @@ import dev.lomio.data.hf.HfFile
 import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.ModelShape
 import dev.lomio.engine.LoadOutcome
+import dev.lomio.engine.localized
+import dev.lomio.llama.InvalidModelFileException
 import dev.lomio.llama.EngineState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,7 +72,7 @@ class ModelsViewModel(private val d: ModelsDeps) : ViewModel() {
             { d.text.getString(R.string.models_imported_msg, it.displayName) },
             { e ->
               if (e is InsufficientStorageException) d.text.getString(R.string.err_no_space, Format.bytes(e.needed), Format.bytes(e.free))
-              else d.text.getString(R.string.models_import_failed, e.message.orEmpty())
+              else d.text.getString(R.string.models_import_failed, (e as? InvalidModelFileException)?.problem?.localized(d.text) ?: e.message.orEmpty())
             },
           )
     }

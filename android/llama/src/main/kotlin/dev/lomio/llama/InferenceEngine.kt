@@ -12,7 +12,8 @@ sealed interface EngineState {
 
   data class Generating(val path: String, val info: ModelInfo) : EngineState
 
-  data class Failed(val path: String, val message: String) : EngineState
+  /** [problem] is set when a file was refused for its header, so the app can say why in its own language. */
+  data class Failed(val path: String, val message: String, val problem: GgufProblem? = null) : EngineState
 }
 
 /**

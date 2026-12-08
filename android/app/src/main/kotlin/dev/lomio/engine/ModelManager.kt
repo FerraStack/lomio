@@ -14,6 +14,7 @@ import dev.lomio.domain.MemoryEstimate
 import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.SettingsResolver
+import dev.lomio.llama.InvalidModelFileException
 import dev.lomio.llama.EngineState
 import dev.lomio.llama.InferenceEngine
 import dev.lomio.llama.ModelInfo
@@ -163,6 +164,7 @@ class ModelManager(
         activeLoad = null
         // The projector can also vanish between the check above and the engine opening it.
         if (mmproj != null && !File(mmproj).isFile) LoadOutcome.Failed(messages.projectorMissing(model.displayName))
+        else if (e is InvalidModelFileException) LoadOutcome.Failed(messages.invalidModel(e.problem))
         else LoadOutcome.Failed(e.message ?: messages.loadFailed)
       } finally {
         // Reached only if the process survived the load including its warm-up decode.
