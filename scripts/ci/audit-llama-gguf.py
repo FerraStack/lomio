@@ -5,7 +5,8 @@ The native loader reads some metadata with typed `gguf_get_val_*` calls that abo
 a file stores another type, so GgufHeader.kt refuses such files first. Its tables are copied from
 llama.cpp, and a submodule bump can silently outdate them. This script fails when:
 
-1. the vision projector keys (and types) read without a type check differ from PROJECTOR_KEY_TYPES;
+1. the vision projector keys (and types) read without a type check differ from PROJECTOR_KEY_TYPES,
+   or the reader's `prefix` for those keys can hold anything but the names in MODALITIES;
 2. ggml has another number of tensor types than the BLOCK_SIZES / TYPE_SIZES tables;
 3. the number of raw GGUF accessor uses in a llama.cpp file changed (RAW_ACCESSORS below), which
    means a person has to read the new call sites and decide whether they need a check.
@@ -44,6 +45,11 @@ SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp"}
 
 GETTER_TYPES = {"bool": "BOOL", "i32": "INT32", "u32": "UINT32", "f32": "FLOAT32", "string": "STRING"}
 MODALITIES = ("vision", "audio", "gen.audio")
+LITERAL = r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\''
+PREFIX_DECLARATION = re.compile(r"\bconst\s+char\s*\*\s*prefix\s*=\s*([^;]+);")
+# `condition ? "a" : (condition ? "b" : "c")`: every value it can take is written out.
+LITERAL_CHOICE = re.compile(r'(?:\w+\s*\?\s*"[^"]*"\s*:\s*\(?\s*)*"[^"]*"[\s)]*')
+PREFIX_READ = re.compile(r"(?:mtmd_format|string_format)\s*\(\s*KEY_\w+\s*,\s*prefix\s*\)")
 
 
 class AuditError(Exception):
@@ -61,6 +67,30 @@ def strip_comments(code: str) -> str:
     # String literals are matched first, so a "//" or "/*" inside one is not taken for a comment.
     pattern = re.compile(r'("(?:\\.|[^"\\\n])*")|(\'(?:\\.|[^\'\\\n])*\')|//[^\n]*|/\*.*?\*/', re.S)
     return pattern.sub(lambda m: m.group(1) or m.group(2) or " ", code)
+
+
+def check_prefix(code: str, use: int) -> None:
+    """Fails unless the `prefix` of the key read at code[use] can only be one of MODALITIES."""
+    declarations = list(PREFIX_DECLARATION.finditer(code, 0, use))
+    if not declarations:
+        raise AuditError(f"assignment of `prefix` not found in {PROJECTOR_READER} before a key is built from it")
+    declaration = declarations[-1]
+    value = " ".join(declaration.group(1).split())
+    found = set(re.findall(r'"([^"]*)"', value))
+    if found != set(MODALITIES):
+        new = ", ".join(sorted(found - set(MODALITIES))) or "none"
+        gone = ", ".join(sorted(set(MODALITIES) - found)) or "none"
+        raise AuditError(f"`prefix` in {PROJECTOR_READER} differs from the audited modalities: new: {new}; gone: {gone}")
+    if not LITERAL_CHOICE.fullmatch(value):
+        raise AuditError(f"`prefix` in {PROJECTOR_READER} may take a value this script can't read: {value}")
+    between = re.sub(LITERAL, '""', code[declaration.end():use])
+    depth = 0
+    for brace in re.findall(r"[{}]", between):
+        depth += 1 if brace == "{" else -1
+        if depth < 0:
+            raise AuditError(f"assignment of `prefix` not found in the block of {PROJECTOR_READER} that builds a key from it")
+    if re.search(r"\bprefix\b", PREFIX_READ.sub("", between)):
+        raise AuditError(f"`prefix` is changed or used another way in {PROJECTOR_READER} between its assignment and a key read")
 
 
 def projector_keys(reader: str, macros_header: str) -> dict:
@@ -90,6 +120,7 @@ def projector_keys(reader: str, macros_header: str) -> dict:
         if fmt_macro:
             arg = fmt_arg.strip()
             if arg == "prefix":
+                check_prefix(code, m.start())
                 prefixes = MODALITIES
             elif re.fullmatch(r'"[^"]*"', arg):
                 prefixes = (arg[1:-1],)

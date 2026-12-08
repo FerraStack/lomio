@@ -24,6 +24,7 @@ void get_string(const std::string & key, std::string & output) { output = gguf_g
 static void load() {
     // get_u32("commented.out", x);
     LOG("url: http://example.invalid"); get_string(KEY_NAME, name);
+    const char * prefix = is_vision ? "vision" : (is_audio ? "audio" : "gen.audio");
     get_u32(mtmd_format(KEY_N_EMBD, prefix), n);
     get_bool(KEY_USE_GELU, gelu, false);
 }
@@ -113,6 +114,41 @@ class AuditTest(unittest.TestCase):
     def test_a_format_argument_it_cannot_expand_fails(self):
         self.reader("    get_u32(mtmd_format(KEY_N_EMBD, other), n);")
         self.assertOneProblemMentions("can't expand")
+
+    def prefix_line(self, replacement):
+        line = 'const char * prefix = is_vision ? "vision" : (is_audio ? "audio" : "gen.audio");'
+        self.assertIn(line, READER)
+        self.write(f"{audit.LLAMA}/{audit.PROJECTOR_READER}", READER.replace(line, replacement))
+
+    def test_a_new_modality_prefix_fails(self):
+        self.prefix_line('const char * prefix = is_vision ? "vision" : (is_audio ? "audio" : (is_video ? "video" : "gen.audio"));')
+        self.assertOneProblemMentions("`prefix`", "new: video", "gone: none")
+
+    def test_a_removed_modality_prefix_fails(self):
+        self.prefix_line('const char * prefix = is_vision ? "vision" : "audio";')
+        self.assertOneProblemMentions("`prefix`", "new: none", "gone: gen.audio")
+
+    def test_a_prefix_assignment_that_cannot_be_found_fails(self):
+        self.prefix_line("const std::string prefix = modality_name(model);")
+        self.assertOneProblemMentions("assignment of `prefix` not found")
+
+    def test_a_prefix_assigned_only_in_another_block_fails(self):
+        self.write(
+            f"{audit.LLAMA}/{audit.PROJECTOR_READER}",
+            READER + "static void more(const char * prefix) {\n    get_u32(mtmd_format(KEY_N_EMBD, prefix), n);\n}\n",
+        )
+        self.assertOneProblemMentions("assignment of `prefix` not found in the block")
+
+    def test_a_prefix_branch_that_is_not_a_literal_fails(self):
+        self.prefix_line('const char * prefix = is_video ? video_name : is_vision ? "vision" : is_audio ? "audio" : "gen.audio";')
+        self.assertOneProblemMentions("`prefix`", "can't read", "video_name")
+
+    def test_a_prefix_changed_after_its_assignment_fails(self):
+        self.prefix_line(
+            'const char * prefix = is_vision ? "vision" : (is_audio ? "audio" : "gen.audio");\n'
+            '    if (is_video) { prefix = "video"; }'
+        )
+        self.assertOneProblemMentions("`prefix` is changed")
 
     def test_a_getter_passed_around_instead_of_called_fails(self):
         self.reader("    auto f = &loader::get_u32;")

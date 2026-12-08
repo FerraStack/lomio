@@ -178,6 +178,9 @@ What to do on the pull request, whoever opened it:
    `python3 -I scripts/ci/audit-llama-gguf.py`, then:
    - *projector key* messages: change `PROJECTOR_KEY_TYPES` to match
      `tools/mtmd/mtmd-model.cpp`, and the cases in `GgufHeaderTest`;
+   - *`prefix`* messages: the reader builds `clip.<modality>.*` keys from other names, or in another
+     way. Read how, then update `MODALITIES` in the script (or how it reads the assignment) and the
+     `modality` list in `PROJECTOR_KEY_TYPES`;
    - *tensor types*: extend `BLOCK_SIZES` / `TYPE_SIZES` from `ggml/src/ggml.c`;
    - *raw accessor uses changed*: read the added or removed `gguf_get_val_*` / `gguf_get_arr_*`
      calls. A new one reachable from loading a model or projector must check the stored type
