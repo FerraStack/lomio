@@ -15,7 +15,7 @@ enum class GgufProblem(val message: String) {
   BAD_COUNT("The header declares an impossible number of entries."),
   BAD_LENGTH("The header declares an impossible length."),
   BAD_TYPE("The header uses an unknown value type."),
-  WRONG_VALUE_TYPE("A setting in the model's header has the wrong value type."),
+  WRONG_VALUE_TYPE("A setting in the file's header has the wrong value type."),
   BAD_ALIGNMENT("The header declares an invalid alignment."),
   BAD_TENSOR("A tensor entry is invalid."),
   METADATA_TOO_LARGE("The model's metadata is too large to read safely on this device."),
@@ -23,8 +23,11 @@ enum class GgufProblem(val message: String) {
   CHANGED("A model file changed while it was being loaded."),
 }
 
-/** Thrown where a file the user picked is refused because its header is corrupt. */
-class InvalidModelFileException(val problem: GgufProblem) : IOException(problem.message)
+/**
+ * Thrown where a file the user picked is refused because its header is corrupt. [projector]: the
+ * refused file is the model's image (vision) file, not its weights.
+ */
+class InvalidModelFileException(val problem: GgufProblem, val projector: Boolean = false) : IOException(problem.message)
 
 /**
  * Checks a GGUF header (magic, version, counts, every key/value and tensor entry) in plain Kotlin

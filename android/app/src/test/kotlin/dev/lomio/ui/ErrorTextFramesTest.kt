@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -50,7 +53,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The refused-export dialog for a chat with a long title, and model cards with the header and size
+ * The refused-export dialog for a chat with a long title, and model cards with the projector and size
  * errors, in the three languages and both themes. Each message must show whole.
  */
 @OptIn(ExperimentalRoborazziApi::class, ExperimentalCoroutinesApi::class)
@@ -139,7 +142,7 @@ class ErrorTextFramesTest {
     assertEquals(language, ctx.resources.configuration.locales[0].language)
     val errors =
       listOf(
-        GgufProblem.METADATA_TOO_LARGE.localized(ctx.resources),
+        GgufProblem.WRONG_VALUE_TYPE.localized(ctx.resources, projector = true),
         ctx.getString(R.string.dl_size_over, Format.bytes(2_370_000_000)),
         ctx.getString(R.string.dl_size_short, Format.bytes(12_500_000), Format.bytes(2_370_000_000)),
       )
@@ -148,6 +151,21 @@ class ErrorTextFramesTest {
     }
     errors.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertWhollyVisible(it) }
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/model_errors_${language}_${mode(dark)}.png")
+    // After the capture, so a failing run still leaves the frame to look at.
+    assertSizesOnOneLine(errors[1], Format.bytes(2_370_000_000))
+    assertSizesOnOneLine(errors[2], Format.bytes(12_500_000), Format.bytes(2_370_000_000))
+  }
+
+  /** Each of [sizes] starts and ends on the same line of the card's error text as laid out. */
+  private fun assertSizesOnOneLine(error: String, vararg sizes: String) {
+    val layouts = mutableListOf<TextLayoutResult>()
+    compose.onNodeWithText(error, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+    val layout = layouts.single()
+    for (size in sizes) {
+      val start = error.indexOf(size)
+      assertTrue("$size not in $error", start >= 0)
+      assertEquals("$size is split across lines in: $error", layout.getLineForOffset(start), layout.getLineForOffset(start + size.length - 1))
+    }
   }
 
   @Test fun modelErrorsEnLight() = shootModelErrors("en", dark = false)

@@ -168,7 +168,7 @@ class DownloadRunnerTest {
     val (outcome, m) = runDownload(deps(), weights, proj)
     assertEquals(DownloadOutcome.FAILED, outcome)
     assertEquals(ModelState.ERROR, m.state)
-    assertEquals(GgufProblem.TOO_SMALL.message, m.errorMessage)
+    assertEquals(ctx.getString(R.string.gguf_projector, GgufProblem.TOO_SMALL.message), m.errorMessage)
     assertFalse(File(m.mmprojPath!!).exists())
   }
 
@@ -180,7 +180,10 @@ class DownloadRunnerTest {
     val (outcome, m) = runDownload(deps(), weights, proj)
     assertEquals(DownloadOutcome.FAILED, outcome)
     assertEquals(ModelState.ERROR, m.state)
-    assertEquals(GgufProblem.WRONG_VALUE_TYPE.message, m.errorMessage)
+    assertEquals(
+      "The model's image (vision) file can't be used. A setting in the file's header has the wrong value type.",
+      m.errorMessage,
+    )
     assertFalse(File(m.mmprojPath!!).exists())
     assertTrue("the sound weights are kept for the retry", File(m.filePath!!).exists())
     assertEquals("not retried", 2, fileRequests().size)
@@ -200,6 +203,30 @@ class DownloadRunnerTest {
     val (_, m) = runDownload(deps(), serve("bad.gguf", GgufBuilder.file().copyOf(12)))
     assertEquals(ctx.getString(R.string.gguf_too_small), m.errorMessage)
     assertNotEquals(GgufProblem.TOO_SMALL.message, m.errorMessage)
+  }
+
+  @Test @Config(qualifiers = "ru")
+  fun aRefusedProjectorIsNamedAsTheImageFileInRussian() = runTest {
+    val proj = serve("mmproj-F16.gguf", GgufBuilder.withU32("clip.has_vision_encoder"))
+    val (_, m) = runDownload(deps(), serve("w.gguf", GgufBuilder.file()), proj)
+    assertEquals(ctx.getString(R.string.gguf_projector, ctx.getString(R.string.gguf_wrong_value_type)), m.errorMessage)
+    assertTrue(m.errorMessage!!, m.errorMessage!!.startsWith("Файл модели для работы с изображениями"))
+  }
+
+  // --- network failures are said in the app's language ---
+
+  @Test @Config(qualifiers = "uk")
+  fun aServerErrorWaitsAndThenFailsWithTheReasonInUkrainian() = runTest {
+    server.dispatcher =
+      object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(503).build()
+      }
+    val d = deps()
+    val id = models.download(HfFile("o/r", "w.gguf", 100, null, rev)).id
+    assertEquals(DownloadOutcome.RETRY, DownloadRunner(d).run(id, attempt = 0) { _, _, _ -> })
+    assertEquals("Чекаємо на мережу… (Сервер відповів кодом HTTP 503)", db.models().get(id)!!.errorMessage)
+    assertEquals(DownloadOutcome.FAILED, DownloadRunner(d).run(id, attempt = DownloadRunner.MAX_ATTEMPTS) { _, _, _ -> })
+    assertEquals("Сервер відповів кодом HTTP 503", db.models().get(id)!!.errorMessage)
   }
 
   // --- sizes: the overrun guard needs the true one ---

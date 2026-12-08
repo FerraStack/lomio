@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.data.hf.HfFile
+import dev.lomio.data.networkMessage
 import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.ModelShape
 import dev.lomio.engine.LoadOutcome
@@ -113,6 +114,7 @@ class ModelsViewModel(private val d: ModelsDeps) : ViewModel() {
       listFailed = { d.text.getString(R.string.hf_list_failed) },
       // Leaving the repository drops its projector: later picks bring none until another repository is opened.
       onRepoClosed = route::close,
+      describe = { it.networkMessage(d.text) ?: it.message },
     )
 
   /** A starter card's Download: the weights and the projector the catalog entry pins. */

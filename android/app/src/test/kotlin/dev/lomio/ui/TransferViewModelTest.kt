@@ -1,6 +1,7 @@
 package dev.lomio.ui
 
 import android.content.Context
+import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.R
@@ -29,6 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.shadows.ShadowLog
 
 /**
  * What an export leaves behind in the document the file picker created for it: the real view model,
@@ -50,6 +52,7 @@ class TransferViewModelTest {
   @Before
   fun setUp() {
     Dispatchers.setMain(main)
+    ShadowLog.clear()
     db = LomioDatabase.inMemory(ctx)
     document = tmp.newFile("export.json")
     provider = FakeDocuments.register(document)
@@ -76,6 +79,8 @@ class TransferViewModelTest {
     vm
   }
 
+  private fun deleteWarnings() = ShadowLog.getLogsForTag("TransferViewModel").filter { it.type == Log.WARN }
+
   private val refusal get() = ctx.getString(R.string.archive_export_too_large)
 
   @Test
@@ -83,6 +88,7 @@ class TransferViewModelTest {
     val vm = export(maxFileBytes = 10)
     assertEquals(listOf(FakeDocuments.DELETE), provider.calls)
     assertFalse("the empty file is left behind", document.exists())
+    assertEquals("nothing to warn about", 0, deleteWarnings().size)
     assertEquals(refusal, vm.exportError.value)
     assertEquals("the reason is not also a toast", emptyList<String>(), toasts)
     vm.dismissExportError()
@@ -105,6 +111,7 @@ class TransferViewModelTest {
     assertEquals(listOf(FakeDocuments.DELETE), provider.calls)
     assertTrue(document.exists())
     assertEquals(refusal, vm.exportError.value)
+    assertEquals("logged once", 1, deleteWarnings().size)
   }
 
   @Test

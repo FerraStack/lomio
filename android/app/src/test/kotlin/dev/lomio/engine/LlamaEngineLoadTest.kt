@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -148,12 +149,23 @@ class LlamaEngineLoadTest {
 
   @Test
   fun aRefusedHeaderReachesTheUserThroughTheAppsOwnWords() = runTest {
-    val mm = manager(EngineText(invalidModel = { "translated ${it.name}" }))
+    val mm = manager(EngineText(invalidModel = { problem, projector -> "translated ${problem.name} projector=$projector" }))
     register("bad", write("bad.gguf", GgufBuilder.file().copyOf(10)))
     val outcome = mm.load("bad")
-    assertEquals("translated TOO_SMALL", (outcome as LoadOutcome.Failed).message)
+    assertEquals("translated TOO_SMALL projector=false", (outcome as LoadOutcome.Failed).message)
     // The chat screen's banner reads the engine state, so the problem travels with it.
     assertEquals(GgufProblem.TOO_SMALL, (engine.state.value as EngineState.Failed).problem)
+    assertFalse((engine.state.value as EngineState.Failed).projector)
+  }
+
+  @Test
+  fun aRefusedProjectorIsReportedAsTheImageFileToTheManagerAndTheChat() = runTest {
+    val mm = manager(EngineText(invalidModel = { problem, projector -> "translated ${problem.name} projector=$projector" }))
+    val m = register("vision", write("v.gguf", GgufBuilder.file()))
+    db.models().upsert(m.copy(mmprojPath = write("proj.gguf", GgufBuilder.withU32("clip.has_vision_encoder")).absolutePath))
+    val outcome = mm.load("vision")
+    assertEquals("translated WRONG_VALUE_TYPE projector=true", (outcome as LoadOutcome.Failed).message)
+    assertTrue((engine.state.value as EngineState.Failed).projector)
   }
 
   // --- every file llama.cpp will open is checked ---

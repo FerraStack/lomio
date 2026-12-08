@@ -31,6 +31,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedButton
 
 import dev.lomio.data.hf.TokenCheck
+import dev.lomio.data.networkMessage
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.outlined.FileUpload
 
 import androidx.compose.material.icons.outlined.FileDownload
@@ -421,7 +423,10 @@ private fun TokenTestRow(enabled: Boolean, state: TokenCheckState?, onTest: () -
           when (val r = s.result) {
             is TokenCheck.Valid -> Triple(stringResource(R.string.token_valid, r.user), MaterialTheme.colorScheme.primary, Icons.Outlined.CheckCircle)
             is TokenCheck.Rejected -> Triple(stringResource(R.string.token_rejected), MaterialTheme.colorScheme.error, Icons.Outlined.ErrorOutline)
-            is TokenCheck.Unreachable -> Triple(stringResource(R.string.token_unreachable, r.message), MaterialTheme.colorScheme.error, Icons.Outlined.CloudOff)
+            is TokenCheck.Unreachable -> {
+              val why = r.cause.networkMessage(LocalContext.current.resources) ?: r.cause.message ?: r.cause.javaClass.simpleName
+              Triple(stringResource(R.string.token_unreachable, why), MaterialTheme.colorScheme.error, Icons.Outlined.CloudOff)
+            }
           }
       }
     if (state == TokenCheckState.Checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
