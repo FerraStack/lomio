@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/reproducible.yml
       - scripts/ci/repro-compare.sh
+      - scripts/ci/check-release-libs.sh
       - android/llama/src/main/cpp/**
       # The native sources: a submodule bump shows up as a change of the submodule's own path.
       - .gitmodules
@@ -90,3 +91,7 @@ jobs:
         run: |
           ls -l a/*.apk b/*.apk
           bash scripts/ci/repro-compare.sh a/app-release-unsigned.apk b/app-release-unsigned.apk
+
+      # The same check release.yml runs on a tag, so a bad lib/ folder shows up before one.
+      - name: Check the release APK's native libraries
+        run: bash scripts/ci/check-release-libs.sh a/app-release-unsigned.apk
