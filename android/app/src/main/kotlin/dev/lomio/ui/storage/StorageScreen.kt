@@ -1,5 +1,8 @@
 package dev.lomio.ui.storage
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.navigationBarSpaceItem
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -172,7 +175,9 @@ fun StorageScreen(state: StorageUiState, actions: StorageActions, modifier: Modi
 
   Scaffold(
     modifier = modifier,
-    snackbarHost = { SnackbarHost(snackbar) },
+    contentWindowInsets = listScreenInsets,
+    // The Scaffold no longer pads for the navigation bar, so the snackbar clears it itself.
+    snackbarHost = { SnackbarHost(snackbar, Modifier.navigationBarsPadding()) },
     topBar = {
       Column {
         TopAppBar(
@@ -223,6 +228,7 @@ fun StorageScreen(state: StorageUiState, actions: StorageActions, modifier: Modi
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
           )
         }
+        navigationBarSpaceItem()
       }
     }
   }

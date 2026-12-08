@@ -8,6 +8,15 @@ import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.layout.Box
+import dev.lomio.ui.storage.STORAGE_LIST_TAG
+import dev.lomio.ui.components.navigationBarSpaceItem
+import dev.lomio.ui.components.listScreenInsets
+import androidx.compose.material3.Text
+import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.activity.compose.setContent
@@ -552,6 +561,127 @@ class UiAuditDeviceTest {
     )
 
   /** Back to the chat with the keyboard closed, whatever screen the previous step left. */
+  /**
+   * UI-30: a screen with a scrolling list lets it run behind the transparent navigation bar (the
+   * list's viewport ends at the window's edge), and what it ends with scrolls up clear of the bar.
+   * Judged with no keyboard, in portrait, with the gesture bar and with the three-button bar, in
+   * both themes. [navigationBarProblems] is proven able to fail by a control (see below).
+   */
+  @Test
+  fun listsRunBehindTheNavigationBarAndTheirEndClearsIt() {
+    val c = app.container
+    val previous = runBlocking { c.settings.current() }
+    val chat = runBlocking {
+      c.settings.update { it.copy(onboardingDone = true, dynamicColor = false) }
+      c.chats.create(modelId = null, title = "Keyboard check").also { c.chats.addMessage(it.id, MessageRole.USER, "Keyboard check message.") }
+    }
+    val realHf = seedHfSearch(HF_HITS)
+    withDeviceControls {
+      try {
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT)
+        for (navigation in listOf("gestural", "threebutton")) {
+          setNavigation(navigation)
+          for (dark in listOf(false, true)) {
+            val suffix = "${navigation}_${if (dark) "dark" else "light"}"
+            runBlocking { c.settings.update { it.copy(theme = if (dark) ThemeMode.DARK else ThemeMode.LIGHT) } }
+            fun judge(screen: String) {
+              val problems = navigationBarProblems()
+              capture("e2e_audit_${screen}_navbar_$suffix", enforceContrast = false)
+              assertTrue("$screen ($suffix): $problems", problems.isEmpty())
+            }
+            fun inRoute(text: String) = hasText(text, substring = true) and hasAnyAncestor(hasTestTag(ROUTE_VIEWPORT_TAG))
+
+            showChatScreen(chat.id)
+            openDrawerDestination("Settings")
+            compose.waitUntil(10_000) { compose.onAllNodes(inRoute("Show generation stats")).fetchSemanticsNodes().isNotEmpty() }
+            judge("settings")
+
+            showChatScreen(chat.id)
+            openDrawerDestination("About")
+            compose.waitUntil(10_000) { compose.onAllNodes(inRoute("Lomio")).fetchSemanticsNodes().isNotEmpty() }
+            judge("about")
+
+            showChatScreen(chat.id)
+            openDrawerDestination("Benchmark")
+            compose.waitUntil(10_000) { compose.onAllNodes(inRoute("Run")).fetchSemanticsNodes().isNotEmpty() }
+            judge("benchmark")
+
+            showChatScreen(chat.id)
+            openDrawerDestination("Models")
+            compose.onNodeWithContentDescription("Storage").performClick()
+            compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag(STORAGE_LIST_TAG)).fetchSemanticsNodes().isNotEmpty() }
+            judge("storage")
+
+            showChatScreen(chat.id)
+            openDrawerDestination("Models")
+            compose.onNodeWithContentDescription("Search Hugging Face").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(HF_HITS.first().substringAfter('/')).fetchSemanticsNodes().isNotEmpty() }
+            judge("hf_search")
+          }
+        }
+        // The check can fail: a list in a Scaffold with the default insets stops at the bar (reported);
+        // with the screens' insets and end space it runs behind it and ends clear of it (passes).
+        for (fixed in listOf(false, true)) {
+          val activity = compose.activity
+          compose.runOnIdle {
+            activity.setContent {
+              LomioTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+                val background = MaterialTheme.colorScheme.background.toArgb()
+                SideEffect { activity.window.setBackgroundDrawable(ColorDrawable(background)) }
+                Box(Modifier.fillMaxSize().testTag(ROUTE_VIEWPORT_TAG)) {
+                  key(fixed) {
+                    Scaffold(contentWindowInsets = if (fixed) listScreenInsets else ScaffoldDefaults.contentWindowInsets) { padding ->
+                      LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+                        items(40) { Text("Control row $it", Modifier.padding(16.dp)) }
+                        if (fixed) navigationBarSpaceItem()
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          compose.waitUntil(10_000) { compose.onAllNodesWithText("Control row 0").fetchSemanticsNodes().isNotEmpty() }
+          val problems = navigationBarProblems()
+          if (fixed) assertTrue("the fixed control must pass: $problems", problems.isEmpty())
+          else assertTrue("the default-insets control must be reported: $problems", problems.any { "stops at the navigation bar" in it })
+        }
+      } finally {
+        restoreHfClient(realHf)
+        runBlocking {
+          c.chats.delete(chat.id)
+          c.settings.update { it.copy(theme = previous.theme, dynamicColor = previous.dynamicColor, onboardingDone = previous.onboardingDone) }
+        }
+      }
+    }
+  }
+
+  /**
+   * What is wrong with the list on screen, on full (unclipped) bounds, with no keyboard up: its
+   * viewport must reach the window's end (so content passes behind the bar), and after scrolling to
+   * the end its last item must end above the bar. Empty when both hold.
+   */
+  private fun navigationBarProblems(): List<String> {
+    val height = compose.runOnIdle { compose.activity.window.decorView.height }
+    val nav = insets().getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+    if (nav <= 0) return listOf("the window reports no navigation bar inset")
+    if (insets().isVisible(WindowInsetsCompat.Type.ime())) return listOf("a keyboard is shown")
+    val lists = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyAncestor(hasTestTag(ROUTE_VIEWPORT_TAG)))
+    if (lists.fetchSemanticsNodes().isEmpty()) return listOf("the route has no scrollable list")
+    val list = lists.onFirst()
+    val problems = mutableListOf<String>()
+    val viewport = list.fetchSemanticsNode()
+    val viewportBottom = viewport.positionInRoot.y + viewport.size.height
+    if (viewportBottom < height - 1f) {
+      problems += "the list ends at $viewportBottom, above the window's end $height: it stops at the navigation bar (inset $nav px)"
+    }
+    scrollToEnd(list)
+    val last = lastLeaf(list).fetchSemanticsNode()
+    val lastBottom = last.positionInRoot.y + last.size.height
+    if (lastBottom > height - nav + 1f) problems += "the last item ends at $lastBottom, under the navigation bar that starts at ${height - nav}"
+    return problems
+  }
+
   private fun showChatScreen(chatId: String) {
     dismissIme()
     openChat(chatId)

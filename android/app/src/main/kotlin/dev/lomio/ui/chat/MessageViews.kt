@@ -81,7 +81,6 @@ import dev.lomio.data.db.MessageStatus
 import dev.lomio.domain.UiMessage
 import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.StopReason
-import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import dev.lomio.R
 
@@ -173,7 +172,8 @@ fun AssistantMessage(
       if (progress != null && progress < 1f) PromptProgress(progress) else TypingIndicator()
     }
     when (message.status) {
-      MessageStatus.STOPPED -> StatusNote(stringResource(R.string.message_stopped))
+      // A stop the user asked for is not an error: neutral colour, unlike a failure or a cut-off.
+      MessageStatus.STOPPED -> StatusNote(stringResource(R.string.message_stopped), isError = false)
       MessageStatus.ERROR -> StatusNote(stringResource(R.string.message_failed))
       else ->
         if (message.stats?.stopReason == StopReason.CONTEXT_FULL) {
@@ -428,11 +428,11 @@ private fun TypingIndicator() {
 }
 
 @Composable
-private fun StatusNote(text: String) {
+private fun StatusNote(text: String, isError: Boolean = true) {
   Text(
     text,
     style = MaterialTheme.typography.labelMedium,
-    color = MaterialTheme.colorScheme.error,
+    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = Modifier.padding(top = 4.dp),
   )
 }
@@ -440,7 +440,7 @@ private fun StatusNote(text: String) {
 @Composable
 private fun StatsLine(stats: GenerationStats, modifier: Modifier = Modifier) {
   Text(
-    statsText(stats),
+    stringResource(R.string.message_stats, stats.generatedTokens, stats.genTokensPerSec, stats.timeToFirstTokenMs),
     style = MaterialTheme.typography.labelSmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
     maxLines = 1,
@@ -448,15 +448,6 @@ private fun StatsLine(stats: GenerationStats, modifier: Modifier = Modifier) {
     modifier = modifier.padding(start = 4.dp),
   )
 }
-
-fun statsText(s: GenerationStats): String =
-  String.format(
-    Locale.US,
-    "%d tok · %.1f tok/s · TTFT %d ms",
-    s.generatedTokens,
-    s.genTokensPerSec,
-    s.timeToFirstTokenMs,
-  )
 
 /**
  * A "Summarize & continue" note: from here on the model sees this summary instead of the

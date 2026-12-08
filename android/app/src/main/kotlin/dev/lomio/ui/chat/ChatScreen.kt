@@ -221,7 +221,7 @@ fun ChatScreen(
   focusComposer: Int = 0,
 ) {
   var showPicker by rememberSaveable { mutableStateOf(false) }
-  var showMenu by remember { mutableStateOf(false) }
+  var showMenu by rememberSaveable { mutableStateOf(false) }
   // "rename" | "system" | "gen" | "context" | "export", tied to the chat it was opened in: after a
   // switch (drawer, shortcut) the dialog and its draft are gone, so Save can never reach another chat.
   var dialogRaw by rememberSaveable { mutableStateOf<Pair<String?, String>?>(null) }
@@ -249,8 +249,10 @@ fun ChatScreen(
   // chat is opened or a message sent.
   val draft = state.sharedDraft
   // Same for the message-delete dialog: it names a message of the chat it was opened in.
-  var deletingRaw by remember { mutableStateOf<Pair<String?, UiMessage>?>(null) }
-  val deleting = deletingRaw?.takeIf { it.first == state.conversationId }?.second
+  // Only the ids are saved (a message object is not saveable); the message itself is looked up in
+  // the chat's messages, so after a rotation the dialog is back, and it is gone if the message is.
+  var deletingRaw by rememberSaveable { mutableStateOf<Pair<String?, String>?>(null) }
+  val deleting = deletingRaw?.takeIf { it.first == state.conversationId }?.let { (_, id) -> state.messages.firstOrNull { it.id == id } }
   LaunchedEffect(state.conversationId) {
     if (deletingRaw != null && deletingRaw?.first != state.conversationId) deletingRaw = null
   }
@@ -426,7 +428,7 @@ fun ChatScreen(
                 editingRaw = state.conversationId?.let { it to m.id }
                 input = m.content
               },
-              onDelete = { deletingRaw = state.conversationId to it },
+              onDelete = { deletingRaw = state.conversationId to it.id },
               scrollToId = state.scrollToMessageId,
             )
         }
