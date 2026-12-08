@@ -20,6 +20,8 @@ on:
       - android/llama/opencl/OpenCL-Headers
       - android/**/build.gradle.kts
       - android/gradle/libs.versions.toml
+      # R8 rules decide what ends up in classes.dex and baseline.prof.
+      - android/**/*.pro
   schedule:
     - cron: "0 3 * * 1"
   workflow_dispatch:
