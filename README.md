@@ -18,7 +18,7 @@ Android 9 or newer · 64-bit ARM (arm64-v8a) · free and open source (Apache-2.0
 <img src="docs/screenshots/chat-light.png" width="200" alt="A chat with highlighted code, light theme">
 <img src="docs/screenshots/vision-dark.png" width="200" alt="Asking a vision model about a picture, dark theme">
 <img src="docs/screenshots/models-dark.png" width="200" alt="Models on the device">
-<img src="docs/screenshots/history-light.png" width="200" alt="Chat history drawer">
+<img src="docs/screenshots/search-light.png" width="200" alt="Searching Hugging Face for GGUF models">
 
 <sub>Screenshots from the app's screenshot tests, with sample chats and models.</sub>
 
