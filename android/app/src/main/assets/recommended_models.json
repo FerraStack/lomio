@@ -102,6 +102,23 @@
       }
     },
     {
+      "name": "Domyn Edge 4B",
+      "repo": "prithivMLmods/Domyn-Edge-SFT-GGUF",
+      "revision": "85f795a5501b1c30e82dbccd4a59c4a4eb8bfdc2",
+      "file": "Domyn-Edge-SFT.Q4_K_M.gguf",
+      "sizeBytes": 2423095616,
+      "sha256": "6355c85546e261c3fb093ce32b3b61bc3238b4f19e8be6837cd46ba6b621466c",
+      "quant": "Q4_K_M",
+      "tier": "small",
+      "minRamGb": 6,
+      "preselect": false,
+      "description": {
+        "en": "Early text-only reasoning model, strongest in Western European languages. Little safety tuning.",
+        "ru": "Ранняя текстовая модель с рассуждениями, лучше на западноевропейских языках. Безопасность почти не настроена.",
+        "uk": "Рання текстова модель із міркуваннями, краща західноєвропейськими мовами. Безпеку майже не налаштовано."
+      }
+    },
+    {
       "name": "Gemma 4 E4B",
       "repo": "ggml-org/gemma-4-E4B-it-GGUF",
       "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",

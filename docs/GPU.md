@@ -76,7 +76,7 @@ You need a Snapdragon 8 Gen 2 / 8 Gen 3 / 8 Elite phone (Adreno 740/750/830), or
    there and explains why. The fallback inside the engine is what CI's `GpuFallbackTest`
    checks on the emulator.
 9. Crash-guard check (optional). Start a GPU load and kill the app during it:
-   `adb shell am kill dev.lomio` while "Loading…" shows. Reopen the app. It must not
+   `adb shell am kill dev.lomio` (`dev.lomio.debug` for a debug build) while "Loading…" shows. Reopen the app. It must not
    auto-load, and the banner must say GPU acceleration was turned off.
 
 Please send the numbers from steps 3 and 5 with the device name. They decide whether GPU

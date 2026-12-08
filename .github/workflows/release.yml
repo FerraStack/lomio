@@ -141,6 +141,9 @@ jobs:
           echo "Using build-tools: $BUILD_TOOLS_DIR"
           "$BUILD_TOOLS_DIR/zipalign" -c -P 16 -v 4 "$APK"
 
+          package="$("$BUILD_TOOLS_DIR/aapt2" dump packagename "$APK")"
+          [ "$package" = dev.lomio ] || { echo "::error::$APK is $package, not dev.lomio"; exit 1; }
+
       - name: Sign APK and generate SHA256SUMS
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -215,12 +218,22 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
+          # The top of the release text (docs/RELEASING.md); GitHub's generated notes follow it.
+          sed "s/@VERSION@/${VERSION}/g" > "$RUNNER_TEMP/download-notes.md" <<'EOF'
+          ## Which file do I download?
+
+          - **Phones and tablets (arm64-v8a):** `lomio-@VERSION@-arm64-v8a.apk`. It is the only APK; there is no build for 32-bit or x86_64 devices.
+          - `SHA256SUMS`: the checksum of the APK.
+
+          **Updating:** install the new APK over the old version; don't uninstall first. If Android says the package conflicts with an existing package, you have a non-release build installed: uninstall it first (in-app data is lost, including chats and downloaded models).
+          EOF
           args=(
             "$TAG"
             "dist/lomio-${VERSION}-arm64-v8a.apk"
             "dist/SHA256SUMS"
             --repo "$GITHUB_REPOSITORY"
             --verify-tag
+            --notes-file "$RUNNER_TEMP/download-notes.md"
             --generate-notes
             --title "Lomio ${TAG}"
           )
