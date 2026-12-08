@@ -13,6 +13,7 @@ import dev.lomio.data.AndroidExitInfoSource
 import dev.lomio.data.GgufReader
 import dev.lomio.data.ModelRepository
 import dev.lomio.data.StorageRepository
+import dev.lomio.data.TextDraftStore
 import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.download.DownloadDeps
 import dev.lomio.data.download.DownloadGate
@@ -84,6 +85,8 @@ class AppContainer(context: Context) : DownloadDeps {
     )
   val attachments = AttachmentStore(File(appContext.filesDir, "attachments"))
   val chats = ChatRepository(db, attachmentPath = { attachments.file(it).absolutePath })
+  /** Unsent text files (sent ones live in the database with their message). */
+  val textDrafts = TextDraftStore(File(appContext.filesDir, "text-drafts"))
   val archive = ChatArchive(db)
 
   /** Per-chat KV caches (in cacheDir: Android may clear them, which only costs speed). */

@@ -191,6 +191,14 @@ class LlamaEngine(
       // Snapshots carry full state, so a slow collector only ever needs the latest one.
       .conflate()
 
+  override suspend fun countTokens(text: String): Int? {
+    if (_state.value !is EngineState.Loaded) return null
+    return withContext(dispatcher) {
+      val h = handle
+      if (h == 0L) null else NativeBridge.nativeTokenCount(h, text.toByteArray()).takeIf { it >= 0 }
+    }
+  }
+
   override fun stop() {
     NativeBridge.nativeStopIfLoaded(opIds.get())
   }

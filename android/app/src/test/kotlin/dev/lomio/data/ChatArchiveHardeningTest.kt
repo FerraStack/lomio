@@ -104,7 +104,7 @@ class ChatArchiveHardeningTest {
 
   @Test
   fun versionsOutsideTheKnownRange() = runTest {
-    assertEquals(ChatArchive.NEWER_VERSION, assertRefused(export(version = 2)).message)
+    assertEquals(ChatArchive.NEWER_VERSION, assertRefused(export(version = 3)).message)
     assertEquals(ChatArchive.NOT_LOMIO, assertRefused(export(version = 0)).message)
     assertEquals(ChatArchive.NOT_LOMIO, assertRefused(export(version = -7)).message)
   }

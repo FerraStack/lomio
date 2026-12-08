@@ -611,4 +611,20 @@
     <string name="onboarding_continue_background">Продолжить в фоне</string>
     <string name="onboarding_ready_title_generic">Модель готова</string>
     <string name="onboarding_downloading_title_generic">Скачиваем модель</string>
+    <!-- Text files attached to a message -->
+    <string name="chat_attach_file">Прикрепить файл</string>
+    <string name="chat_remove_file">Убрать %1$s</string>
+    <string name="message_attached_file">Прикреплённый файл</string>
+    <string name="file_chip_truncated">%1$s · сокращён</string>
+    <string name="file_truncated_status">Сокращено под модель: прикреплено только начало файла.</string>
+    <string name="file_reading">Читаю файл…</string>
+    <string name="files_too_long">Эти файлы слишком длинные для загруженной модели. Уберите их и прикрепите снова.</string>
+    <string name="err_file_type">%1$s — не текст, Markdown, код или CSV, поэтому файл не прикреплён</string>
+    <string name="err_file_not_text">%1$s не прикреплён: это не текст в UTF-8 или UTF-16</string>
+    <string name="err_file_too_big">%1$s слишком большой, чтобы его прикрепить (больше %2$d МБ)</string>
+    <string name="err_file_empty">%1$s пуст, поэтому не прикреплён</string>
+    <string name="err_file_no_room">%1$s не помещается: в контексте модели не осталось места</string>
+    <string name="err_files_limit">Максимум файлов в одном сообщении: %1$d</string>
+    <string name="err_file_unreadable">Не удалось прочитать %1$s</string>
+    <string name="err_attach_file">Не удалось прикрепить файл</string>
 </resources>

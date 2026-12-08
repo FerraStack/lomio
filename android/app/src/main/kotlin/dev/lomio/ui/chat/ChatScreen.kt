@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
@@ -107,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import dev.lomio.data.db.MessageRole
 import dev.lomio.domain.ContextUsage
 import dev.lomio.domain.ExitNotice
+import dev.lomio.domain.TextFiles
 import dev.lomio.domain.UiMessage
 import dev.lomio.ui.ExportFormat
 import dev.lomio.ui.components.ExportFormatDialog
@@ -159,6 +161,12 @@ data class ChatUiState(
   val supportsVision: Boolean = false,
   /** Images picked for the next message (absolute paths). */
   val attachments: List<String> = emptyList(),
+  /** Text files picked for the next message. */
+  val textFiles: List<ComposerFile> = emptyList(),
+  /** A picked file is still being read; Send waits for it. */
+  val readingFile: Boolean = false,
+  /** The picked files no longer fit the loaded model's context. */
+  val filesTooLong: Boolean = false,
   val thinkingEnabled: Boolean = true,
   val systemPrompt: String? = null,
   val crashedModelName: String? = null,
@@ -184,6 +192,9 @@ class ChatActions(
   val onSend: (String) -> Unit = {},
   val onAttach: (List<Uri>) -> Unit = {},
   val onRemoveAttachment: (String) -> Unit = {},
+  val onAttachFiles: (List<Uri>) -> Unit = {},
+  val onRemoveFile: (id: String) -> Unit = {},
+  val onCancelReadingFiles: () -> Unit = {},
   val onStop: () -> Unit = {},
   val onLoadModel: (String) -> Unit = {},
   val onManageModels: () -> Unit = {},
@@ -268,6 +279,13 @@ fun ChatScreen(
   val pickImages =
     rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK)) { uris ->
       if (uris.isNotEmpty()) actions.onAttach(uris)
+    }
+
+  // System document picker: no storage permission. Any type is offered, because providers report many
+  // source files as plain binary; what is not text is refused when read.
+  val pickFiles =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+      if (uris.isNotEmpty()) actions.onAttachFiles(uris)
     }
 
   LaunchedEffect(state.error) {
@@ -380,6 +398,13 @@ fun ChatScreen(
           pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
         onRemoveAttachment = actions.onRemoveAttachment,
+        canAttachFiles = state.modelStatus == ModelStatus.LOADED,
+        textFiles = state.textFiles,
+        readingFile = state.readingFile,
+        filesTooLong = state.filesTooLong,
+        onAttachFile = { pickFiles.launch(arrayOf("*/*")) },
+        onRemoveFile = actions.onRemoveFile,
+        onCancelReadingFiles = actions.onCancelReadingFiles,
         onSend = {
           val id = editingId
           if (id != null) actions.onEdit(id, input) else actions.onSend(composerText)
@@ -638,6 +663,13 @@ private fun Composer(
   attachments: List<String>,
   onAttach: () -> Unit,
   onRemoveAttachment: (String) -> Unit,
+  canAttachFiles: Boolean,
+  textFiles: List<ComposerFile>,
+  readingFile: Boolean,
+  filesTooLong: Boolean,
+  onAttachFile: () -> Unit,
+  onRemoveFile: (String) -> Unit,
+  onCancelReadingFiles: () -> Unit,
   onSend: () -> Unit,
   onStop: () -> Unit,
   focusRequest: Int = 0,
@@ -682,6 +714,10 @@ private fun Composer(
           attachments.forEachIndexed { i, path -> AttachmentChip(path, i + 1, onRemove = { onRemoveAttachment(path) }) }
         }
       }
+      // An edit keeps the files of the message being edited; the picked ones wait for the next one.
+      if (!editing && (textFiles.isNotEmpty() || readingFile)) {
+        ComposerFiles(textFiles, readingFile, filesTooLong, onRemoveFile, onCancelReadingFiles)
+      }
       if (shareChips != null) ShareChipRow(shareChips)
       // The model is picked from the top bar only; the composer row holds per-message toggles.
       if (supportsThinking) {
@@ -693,6 +729,15 @@ private fun Composer(
         )
       }
       Row(verticalAlignment = Alignment.Bottom) {
+        if (canAttachFiles) {
+          IconButton(
+            onClick = onAttachFile,
+            enabled = !isGenerating && !editing && textFiles.size < TextFiles.MAX_FILES,
+            modifier = Modifier.size(width = 48.dp, height = 52.dp),
+          ) {
+            Icon(Icons.Outlined.AttachFile, stringResource(R.string.chat_attach_file))
+          }
+        }
         if (supportsVision) {
           IconButton(
             onClick = onAttach,
@@ -701,6 +746,8 @@ private fun Composer(
           ) {
             Icon(Icons.Outlined.AddPhotoAlternate, stringResource(R.string.chat_attach_image))
           }
+          Spacer(Modifier.size(4.dp))
+        } else if (canAttachFiles) {
           Spacer(Modifier.size(4.dp))
         }
         TextField(
@@ -728,9 +775,12 @@ private fun Composer(
             Icon(Icons.Filled.Stop, stringResource(R.string.chat_stop))
           }
         } else {
+          // Files being read, or too long for the model, hold a new message back (not an edit,
+          // which sends the edited message's own files).
+          val filesReady = editing || (!readingFile && !filesTooLong)
           FilledIconButton(
             onClick = onSend,
-            enabled = canSend && (text.isNotBlank() || attachments.isNotEmpty()),
+            enabled = canSend && filesReady && (text.isNotBlank() || attachments.isNotEmpty() || (!editing && textFiles.isNotEmpty())),
             modifier = Modifier.size(52.dp),
           ) {
             Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.chat_send))

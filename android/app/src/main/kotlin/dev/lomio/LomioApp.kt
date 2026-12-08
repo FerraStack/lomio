@@ -29,6 +29,7 @@ class LomioApp : Application() {
       runCatching { container.promptCache.retainOnly(container.db.conversations().allIds().toSet()) }
       // Images of deleted chats (and never-sent drafts) are removed here.
       runCatching { container.attachments.sweep(container.chats.referencedAttachments()) }
+      runCatching { container.textDrafts.sweep() }
       container.settings.settings.map { it.hfToken }.distinctUntilChanged().collect {
         container.setHfToken(it)
       }
