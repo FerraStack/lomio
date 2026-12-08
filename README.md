@@ -28,8 +28,9 @@ Android 9 or newer · 64-bit ARM (arm64-v8a) · free and open source (Apache-2.0
 
 ### ⬇️ [Get the latest release](https://github.com/FerraStack/lomio/releases/latest)
 
-Take the file named `lomio-<version>-arm64-v8a.apk`. It needs a **64-bit ARM (arm64-v8a)** device with
-**Android 9 or newer**.
+**On a phone, download `lomio-<version>-arm64-v8a.apk`.** It needs a **64-bit ARM (arm64-v8a)** device
+with **Android 9 or newer**. It is the only APK in a release (there is no x86_64 build for emulators or
+Chromebooks); the other file, `SHA256SUMS`, holds its checksum.
 
 ### Install
 
@@ -43,8 +44,9 @@ downloads, so Wi-Fi helps.
 
 ### Update
 
-Download the newer APK and install it over the app you have; don't uninstall first. Android
-accepts an update only when it is signed with the same certificate as the installed app.
+To update, install the new APK over the old one. If Android says the package conflicts with an
+existing one, you have a non-release (development) build installed — uninstall it first; in-app
+data is lost.
 
 ### Verify your download
 
