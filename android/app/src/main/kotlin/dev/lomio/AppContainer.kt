@@ -109,7 +109,7 @@ class AppContainer(context: Context) : DownloadDeps {
       notDownloaded = { name -> text.getString(R.string.err_not_downloaded, name) },
       projectorMissing = { name -> text.getString(R.string.err_projector_missing, name) },
       loadFailed = text.getString(R.string.err_load_failed),
-      invalidModel = { problem -> problem.localized(text) },
+      invalidModel = { problem, projector -> problem.localized(text, projector) },
       gpuCrashNotice = text.getString(R.string.gpu_crash_notice),
       gpuFallbackNotice = { reason -> text.getString(R.string.gpu_fallback_notice, reason) },
       defaultSystemPrompt = text.getString(R.string.default_system_prompt),

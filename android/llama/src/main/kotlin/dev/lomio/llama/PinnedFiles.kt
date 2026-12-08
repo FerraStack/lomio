@@ -92,25 +92,25 @@ internal class PinnedFiles private constructor(private val pinned: List<Triple<F
         try {
           FileIdentity.of(file)
         } catch (e: IOException) {
-          throw InvalidModelFileException(GgufProblem.UNREADABLE)
+          throw InvalidModelFileException(GgufProblem.UNREADABLE, isProjector)
         }
       val stream =
         try {
           FileInputStream(file)
         } catch (e: IOException) {
-          throw InvalidModelFileException(GgufProblem.UNREADABLE)
+          throw InvalidModelFileException(GgufProblem.UNREADABLE, isProjector)
         }
       into += Triple(file, stream, before)
       // The name must still lead to what was just opened; then the check reads that open file.
-      val after = try { FileIdentity.of(file) } catch (e: IOException) { throw InvalidModelFileException(GgufProblem.CHANGED) }
-      if (after != before) throw InvalidModelFileException(GgufProblem.CHANGED)
+      val after = try { FileIdentity.of(file) } catch (e: IOException) { throw InvalidModelFileException(GgufProblem.CHANGED, isProjector) }
+      if (after != before) throw InvalidModelFileException(GgufProblem.CHANGED, isProjector)
       val inspected =
         try {
           GgufHeader.inspect(BufferedInputStream(stream, 64 * 1024), before.size, isProjector)
         } catch (e: IOException) {
           GgufHeader.Inspection(GgufProblem.UNREADABLE)
         }
-      inspected.problem?.let { throw InvalidModelFileException(it) }
+      inspected.problem?.let { throw InvalidModelFileException(it, isProjector) }
       return inspected
     }
   }

@@ -174,7 +174,7 @@ class ModelManager(
         activeLoad = null
         // The projector can also vanish between the check above and the engine opening it.
         if (mmproj != null && !File(mmproj).isFile) LoadOutcome.Failed(messages.projectorMissing(model.displayName))
-        else if (e is InvalidModelFileException) LoadOutcome.Failed(messages.invalidModel(e.problem))
+        else if (e is InvalidModelFileException) LoadOutcome.Failed(messages.invalidModel(e.problem, e.projector))
         else LoadOutcome.Failed(e.message ?: messages.loadFailed)
       } finally {
         // Reached only if the process survived the load including its warm-up decode.

@@ -4,9 +4,13 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -18,6 +22,8 @@ import dev.lomio.data.ChatRepository
 import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.ModelState
+import dev.lomio.data.hf.TokenCheck
+import dev.lomio.data.settings.AppSettings
 import dev.lomio.data.settings.ThemeMode
 import dev.lomio.data.transfer.ChatArchive
 import dev.lomio.domain.Fit
@@ -32,8 +38,11 @@ import dev.lomio.ui.models.ModelCardState
 import dev.lomio.ui.models.ModelsActions
 import dev.lomio.ui.models.ModelsScreen
 import dev.lomio.ui.models.ModelsUiState
+import dev.lomio.ui.settings.SettingsScreen
+import dev.lomio.ui.settings.TokenCheckState
 import dev.lomio.ui.theme.LomioTheme
 import java.io.File
+import java.net.UnknownHostException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -50,7 +59,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The refused-export dialog for a chat with a long title, and model cards with the header and size
+ * The refused-export dialog for a chat with a long title, and model cards with the projector and size
  * errors, in the three languages and both themes. Each message must show whole.
  */
 @OptIn(ExperimentalRoborazziApi::class, ExperimentalCoroutinesApi::class)
@@ -139,7 +148,7 @@ class ErrorTextFramesTest {
     assertEquals(language, ctx.resources.configuration.locales[0].language)
     val errors =
       listOf(
-        GgufProblem.METADATA_TOO_LARGE.localized(ctx.resources),
+        GgufProblem.WRONG_VALUE_TYPE.localized(ctx.resources, projector = true),
         ctx.getString(R.string.dl_size_over, Format.bytes(2_370_000_000)),
         ctx.getString(R.string.dl_size_short, Format.bytes(12_500_000), Format.bytes(2_370_000_000)),
       )
@@ -148,7 +157,43 @@ class ErrorTextFramesTest {
     }
     errors.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertWhollyVisible(it) }
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/model_errors_${language}_${mode(dark)}.png")
+    // After the capture, so a failing run still leaves the frame to look at.
+    assertSizesOnOneLine(errors[1], Format.bytes(2_370_000_000))
+    assertSizesOnOneLine(errors[2], Format.bytes(12_500_000), Format.bytes(2_370_000_000))
   }
+
+  /** Each of [sizes] starts and ends on the same line of the card's error text as laid out. */
+  private fun assertSizesOnOneLine(error: String, vararg sizes: String) {
+    val layouts = mutableListOf<TextLayoutResult>()
+    compose.onNodeWithText(error, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+    val layout = layouts.single()
+    for (size in sizes) {
+      val start = error.indexOf(size)
+      assertTrue("$size not in $error", start >= 0)
+      assertEquals("$size is split across lines in: $error", layout.getLineForOffset(start), layout.getLineForOffset(start + size.length - 1))
+    }
+  }
+
+  /** The Settings token test with no network: the reason is translated and none of it is cut off. */
+  private fun shootTokenUnreachable(language: String, dark: Boolean) {
+    assertEquals(language, ctx.resources.configuration.locales[0].language)
+    val cause = UnknownHostException("Unable to resolve host \"huggingface.co\"")
+    val text = ctx.getString(R.string.token_unreachable, ctx.getString(R.string.net_no_connection))
+    setScreen(dark) {
+      SettingsScreen(AppSettings(hfToken = "hf_example"), {}, {}, tokenCheck = TokenCheckState.Done(TokenCheck.Unreachable(cause)))
+    }
+    // The text, not the button beside it: it may be the taller of the two.
+    compose.onNodeWithText(text, useUnmergedTree = true).performScrollTo()
+    compose.waitForIdle()
+    compose.onNodeWithText(text, useUnmergedTree = true).assertWhollyVisible(text)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/token_unreachable_${language}_${mode(dark)}.png")
+  }
+
+  @Test fun tokenUnreachableEn() = shootTokenUnreachable("en", dark = false)
+
+  @Test @Config(qualifiers = "+ru") fun tokenUnreachableRu() = shootTokenUnreachable("ru", dark = false)
+
+  @Test @Config(qualifiers = "+uk") fun tokenUnreachableUk() = shootTokenUnreachable("uk", dark = true)
 
   @Test fun modelErrorsEnLight() = shootModelErrors("en", dark = false)
 
