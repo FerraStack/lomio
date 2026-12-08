@@ -3,12 +3,17 @@ package dev.lomio.ui.models
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.AppContainer
+import dev.lomio.data.ModelRepository
 import dev.lomio.domain.Fit
 import dev.lomio.domain.GenerationSettings
 import dev.lomio.domain.LoadSettings
+import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.SettingsResolver
+import dev.lomio.llama.CacheRules
 import dev.lomio.llama.ChatTemplates
+import dev.lomio.llama.EngineState
+import dev.lomio.llama.KvCacheType
 import dev.lomio.ui.components.Format
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -65,11 +70,22 @@ class ModelSettingsViewModel(
   private val stored = c.models.observeSettings(modelId)
 
   private val base =
-    combine(model, stored, c.settings.settings, c.modelManager.engineState, version) { m, s, app, _, v ->
+    combine(model, stored, c.settings.settings, c.modelManager.engineState, version) { m, s, app, engine, v ->
       val gen = SettingsJson.decodeGen(s?.genJson) ?: GenerationSettings()
       val load = SettingsJson.decodeLoad(s?.loadJson) ?: LoadSettings()
       val loaded = c.modelManager.activeModelId.value == modelId
       val active = c.modelManager.activeLoadSettings
+      val info =
+        when (engine) {
+          is EngineState.Loaded -> engine.info
+          is EngineState.Generating -> engine.info
+          else -> null
+        }
+      // llama.cpp can refuse a q8_0 cache for reasons the header doesn't show: the load then
+      // reports f16 although q8_0 was asked for, on the CPU.
+      val refused =
+        loaded && active != null && info != null && info.backend == "CPU" && info.kvCacheType == KvCacheType.F16 &&
+          active.toLoadParams().let { CacheRules.resolve(it.flashAttention, it.kvCacheType).kvCacheType != KvCacheType.F16 }
       ModelSettingsUiState(
         modelId = modelId,
         name = m?.displayName.orEmpty(),
@@ -82,6 +98,8 @@ class ModelSettingsViewModel(
         gen = gen,
         loadBase = app.load,
         load = load.copy(chatTemplate = null),
+        gpuOn = app.gpuEnabled,
+        modelAllowsQuantizedKv = !refused && m?.let { MemoryFit.supportsQuantizedKv(ModelRepository.shapeOf(it)) } != false,
         trainedContext = m?.nCtxTrain,
         ggufHasTemplate = !m?.chatTemplate.isNullOrBlank(),
       ) to (load.chatTemplate to m?.chatTemplate)
@@ -112,9 +130,12 @@ class ModelSettingsViewModel(
       .onStart { emit(TemplatePreview.Loading) }
 
   private val fit =
-    combine(model, base) { m, (s, _) -> m to (s.load.nCtx ?: s.loadBase.nCtx ?: 4096) }
+    combine(model, base) { m, (s, _) ->
+        val load = SettingsResolver.load(s.loadBase, s.load)
+        Triple(m, if (s.modelAllowsQuantizedKv) load else load.copy(kvCacheType = KvCacheType.F16.id), s.gpuOn)
+      }
       .distinctUntilChanged()
-      .mapLatest { (m, ctx) -> m?.let { runCatching { c.modelManager.fit(it, ctx).first }.getOrNull() } }
+      .mapLatest { (m, load, _) -> m?.let { runCatching { c.modelManager.fit(it, load).first }.getOrNull() } }
       .onStart { emit(null as Fit?) }
 
   val state: StateFlow<ModelSettingsUiState> =

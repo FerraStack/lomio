@@ -77,9 +77,12 @@ class LlamaEngine(
           // opens them and again once it has: a download moving a new file into place in between
           // is refused, never loaded.
           pinned.requireUnchanged()
+          // Never hand llama.cpp a combination it refuses, whoever built the params. What only the
+          // native side knows (is the GPU really used, do the model's heads fit) it checks itself.
+          val allowed = params.copy(kvCacheType = CacheRules.resolve(params.flashAttention, params.kvCacheType).kvCacheType)
           loaded =
             try {
-              native.load(path, params)
+              native.load(path, allowed)
             } catch (e: Throwable) {
               // Native code opens the files by name again: if one went missing or was replaced since
               // the check, say that instead of passing on llama.cpp's own error.
@@ -275,7 +278,7 @@ class LlamaEngine(
   }
 
   private fun readInfo(h: Long): ModelInfo {
-    val longs = LongArray(7)
+    val longs = LongArray(11)
     val strings = arrayOfNulls<ByteArray>(5)
     native.modelInfo(h, longs, strings)
     return ModelInfo(
@@ -291,6 +294,10 @@ class LlamaEngine(
       supportsVision = longs[6] != 0L,
       backend = strings[3]?.decodeToString() ?: "CPU",
       gpuNote = strings[4]?.decodeToString(),
+      flashAttention = FlashAttention.entries.getOrElse(longs[7].toInt()) { FlashAttention.AUTO },
+      kvCacheType = KvCacheType.entries.getOrElse(longs[8].toInt()) { KvCacheType.F16 },
+      kvCacheBytes = longs[9],
+      computeBytes = longs[10],
     )
   }
 }

@@ -12,6 +12,8 @@ import dev.lomio.data.db.ModelState
 import dev.lomio.data.download.DownloadScheduler
 import dev.lomio.domain.CrashGuard
 import dev.lomio.llama.EngineState
+import dev.lomio.llama.FlashAttention
+import dev.lomio.llama.KvCacheType
 import dev.lomio.llama.GgufBuilder
 import dev.lomio.llama.GgufProblem
 import dev.lomio.llama.InvalidModelFileException
@@ -41,6 +43,9 @@ private class CountingNative : NativeModelApi {
   var beforeLoad: () -> Unit = {}
   var afterLoad: () -> Unit = {}
   var initialized = 0
+  var lastParams: LoadParams? = null
+  /** What the native side reports for the loaded model (see NativeBridge.nativeModelInfo). */
+  var info: LongArray = LongArray(11)
 
   override fun ensureInitialized(nativeLibDir: String) {
     initialized++
@@ -48,6 +53,7 @@ private class CountingNative : NativeModelApi {
   }
 
   override fun load(path: String, params: LoadParams): Long {
+    lastParams = params
     opened += path
     params.mmprojPath?.let { opened += it }
     val h = next++
@@ -57,6 +63,7 @@ private class CountingNative : NativeModelApi {
   }
 
   override fun modelInfo(handle: Long, longs: LongArray, strings: Array<ByteArray?>) {
+    info.copyInto(longs)
     strings[0] = "fake".toByteArray()
   }
 
@@ -117,6 +124,32 @@ class LlamaEngineLoadTest {
     } catch (e: InvalidModelFileException) {
       assertEquals(problem, e.problem)
     }
+  }
+
+  // --- flash attention and the context cache type ---
+
+  @Test
+  fun theEngineNeverAsksForAQuantizedCacheWithFlashAttentionOff() = runTest {
+    val good = write("good.gguf", GgufBuilder.file())
+    for (fa in FlashAttention.entries) {
+      for (kv in KvCacheType.entries) {
+        engine.load(good.absolutePath, LoadParams(flashAttention = fa, kvCacheType = kv))
+        assertEquals("$fa $kv", fa, native.lastParams!!.flashAttention)
+        val expected = if (fa == FlashAttention.OFF) KvCacheType.F16 else kv
+        assertEquals("$fa $kv", expected, native.lastParams!!.kvCacheType)
+      }
+    }
+  }
+
+  @Test
+  fun theModelInfoSaysWhatTheContextWasCreatedWith() = runTest {
+    val good = write("good.gguf", GgufBuilder.file())
+    native.info = longArrayOf(1, 2, 3, 4, 5, 0, 0, FlashAttention.ON.ordinal.toLong(), KvCacheType.Q8_0.ordinal.toLong(), 700, 900)
+    val info = engine.load(good.absolutePath, LoadParams())
+    assertEquals(FlashAttention.ON, info.flashAttention)
+    assertEquals(KvCacheType.Q8_0, info.kvCacheType)
+    assertEquals(700L, info.kvCacheBytes)
+    assertEquals(900L, info.computeBytes)
   }
 
   // --- a refused second model must not strand the first ---

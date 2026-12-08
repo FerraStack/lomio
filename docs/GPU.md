@@ -29,6 +29,10 @@ GPU acceleration (experimental)**.
 - **Crash-loop guard.** Driver initialisation, kernel builds and the warm-up decode all run
   inside the guarded load. The marker also records that the load used the GPU. If the process
   dies there, the next start turns GPU acceleration off and says so.
+- **Flash attention and context cache.** GPU loads keep llama.cpp's own settings (flash
+  attention auto, f16 cache), whatever Settings says: the OpenCL backend's support for both differs
+  between Adreno generations and has not been tried on a phone. The two settings are disabled while
+  GPU acceleration is on. A load that falls back to the CPU uses them.
 - **What stays on the CPU.** The vision projector (mmproj) always runs on the CPU, and so does
   everything when the switch is off: no device is offered to llama.cpp at all, not even for
   op offload.

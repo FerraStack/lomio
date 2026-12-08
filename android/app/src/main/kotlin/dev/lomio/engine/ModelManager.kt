@@ -7,6 +7,7 @@ import dev.lomio.data.ModelRepository
 import dev.lomio.data.db.ModelEntity
 import dev.lomio.data.db.ModelState
 import dev.lomio.data.settings.SettingsRepository
+import dev.lomio.domain.ContextConfig
 import dev.lomio.domain.CrashGuard
 import dev.lomio.domain.Fit
 import dev.lomio.domain.LoadSettings
@@ -78,6 +79,7 @@ class ModelManager(
   private val _gpuNotice = MutableStateFlow<String?>(null)
   private var crashedOnGpu = false
   private var activeLoad: LoadSettings? = null
+  private var activeOnGpu = false
 
   /** Load settings the active model was loaded with; null when nothing is loaded. */
   val activeLoadSettings: LoadSettings?
@@ -106,15 +108,18 @@ class ModelManager(
   }
 
   /**
-   * Memory verdict for loading [model]. Memory held by the currently loaded model counts as
-   * available, because it is unloaded first.
+   * Memory verdict for loading [model] with [load] (its stored settings by default). Memory held by
+   * the currently loaded model counts as available, because it is unloaded first.
    */
-  suspend fun fit(model: ModelEntity, nCtx: Int? = null): Triple<Fit, MemoryEstimate, DeviceMemory> {
-    val ctx = nCtx ?: loadSettingsFor(model.id).toLoadParams().nCtx
-    val estimate = MemoryFit.estimate(ModelRepository.shapeOf(model), ctx)
+  suspend fun fit(model: ModelEntity, load: LoadSettings? = null): Triple<Fit, MemoryEstimate, DeviceMemory> {
+    val params = (load ?: loadSettingsFor(model.id)).toLoadParams()
+    val estimate =
+      MemoryFit.estimate(ModelRepository.shapeOf(model), params.nCtx, ContextConfig.of(params, settings.current().gpuEnabled))
     val raw = memory.current()
     val loaded = _activeModelId.value?.let { models.get(it) }
-    val reclaim = MemoryFit.reclaimable(loaded?.let(ModelRepository::shapeOf), activeLoad?.toLoadParams()?.nCtx ?: ctx)
+    val active = activeLoad?.toLoadParams() ?: params
+    val reclaim =
+      MemoryFit.reclaimable(loaded?.let(ModelRepository::shapeOf), active.nCtx, ContextConfig.of(active, activeOnGpu))
     val mem = raw.copy(availableBytes = raw.availableBytes + reclaim)
     return Triple(MemoryFit.verdict(estimate, mem.availableBytes, mem.totalBytes), estimate, mem)
   }
@@ -132,7 +137,7 @@ class ModelManager(
       val mmproj = model.mmprojPath
       if (mmproj != null && !File(mmproj).isFile) return LoadOutcome.Failed(messages.projectorMissing(model.displayName))
       val load = loadSettingsFor(modelId)
-      val (fit, estimate, mem) = fit(model, load.toLoadParams().nCtx)
+      val (fit, estimate, mem) = fit(model, load)
       if (fit != Fit.FITS && !force) {
         val pending = PendingLoad(modelId, model.displayName, fit, estimate, mem)
         _pending.value = pending
@@ -152,6 +157,8 @@ class ModelManager(
         _gpuNotice.value = if (gpuLayers > 0 && gpuNote != null) messages.gpuFallbackNotice(gpuNote) else null
         _activeModelId.value = modelId
         activeLoad = load
+        // A GPU load that fell back to the CPU runs with the CPU's settings.
+        activeOnGpu = gpuLayers > 0 && gpuNote == null
         _crashedModelId.value = null
         models.touch(modelId)
         settings.update { it.copy(lastModelId = modelId) }

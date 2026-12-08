@@ -48,6 +48,10 @@ internal object NativeBridge {
     useMmap: Boolean,
     chatTemplate: ByteArray?,
     mmprojPath: ByteArray?,
+    /** [FlashAttention] ordinal. */
+    flashAttention: Int,
+    /** [KvCacheType] ordinal. */
+    kvCacheType: Int,
   ): Long
 
   /**
@@ -67,7 +71,8 @@ internal object NativeBridge {
   external fun nativeFree(handle: Long)
 
   /**
-   * longs: `[nParams, sizeBytes, nCtxTrain, nCtx, nLayer, supportsThinking, supportsVision]`;
+   * longs: `[nParams, sizeBytes, nCtxTrain, nCtx, nLayer, supportsThinking, supportsVision,
+   * flashAttention ordinal, kvCacheType ordinal, kvCacheBytes, computeBytes]`;
    * strings: `[description, architecture, chatTemplate, backend, gpuNote]`.
    */
   external fun nativeModelInfo(handle: Long, longs: LongArray, strings: Array<ByteArray?>)

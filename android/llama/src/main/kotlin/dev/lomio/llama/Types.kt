@@ -1,5 +1,68 @@
 package dev.lomio.llama
 
+/** llama.cpp's `flash_attn_type`. [AUTO] is its default: it probes the backend and decides. */
+enum class FlashAttention(val id: String) {
+  AUTO("auto"),
+  ON("on"),
+  OFF("off");
+
+  companion object {
+    /** A stored value; anything unknown (or missing) is the default. */
+    fun fromId(id: String?): FlashAttention = entries.firstOrNull { it.id == id } ?: AUTO
+  }
+}
+
+/** Data type of both the K and the V cache (llama.cpp's `type_k` / `type_v`; [F16] is its default). */
+enum class KvCacheType(val id: String) {
+  F16("f16"),
+  Q8_0("q8_0");
+
+  companion object {
+    /** A stored value; anything unknown (or missing) is the default. */
+    fun fromId(id: String?): KvCacheType = entries.firstOrNull { it.id == id } ?: F16
+  }
+}
+
+/** Why a load doesn't use what was asked for (see [CacheRules]). */
+enum class CacheLimit {
+  /** The load offloads to the GPU: llama.cpp's defaults only. */
+  GPU,
+  /** llama.cpp refuses a quantized V cache without flash attention. */
+  FLASH_ATTENTION_OFF,
+  /** The model's attention heads don't suit the quantized type. */
+  MODEL,
+}
+
+data class CacheChoice(val flashAttention: FlashAttention, val kvCacheType: KvCacheType, val limit: CacheLimit? = null)
+
+/**
+ * Which flash attention and K/V cache settings Lomio lets llama.cpp (b13071) have. The same rules
+ * drive the settings screens, the memory estimate and the engine.
+ */
+object CacheRules {
+  /**
+   * @param gpu layers are offloaded to the OpenCL backend. Its flash attention and quantized-cache
+   *   support differs between Adreno generations (ggml-opencl.cpp, `GGML_OP_FLASH_ATTN_EXT`) and CI
+   *   has no Adreno, so GPU loads keep llama.cpp's defaults (auto, f16).
+   * @param modelAllowsQuantized the model's head sizes are a multiple of the quantized block size
+   *   (llama-context.cpp:4597-4616 refuses the context otherwise).
+   */
+  fun resolve(
+    flashAttention: FlashAttention,
+    kvCacheType: KvCacheType,
+    gpu: Boolean = false,
+    modelAllowsQuantized: Boolean = true,
+  ): CacheChoice =
+    when {
+      gpu -> CacheChoice(FlashAttention.AUTO, KvCacheType.F16, CacheLimit.GPU)
+      kvCacheType == KvCacheType.F16 -> CacheChoice(flashAttention, kvCacheType)
+      // llama-context.cpp:4586-4596 and :602-606.
+      flashAttention == FlashAttention.OFF -> CacheChoice(flashAttention, KvCacheType.F16, CacheLimit.FLASH_ATTENTION_OFF)
+      !modelAllowsQuantized -> CacheChoice(flashAttention, KvCacheType.F16, CacheLimit.MODEL)
+      else -> CacheChoice(flashAttention, kvCacheType)
+    }
+}
+
 /** Parameters that require a model reload when changed. */
 data class LoadParams(
   val nCtx: Int = 4096,
@@ -17,6 +80,9 @@ data class LoadParams(
   val chatTemplate: String? = null,
   /** Vision projector (mmproj GGUF) to load with the model; null = text only. */
   val mmprojPath: String? = null,
+  /** GPU loads ignore this and [kvCacheType] (see [CacheRules]). */
+  val flashAttention: FlashAttention = FlashAttention.AUTO,
+  val kvCacheType: KvCacheType = KvCacheType.F16,
 )
 
 /** Sampler settings for one generation. Defaults follow PocketPal / llama.cpp conventions. */
@@ -69,6 +135,13 @@ data class ModelInfo(
   val backend: String = "CPU",
   /** Set when GPU layers were requested but the model runs on the CPU: why. */
   val gpuNote: String? = null,
+  /** What the context was created with (not necessarily what was asked for, see [CacheRules]). */
+  val flashAttention: FlashAttention = FlashAttention.AUTO,
+  val kvCacheType: KvCacheType = KvCacheType.F16,
+  /** llama.cpp's own count of the memory the context cache takes, in bytes. */
+  val kvCacheBytes: Long = 0,
+  /** llama.cpp's own count of the compute buffers, in bytes. */
+  val computeBytes: Long = 0,
 )
 
 /** Header metadata read straight from a GGUF file without loading weights. */
