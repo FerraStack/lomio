@@ -792,8 +792,10 @@ JNI_FN(jlong, nativeLoad)(JNIEnv * env, jobject, jbyteArray jpath, jint n_ctx, j
         const std::string path = bytes_to_string(env, jpath);
         const std::string mmproj = bytes_to_string(env, jmmproj);
         const int threads = n_threads > 0 ? n_threads : default_threads();
-        const LoadSpec spec{path,       n_ctx,   threads, n_batch, use_mmap == JNI_TRUE,
-                            !mmproj.empty(), flash_attn, kv_type};
+        // Anything but a known value is llama.cpp's default.
+        const int flash = flash_attn == FLASH_ON || flash_attn == FLASH_OFF ? flash_attn : FLASH_AUTO;
+        const int kv = kv_type == KV_Q8_0 ? KV_Q8_0 : KV_F16;
+        const LoadSpec spec{path, n_ctx, threads, n_batch, use_mmap == JNI_TRUE, !mmproj.empty(), flash, kv};
         auto s = std::make_unique<Session>();
 
         // GPU only when asked for; any failure falls back to the CPU (a crash inside the driver

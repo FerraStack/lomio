@@ -8,6 +8,7 @@ import dev.lomio.domain.ContextConfig
 import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.ModelShape
 import dev.lomio.llama.ChatMessage
+import dev.lomio.llama.EngineState
 import dev.lomio.llama.FlashAttention
 import dev.lomio.llama.GenerationEvent
 import dev.lomio.llama.GenerationStats
@@ -15,13 +16,19 @@ import dev.lomio.llama.KvCacheType
 import dev.lomio.llama.LlamaEngine
 import dev.lomio.llama.LoadParams
 import dev.lomio.llama.SamplingParams
+import dev.lomio.llama.StopReason
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -167,7 +174,163 @@ class KvCacheSettingsTest {
     }
   }
 
+  private suspend fun turn(
+    engine: LlamaEngine,
+    messages: List<ChatMessage>,
+    maxTokens: Int,
+  ): GenerationEvent.Done {
+    var done: GenerationEvent.Done? = null
+    withTimeout(600_000) {
+      engine.chat(messages, SamplingParams(maxTokens = maxTokens, seed = 7, temperature = 0f))
+        .collect { if (it is GenerationEvent.Done) done = it }
+    }
+    return done!!
+  }
+
+  /** One user message whose rendered prompt takes [target] tokens, give or take a few. */
+  private suspend fun promptOfTokens(engine: LlamaEngine, target: Int): String {
+    var words = target / 2
+    repeat(6) {
+      val text = "Repeat after me:" + " the".repeat(words)
+      val tokens = turn(engine, listOf(ChatMessage("user", text)), maxTokens = 1).stats.promptTokens
+      if (tokens in (target - 3)..(target + 3)) return text
+      words = (words + target - tokens).coerceAtLeast(0)
+    }
+    error("no prompt of $target tokens found")
+  }
+
+  /**
+   * Lomio never shifts the cache (no llama_memory_seq_add). A reply stops when the context is full;
+   * the next turn removes the tail that no longer matches (llama_memory_seq_rm, which only frees
+   * cells whatever their type: llama-kv-cache.cpp:437-492) and, when the history no longer fits,
+   * drops the oldest messages first.
+   */
+  @Test
+  fun aFullContextStopsAndTheNextTurnsStillWork() = runBlocking {
+    val engine = app.container.engine as LlamaEngine
+    val (file, _) = register(VisionChatTest.MODEL_ON_DEVICE, "e2e-ctx-full")
+    val nCtx = 512
+    for ((flash, kv) in listOf(
+      FlashAttention.AUTO to KvCacheType.F16,
+      FlashAttention.AUTO to KvCacheType.Q8_0,
+      FlashAttention.OFF to KvCacheType.F16,
+    )) {
+      val name = "$flash $kv"
+      engine.load(file.absolutePath, params(flash, kv, nCtx).copy(nBatch = 64))
+      val long = promptOfTokens(engine, nCtx - 12)
+
+      // 1. The reply fills the context to the last cell and stops there.
+      val full = turn(engine, listOf(ChatMessage("user", long)), maxTokens = -1)
+      Log.i(TAG, "$name full: ${full.stats}")
+      assertEquals(name, StopReason.CONTEXT_FULL, full.stats.stopReason)
+      assertEquals(name, nCtx, full.stats.promptTokens + full.stats.generatedTokens)
+
+      // 2. The same prompt again: the generated cells are removed, the prompt's are reused, and the
+      // reply starts exactly as it did.
+      val again = turn(engine, listOf(ChatMessage("user", long)), maxTokens = 4)
+      Log.i(TAG, "$name again: ${again.stats}")
+      assertEquals(name, again.stats.promptTokens - 1, again.stats.cachedTokens)
+      assertTrue(name, again.stats.generatedTokens > 0)
+      assertTrue("$name: '${again.content}' vs '${full.content}'", full.content.startsWith(again.content))
+
+      // 3. The chat goes on past the limit: the oldest turn is dropped.
+      val next =
+        turn(
+          engine,
+          listOf(ChatMessage("user", long), ChatMessage("assistant", full.content), ChatMessage("user", "Name one colour.")),
+          maxTokens = 4,
+        )
+      Log.i(TAG, "$name next: ${next.stats}")
+      assertTrue("$name: ${next.stats}", next.stats.promptTokens < nCtx / 2)
+      assertTrue(name, next.stats.generatedTokens > 0)
+
+      // 4. A message that can't fit at all is refused, and the one after it works.
+      val tooLong = turn(engine, listOf(ChatMessage("user", "the ".repeat(2 * nCtx))), maxTokens = 4)
+      assertEquals(name, StopReason.CONTEXT_FULL, tooLong.stats.stopReason)
+      assertEquals(name, 0, tooLong.stats.generatedTokens)
+      assertTrue(name, turn(engine, listOf(ChatMessage("user", "Name one colour.")), maxTokens = 4).stats.generatedTokens > 0)
+    }
+  }
+
+  /**
+   * Starts a reply and runs [change] while it is being generated; returns how the reply ended. Every
+   * native call runs on the engine's one thread, so [change] can't free a context in use.
+   */
+  private suspend fun duringGeneration(engine: LlamaEngine, maxTokens: Int, change: suspend () -> Unit): GenerationStats =
+    coroutineScope {
+      val running = CompletableDeferred<Unit>()
+      var done: GenerationEvent.Done? = null
+      val prompt = (1..30).joinToString(" ") { "Note $it: the garden had $it red tulips." }
+      val chat =
+        launch(Dispatchers.Default) {
+          engine
+            .chat(
+              listOf(ChatMessage("user", "$prompt Summarise.")),
+              SamplingParams(maxTokens = maxTokens, seed = 7, temperature = 0f),
+              cacheKey = RELOAD_KEY,
+            )
+            .collect {
+              running.complete(Unit)
+              if (it is GenerationEvent.Done) done = it
+            }
+        }
+      withTimeout(600_000) {
+        running.await()
+        assertTrue("generation already over", engine.state.value is EngineState.Generating)
+        change()
+        chat.join()
+      }
+      done!!.stats
+    }
+
+  @Test
+  fun changingSettingsWhileAReplyIsGeneratedIsSafe() = runBlocking {
+    val engine = app.container.engine as LlamaEngine
+    val (file, _) = register(VisionChatTest.MODEL_ON_DEVICE, "e2e-ctx-reload")
+    suspend fun load(flash: FlashAttention, kv: KvCacheType) {
+      val info = engine.load(file.absolutePath, params(flash, kv, nCtx = 2048))
+      assertEquals(kv, info.kvCacheType)
+      assertEquals(flash, info.flashAttention)
+    }
+    val layouts =
+      listOf(
+        FlashAttention.AUTO to KvCacheType.Q8_0,
+        FlashAttention.OFF to KvCacheType.F16,
+        FlashAttention.ON to KvCacheType.Q8_0,
+        FlashAttention.AUTO to KvCacheType.F16,
+      )
+    try {
+      load(FlashAttention.AUTO, KvCacheType.F16)
+      // A load that doesn't stop the reply first waits for it, then replaces the context.
+      for ((flash, kv) in layouts) {
+        val stats = duringGeneration(engine, maxTokens = 48) { load(flash, kv) }
+        assertNotEquals(StopReason.CANCELLED, stats.stopReason)
+        assertNotEquals(StopReason.ERROR, stats.stopReason)
+      }
+      // What the Reload button does: stop, then load.
+      repeat(2) {
+        for ((flash, kv) in layouts) {
+          val stats =
+            duringGeneration(engine, maxTokens = -1) {
+              engine.stop()
+              load(flash, kv)
+            }
+          assertEquals(StopReason.CANCELLED, stats.stopReason)
+        }
+      }
+      // Unloading mid-reply, then loading again.
+      val stats = duringGeneration(engine, maxTokens = -1) { engine.unload() }
+      assertEquals(StopReason.CANCELLED, stats.stopReason)
+      assertTrue(engine.state.value is EngineState.Idle)
+      load(FlashAttention.AUTO, KvCacheType.Q8_0)
+      assertTrue(generate(engine, "Name one colour.").generatedTokens > 0)
+    } finally {
+      engine.forgetCache(RELOAD_KEY)
+    }
+  }
+
   companion object {
+    const val RELOAD_KEY = "e2e-ctx-reload-chat"
     const val TAG = "lomio-e2e-ctx"
     const val CTX = 4096
   }
