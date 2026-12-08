@@ -334,7 +334,7 @@ object Gguf {
     val before = try { FileIdentity.of(file) } catch (e: java.io.IOException) { return null }
     if (GgufHeader.check(file) != null) return null
     NativeBridge.ensureLoaded()
-    val longs = LongArray(10)
+    val longs = LongArray(11)
     val strings = arrayOfNulls<ByteArray>(4)
     if (!NativeBridge.nativeReadGguf(path.toByteArray(), longs, strings)) return null
     // The name must still lead to the file that was checked.
@@ -355,6 +355,7 @@ object Gguf {
       chatTemplate = strings[3]?.decodeToString(),
       nTensors = longs[8].coerceAtLeast(0),
       nParams = longs[9].coerceAtLeast(0),
+      nVocab = int(10),
     )
   }
 }

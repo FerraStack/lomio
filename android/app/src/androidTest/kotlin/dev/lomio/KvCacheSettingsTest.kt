@@ -4,7 +4,6 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.lomio.data.ModelRepository
 import dev.lomio.domain.ContextConfig
 import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.ModelShape
@@ -15,10 +14,10 @@ import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.KvCacheType
 import dev.lomio.llama.LlamaEngine
 import dev.lomio.llama.LoadParams
-import dev.lomio.llama.ModelInfo
 import dev.lomio.llama.SamplingParams
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -66,7 +65,8 @@ class KvCacheSettingsTest {
     assertTrue("model was not pushed", dest.length() > 1_000_000)
     val model = app.container.models.registerLocalFile(dest, displayName = name)
     added += model.id
-    return dest to ModelRepository.shapeOf(model)
+    // As the memory check sees it, with the vocabulary size read from the real header.
+    return dest to app.container.models.shapeFor(model, ContextConfig(flashAttention = FlashAttention.OFF))
   }
 
   private fun params(flash: FlashAttention, kv: KvCacheType, nCtx: Int = CTX) =
@@ -86,7 +86,7 @@ class KvCacheSettingsTest {
     val engine = app.container.engine as LlamaEngine
     val (file, shape) = register(VisionChatTest.MODEL_ON_DEVICE, "e2e-ctx")
     assertEquals(true, MemoryFit.supportsQuantizedKv(shape))
-    val infos = mutableMapOf<Pair<FlashAttention, KvCacheType>, ModelInfo>()
+    assertTrue("no vocabulary size in the header: ${shape.nVocab}", (shape.nVocab ?: 0) > 1000)
     val supported =
       FlashAttention.entries.flatMap { f -> KvCacheType.entries.map { f to it } } -
         (FlashAttention.OFF to KvCacheType.Q8_0)
@@ -98,16 +98,22 @@ class KvCacheSettingsTest {
       assertEquals("$flash $kv", kv, info.kvCacheType)
       assertEquals("$flash $kv: cache bytes", estimate, info.kvCacheBytes)
       assertTrue("$flash $kv: nothing generated", generate(engine, "Name one colour.").generatedTokens > 0)
-      infos[flash to kv] = info
     }
-    // Flash attention off builds the score matrix: the compute buffers grow by about what the
-    // estimate adds for it.
-    val extra =
-      infos.getValue(FlashAttention.OFF to KvCacheType.F16).computeBytes -
-        infos.getValue(FlashAttention.AUTO to KvCacheType.F16).computeBytes
-    val planned = MemoryFit.attentionBytes(shape, CTX, ContextConfig(flashAttention = FlashAttention.OFF))
-    Log.i(TAG, "RESULT flash off: compute grows by $extra, estimate adds $planned")
-    assertTrue("compute grew by $extra, estimate adds $planned", extra in (planned * 3 / 4)..(planned * 5 / 4))
+    // Flash attention off: the compute buffers grow by what the estimate adds, both while the score
+    // matrix still fits in the space of the output logits and once it has outgrown it.
+    for (nCtx in listOf(CTX, 4 * CTX)) {
+      val auto = engine.load(file.absolutePath, params(FlashAttention.AUTO, KvCacheType.F16, nCtx))
+      val off = engine.load(file.absolutePath, params(FlashAttention.OFF, KvCacheType.F16, nCtx))
+      val grew = off.computeBytes - auto.computeBytes
+      val planned = MemoryFit.attentionBytes(shape, nCtx, ContextConfig(flashAttention = FlashAttention.OFF))
+      Log.i(
+        TAG,
+        "RESULT flash off n_ctx=$nCtx vocab=${shape.nVocab}: compute ${auto.computeBytes} -> ${off.computeBytes}, " +
+          "grew $grew, estimate adds $planned",
+      )
+      assertTrue("n_ctx=$nCtx: compute grew by $grew, estimate adds $planned", abs(grew - planned) <= 16L shl 20)
+      assertTrue("nothing generated", generate(engine, "Name one colour.").generatedTokens > 0)
+    }
 
     // What llama.cpp refuses is never asked for.
     val refused = engine.load(file.absolutePath, params(FlashAttention.OFF, KvCacheType.Q8_0))

@@ -163,6 +163,8 @@ data class GgufMetadata(
   val nTensors: Long,
   /** Sum of all tensor element counts (≈ parameter count). */
   val nParams: Long,
+  /** Tokens in the vocabulary (the length of `tokenizer.ggml.tokens`). */
+  val nVocab: Int? = null,
 )
 
 enum class StopReason { EOS, STOP_STRING, MAX_TOKENS, CONTEXT_FULL, CANCELLED, ERROR }

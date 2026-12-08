@@ -16,6 +16,7 @@ import dev.lomio.domain.MemoryFit
 import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.SettingsResolver
 import dev.lomio.llama.InvalidModelFileException
+import dev.lomio.llama.FlashAttention
 import dev.lomio.llama.EngineState
 import dev.lomio.llama.InferenceEngine
 import dev.lomio.llama.ModelInfo
@@ -113,13 +114,15 @@ class ModelManager(
    */
   suspend fun fit(model: ModelEntity, load: LoadSettings? = null): Triple<Fit, MemoryEstimate, DeviceMemory> {
     val params = (load ?: loadSettingsFor(model.id)).toLoadParams()
-    val estimate =
-      MemoryFit.estimate(ModelRepository.shapeOf(model), params.nCtx, ContextConfig.of(params, settings.current().gpuEnabled))
+    val config = ContextConfig.of(params, settings.current().gpuEnabled)
+    val estimate = MemoryFit.estimate(models.shapeFor(model, config), params.nCtx, config)
     val raw = memory.current()
     val loaded = _activeModelId.value?.let { models.get(it) }
     val active = activeLoad?.toLoadParams() ?: params
-    val reclaim =
-      MemoryFit.reclaimable(loaded?.let(ModelRepository::shapeOf), active.nCtx, ContextConfig.of(active, activeOnGpu))
+    // A model running on the GPU has llama.cpp's own flash attention, whatever was set.
+    val activeConfig =
+      ContextConfig.of(active, activeOnGpu).let { if (activeOnGpu) it.copy(flashAttention = FlashAttention.AUTO) else it }
+    val reclaim = MemoryFit.reclaimable(loaded?.let { models.shapeFor(it, activeConfig) }, active.nCtx, activeConfig)
     val mem = raw.copy(availableBytes = raw.availableBytes + reclaim)
     return Triple(MemoryFit.verdict(estimate, mem.availableBytes, mem.totalBytes), estimate, mem)
   }

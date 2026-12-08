@@ -15,6 +15,7 @@ import dev.lomio.domain.CrashGuard
 import dev.lomio.domain.Fit
 import dev.lomio.domain.LoadSettings
 import dev.lomio.llama.FlashAttention
+import dev.lomio.llama.GgufMetadata
 import dev.lomio.llama.KvCacheType
 import java.io.File
 import kotlinx.coroutines.test.TestScope
@@ -62,10 +63,21 @@ class ContextCacheManagerTest {
     return m
   }
 
+  /** What the header reader answers, and how often it was asked. */
+  private var header: () -> GgufMetadata? = { null }
+  private var headerReads = 0
+
   private fun TestScope.manager(): Pair<ModelManager, SettingsRepository> {
     val settings =
       SettingsRepository(PreferenceDataStoreFactory.create(scope = backgroundScope) { File(tmp.root, "s.preferences_pb") })
-    val models = ModelRepository(ctx, db, DownloadScheduler(ctx), GgufReader { null })
+    val models =
+      ModelRepository(
+        ctx, db, DownloadScheduler(ctx),
+        GgufReader {
+          headerReads++
+          header()
+        },
+      )
     return ModelManager(engine, models, settings, CrashGuard(prefs), memory) to settings
   }
 
@@ -100,6 +112,34 @@ class ContextCacheManagerTest {
     assertEquals(16_384L * 512 * 98, off.second.attentionBytes)
     assertTrue(off.second.kvCacheBytes > on.second.kvCacheBytes)
     assertEquals(Fit.WONT_FIT, off.first)
+  }
+
+  @Test
+  fun withFlashAttentionOffTheVocabularyIsReadFromTheHeader() = runTest {
+    val (mm, _) = manager()
+    val m = model()
+    val off = LoadSettings(nCtx = 16_384, flashAttention = "off")
+    header = {
+      GgufMetadata(
+        architecture = "llama", name = null, sizeLabel = null, fileType = null, nCtxTrain = null, nLayer = 28,
+        nEmbd = 3072, nHead = 24, nHeadKv = 8, keyLength = null, valueLength = null, chatTemplate = null,
+        nTensors = 0, nParams = 0, nVocab = 128_256,
+      )
+    }
+    mm.fit(m, LoadSettings(nCtx = 16_384))
+    assertEquals("auto needs no header", 0, headerReads)
+    assertEquals(16_384L * 512 * 2 + (805_306_368L - 262_668_288L), mm.fit(m, off).second.attentionBytes)
+    mm.fit(m, off)
+    assertEquals("the last answer is kept", 1, headerReads)
+  }
+
+  @Test
+  fun anUnreadableHeaderCountsTheWholeScoreMatrix() = runTest {
+    val (mm, _) = manager()
+    val m = model()
+    header = { throw java.io.IOException("gone") }
+    assertEquals(16_384L * 512 * 98, mm.fit(m, LoadSettings(nCtx = 16_384, flashAttention = "off")).second.attentionBytes)
+    assertEquals(1, headerReads)
   }
 
   @Test

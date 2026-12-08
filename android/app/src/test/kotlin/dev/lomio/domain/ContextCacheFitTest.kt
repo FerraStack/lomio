@@ -78,6 +78,7 @@ class ContextCacheFitTest {
 
   @Test
   fun onlyFlashAttentionOffBuildsTheScoreMatrix() {
+    // Vocabulary unknown here: the whole matrix is counted.
     val off = ContextConfig(flashAttention = FlashAttention.OFF)
     // 4096 cells x 512 ubatch x (24 heads x 4 bytes of f32 scores + 2 bytes of wider mask).
     assertEquals(4096L * 512 * 98, MemoryFit.attentionBytes(llama3b, 4096, off))
@@ -87,6 +88,18 @@ class ContextCacheFitTest {
     }
     val estimate = MemoryFit.estimate(llama3b, 4096, off)
     assertEquals(MemoryFit.estimate(llama3b, 4096).totalBytes + 205_520_896L, estimate.totalBytes)
+  }
+
+  @Test
+  fun theScoreMatrixSharesItsSpaceWithTheOutputLogits() {
+    val off = ContextConfig(flashAttention = FlashAttention.OFF)
+    val shape = llama3b.copy(nVocab = 128_256)
+    // Logits: 128256 x 512 x 4 = 262,668,288 bytes. At 4096 the matrix (201,326,592) fits in them,
+    // so only the wider mask is new.
+    assertEquals(4096L * 512 * 2, MemoryFit.attentionBytes(shape, 4096, off))
+    // At 16384 the matrix (805,306,368) outgrows them.
+    assertEquals(16_384L * 512 * 2 + (805_306_368L - 262_668_288L), MemoryFit.attentionBytes(shape, 16_384, off))
+    assertEquals(0L, MemoryFit.attentionBytes(shape, 16_384, ContextConfig()))
   }
 
   @Test

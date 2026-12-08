@@ -79,7 +79,7 @@ internal object NativeBridge {
 
   /**
    * longs (-1 = missing): `[fileType, nCtxTrain, nLayer, nEmbd, nHead, nHeadKv, keyLength,
-   * valueLength, nTensors, nParams]`; strings: `[architecture, name, sizeLabel, chatTemplate]`.
+   * valueLength, nTensors, nParams, nVocab]`; strings: `[architecture, name, sizeLabel, chatTemplate]`.
    * Returns false if the file is not a readable GGUF.
    */
   external fun nativeReadGguf(path: ByteArray, longs: LongArray, strings: Array<ByteArray?>): Boolean

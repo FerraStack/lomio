@@ -16,6 +16,8 @@ data class ModelShape(
   val valueLength: Int? = null,
   /** Size of the vision projector (mmproj GGUF) loaded with the model; 0 = text only. */
   val projectorBytes: Long = 0,
+  /** Tokens in the vocabulary; only needed with flash attention off ([MemoryFit.attentionBytes]). */
+  val nVocab: Int? = null,
 )
 
 /** The load settings besides the context length that change what a context allocates. */
@@ -45,7 +47,7 @@ data class MemoryEstimate(
   val overheadBytes: Long,
   /** Vision projector weights plus its image-encoder compute buffers. */
   val projectorBytes: Long = 0,
-  /** The attention score matrix llama.cpp builds only with flash attention off. */
+  /** What flash attention off adds to the compute buffers (see [MemoryFit.attentionBytes]). */
   val attentionBytes: Long = 0,
 ) {
   val totalBytes: Long
@@ -144,10 +146,14 @@ object MemoryFit {
     kvCacheBytesOrNull(shape, nCtx, type) ?: (shape.fileSizeBytes * UNKNOWN_SHAPE_KV_FRACTION).toLong()
 
   /**
-   * What flash attention off adds to the compute buffers: llama.cpp then builds every layer's
+   * What flash attention off adds to the compute buffers. llama.cpp then builds every layer's
    * score matrix, f32 [cells, n_ubatch, n_head] (llama-graph.cpp:3315; the softmax at :3342 reuses
-   * it, ggml-alloc.c:42), and its mask becomes f32 instead of f16 (llama-graph.cpp:44). Layers run
-   * one after another, so one such matrix is alive at a time. With auto or on it is not built.
+   * it, ggml-alloc.c:42), and the attention mask becomes f32 instead of f16 (llama-graph.cpp:44).
+   * Layers run one after another, so one matrix is alive at a time, and the compute buffer is
+   * reused: after the last layer the same space holds the output logits, f32 [n_vocab, n_ubatch]
+   * (llama-context.cpp reserves one output per micro-batch token). So the buffer grows by the wider
+   * mask plus what the matrix needs beyond the logits. Without a vocabulary size the whole matrix is
+   * counted. With auto or on no matrix is built.
    */
   fun attentionBytes(shape: ModelShape, nCtx: Int, config: ContextConfig): Long {
     if (config.flashAttention != FlashAttention.OFF) return 0
@@ -157,7 +163,10 @@ object MemoryFit {
     var batch = if (config.nBatch > 0) config.nBatch else 512
     if (shape.projectorBytes > 0) batch = maxOf(batch, 512)
     val ubatch = minOf(nCtx, batch, 512).toLong()
-    return cells(nCtx) * ubatch * (4L * nHead + 2)
+    val scores = cells(nCtx) * ubatch * 4 * nHead
+    val logits = (shape.nVocab ?: 0).toLong() * ubatch * 4
+    val widerMask = cells(nCtx) * ubatch * 2
+    return widerMask + maxOf(0L, scores - logits)
   }
 
   /**

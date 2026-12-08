@@ -927,7 +927,8 @@ JNI_FN(void, nativeModelInfo)(JNIEnv * env, jobject, jlong handle, jlongArray jl
     });
 }
 
-// longs (-1 = missing): [fileType, nCtxTrain, nLayer, nEmbd, nHead, nHeadKv, keyLength, valueLength, nTensors, nParams]
+// longs (-1 = missing): [fileType, nCtxTrain, nLayer, nEmbd, nHead, nHeadKv, keyLength, valueLength, nTensors, nParams,
+//                        nVocab]
 // strings: [architecture, name, sizeLabel, chatTemplate]
 JNI_FN(jboolean, nativeReadGguf)(JNIEnv * env, jobject, jbyteArray jpath, jlongArray jlongs, jobjectArray jstrings) {
     return guarded<jboolean>(env, JNI_FALSE, [&]() -> jboolean {
@@ -942,7 +943,7 @@ JNI_FN(jboolean, nativeReadGguf)(JNIEnv * env, jobject, jbyteArray jpath, jlongA
             const int64_t id = gguf_find_key(g, "general.architecture");
             if (id >= 0 && gguf_get_kv_type(g, id) == GGUF_TYPE_STRING) arch = gguf_get_val_str(g, id);
         }
-        jlong v[10];
+        jlong v[11];
         std::fill(std::begin(v), std::end(v), -1);
         read_gguf_int(g, "general.file_type", v[0]);
         if (!arch.empty()) {
@@ -971,7 +972,10 @@ JNI_FN(jboolean, nativeReadGguf)(JNIEnv * env, jobject, jbyteArray jpath, jlongA
         }
         v[8] = n_tensors;
         v[9] = n_params;
-        env->SetLongArrayRegion(jlongs, 0, 10, v);
+        // The accessor asserts on a non-array, so the type is checked first (see read_gguf_int).
+        const int64_t tokens = gguf_find_key(g, "tokenizer.ggml.tokens");
+        if (tokens >= 0 && gguf_get_kv_type(g, tokens) == GGUF_TYPE_ARRAY) v[10] = static_cast<jlong>(gguf_get_arr_n(g, tokens));
+        env->SetLongArrayRegion(jlongs, 0, 11, v);
 
         if (!arch.empty()) env->SetObjectArrayElement(jstrings, 0, string_to_bytes(env, arch));
         env->SetObjectArrayElement(jstrings, 1, read_gguf_str(env, g, "general.name"));
