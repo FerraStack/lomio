@@ -47,6 +47,12 @@ interface InferenceEngine {
     cacheKey: String? = null,
   ): Flow<GenerationEvent>
 
+  /**
+   * Tokens [text] takes with the loaded model's tokenizer (as user input: no special tokens), or
+   * null when it can't be asked now: no model is loaded, or it is generating.
+   */
+  suspend fun countTokens(text: String): Int? = null
+
   /** Requests the running generation to stop; thread-safe, returns immediately. */
   fun stop()
 

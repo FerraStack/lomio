@@ -17,6 +17,8 @@ import dev.lomio.data.download.DownloadScheduler
 import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.domain.ContextUsage
 import dev.lomio.domain.ContextWindow
+import dev.lomio.domain.TextFile
+import dev.lomio.domain.TextFiles
 import dev.lomio.llama.EngineState
 import dev.lomio.llama.StopReason
 import java.io.File
@@ -144,6 +146,141 @@ class ChatServiceTest {
     assertEquals("", last.content)
     assertEquals(listOf(img.path), last.images)
     assertEquals(3, engine.chatCalls)
+  }
+
+  private val notes = TextFile("notes.txt", 24, "The door code is 4417.")
+
+  @Test
+  fun anAttachedFilesTextReachesThePromptAndStaysForFollowUps() = runTest {
+    val s = service()
+    val c = chats.create("m1")
+    assertTrue(s.send(c.id, "What is the code?", files = listOf(notes)))
+    s.awaitIdle()
+    val expected = "Attached file: notes.txt\n```\nThe door code is 4417.\n```\n\nWhat is the code?"
+    assertEquals(expected, engine.lastMessages.last { it.role == "user" }.content)
+    // The message keeps the user's own text; the file is beside it.
+    val stored = chats.messages(c.id).first()
+    assertEquals("What is the code?", stored.content)
+    assertEquals(listOf(notes), TextFiles.decodeStored(stored.files))
+
+    assertTrue(s.send(c.id, "Again?"))
+    s.awaitIdle()
+    assertEquals(listOf(expected, "Again?"), engine.lastMessages.filter { it.role == "user" }.map { it.content })
+    assertTrue(s.regenerate(c.id))
+    s.awaitIdle()
+    assertEquals(listOf(expected, "Again?"), engine.lastMessages.filter { it.role == "user" }.map { it.content })
+  }
+
+  @Test
+  fun aMessageOfOnlyAFileIsSentAndNamesTheChat() = runTest {
+    val s = service()
+    val c = chats.create("m1")
+    assertTrue(s.send(c.id, "", files = listOf(notes)))
+    s.awaitIdle()
+    assertEquals("notes.txt", chats.conversation(c.id)!!.title)
+    assertTrue(engine.lastMessages.last().content.contains("The door code is 4417."))
+    assertFalse("nothing at all is still not sent", s.send(c.id, "  "))
+  }
+
+  @Test
+  fun editingAQuestionKeepsItsFiles() = runTest {
+    val s = service()
+    val c = chats.create("m1")
+    s.send(c.id, "first", files = listOf(notes))
+    s.awaitIdle()
+    assertTrue(s.edit(c.id, chats.messages(c.id).first().id, "second"))
+    s.awaitIdle()
+    assertEquals(listOf(notes), TextFiles.decodeStored(chats.messages(c.id).first().files))
+    assertTrue(engine.lastMessages.last().content.endsWith("\n\nsecond"))
+    assertTrue(engine.lastMessages.last().content.contains("4417"))
+    // Even with the text removed, the files are enough of a message.
+    assertTrue(s.edit(c.id, chats.messages(c.id).first().id, ""))
+    s.awaitIdle()
+    assertEquals("", chats.messages(c.id).first().content)
+    assertEquals(3, engine.chatCalls)
+  }
+
+  /** A file that the byte estimate says is too big for the window, but the tokenizer says is small. */
+  private val roomy = TextFile("big.txt", 12_000, "word ".repeat(2_400))
+
+  private suspend fun TestScope.followUp(s: ChatService): List<String> {
+    engine.state.value = EngineState.Loaded("/m", info(vision = false)) // 4096 tokens
+    val c = chats.create("m1")
+    s.send(c.id, "read it", files = listOf(roomy))
+    s.awaitIdle()
+    s.send(c.id, "and now?")
+    s.awaitIdle()
+    return engine.lastMessages.filter { it.role == "user" }.map { it.content.substringAfterLast('\n') }
+  }
+
+  @Test
+  fun theTokenizerDecidesWhetherAnEarlierFileStillFits() = runTest {
+    engine.tokenizer = { it.length / 6 } // about 2,000 tokens: fits beside the reply's room
+    assertEquals(listOf("read it", "and now?"), followUp(service()))
+  }
+
+  /** Chats with one file per turn, then a last question: what that last turn tokenized and sent. */
+  private suspend fun TestScope.lastTurnAfter(sizes: List<Int>, count: (String) -> Int): List<String> {
+    engine.state.value = EngineState.Loaded("/m", info(vision = false)) // 4096 tokens, 3072 for the prompt
+    val tokenized = mutableListOf<String>()
+    engine.tokenizer = { tokenized += it; count(it) }
+    val s = service()
+    val c = chats.create("m1")
+    sizes.forEachIndexed { i, chars ->
+      s.send(c.id, "q$i", files = listOf(TextFile("f$i.txt", chars.toLong(), "x".repeat(chars))))
+      s.awaitIdle()
+    }
+    tokenized.clear()
+    s.send(c.id, "last")
+    s.awaitIdle()
+    return tokenized.map { it.substringAfterLast('\n') }
+  }
+
+  private fun keptTurns() = engine.lastMessages.filter { it.role == "user" }.map { it.content.substringAfterLast('\n') }
+
+  @Test
+  fun filesAreCountedNewestFirstAndOnlyUntilTheRoomIsSpent() = runTest {
+    // At 4 chars a token: 100, 2,500, 450 and 450 tokens. The second does not fit beside the newer
+    // two; the first is behind it, so it is dropped without being counted, small as it is.
+    val tokenized = lastTurnAfter(listOf(400, 10_000, 1_800, 1_800)) { it.length / 4 }
+    assertEquals(listOf("q3", "q2", "q1"), tokenized)
+    assertEquals(listOf("q2", "q3", "last"), keptTurns())
+  }
+
+  @Test
+  fun aLongChatOfFilesCostsOneCountPerKeptFileAndOneMore() = runTest {
+    // The review's case: ten turns, each with a file of about 2,250 tokens; one fits, two do not.
+    val tokenized = lastTurnAfter(List(10) { 9_000 }) { it.length / 4 }
+    assertEquals(listOf("q9", "q8"), tokenized)
+    assertEquals(listOf("q9", "last"), keptTurns())
+  }
+
+  @Test
+  fun aTokenizerThatFailsIsNotAskedAboutEveryFileEither() = runTest {
+    // Each failed count falls back to the byte estimate (2,000 bytes = 800 tokens), which spends the room.
+    val tokenized = lastTurnAfter(List(10) { 2_000 }) { error("busy") }
+    assertEquals(listOf("q9", "q8", "q7", "q6"), tokenized)
+    assertEquals(listOf("q7", "q8", "q9", "last"), keptTurns())
+  }
+
+  @Test
+  fun summarizingCountsOnlyTheFilesItsSmallerRoomReaches() = runTest {
+    engine.state.value = EngineState.Loaded("/m", info(vision = false))
+    var counts = 0
+    engine.tokenizer = { counts++; it.length / 4 }
+    val s = service()
+    val c = chats.create("m1")
+    repeat(6) { chats.addMessage(c.id, MessageRole.USER, "q$it", files = listOf(TextFile("f.txt", 9_000, "x".repeat(9_000)))) }
+    assertTrue(s.summarize(c.id))
+    s.awaitIdle()
+    assertEquals(2, counts)
+    assertEquals(listOf("q5", ContextUsage.SUMMARY_INSTRUCTION.substringAfterLast('\n')), keptTurns())
+  }
+
+  @Test
+  fun withoutATokenizerTheByteEstimateDecides() = runTest {
+    // 12,000 bytes / 2.5 = 4,800 tokens: over the window, so the older turn is left out.
+    assertEquals(listOf("and now?"), followUp(service()))
   }
 
   @Test

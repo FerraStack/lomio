@@ -6,6 +6,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.data.db.LomioDatabase
+import dev.lomio.data.db.MessageRole
+import dev.lomio.domain.TextFile
+import dev.lomio.domain.TextFiles
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -21,7 +24,7 @@ import org.junit.runner.RunWith
 /**
  * Builds a version-1 database from the committed schema JSON (the exact SQL Room 2.8 generated
  * for v1), fills it with a linear chat, runs every migration (v2: message tree, v3: vision
- * columns, v4: split-model parts) and opens it with Room, which validates every table against
+ * columns, v4: split-model parts, v5: text files) and opens it with Room, which validates every table against
  * the current entities.
  */
 @RunWith(AndroidJUnit4::class)
@@ -80,6 +83,10 @@ class MigrationTest {
       assertEquals(null, db.messages().get("m0")!!.attachments)
       // v4: no split parts on old rows.
       assertEquals(emptyList<String>(), db.models().observeAll().first().mapNotNull { it.shards })
+      // v5: no files on old rows, and a new message keeps its files.
+      assertEquals(null, db.messages().get("m0")!!.files)
+      val added = chats.addMessage("c1", MessageRole.USER, "see file", files = listOf(TextFile("a.txt", 1, "a")))
+      assertEquals(listOf(TextFile("a.txt", 1, "a")), TextFiles.decodeStored(db.messages().get(added.id)!!.files))
     } finally {
       db.close()
       context.deleteDatabase(name)

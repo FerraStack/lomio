@@ -67,6 +67,11 @@ class FakeEngine(var nCtx: Int = 4096) : InferenceEngine {
       emit(GenerationEvent.Done("Hello", "", GenerationStats(10, 0, 2, 50, 100.0, 20.0, stopReason)))
     }
 
+  /** The fake tokenizer; null = none to ask (the default). */
+  var tokenizer: ((String) -> Int)? = null
+
+  override suspend fun countTokens(text: String): Int? = tokenizer?.invoke(text)
+
   override fun stop() {}
 
   override suspend fun bench(pp: Int, tg: Int, repetitions: Int): BenchResult = error("not used")

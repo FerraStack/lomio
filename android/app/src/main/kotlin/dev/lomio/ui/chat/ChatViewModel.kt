@@ -37,6 +37,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.lomio.data.ImageRejected
+import dev.lomio.data.DraftText
+import dev.lomio.data.FileRefused
+import dev.lomio.data.FileUnreadable
+import dev.lomio.data.TextFileSource
+import dev.lomio.data.fitToRoom
+import dev.lomio.domain.FileRefusal
+import dev.lomio.domain.TextFiles
+import dev.lomio.engine.countTokensWithin
 import dev.lomio.R
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -50,7 +58,8 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
 
   /**
    * The one owner of the unsent extras: text another app shared (never sent by itself) and the
-   * images picked for the next message. Saved with [handle], so it survives process death.
+   * images and text files picked for the next message. Saved with [handle], so it survives
+   * process death.
    */
   private val draft = Draft(handle.get<Bundle>(DRAFT_KEY), AppDraftFiles(c)) { localError.value = it }
 
@@ -64,8 +73,14 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
   }
 
   private val local =
-    combine(thinking, localError, loadError, dismissedFailure, draft.images) { think, err, loadErr, dismissed, images ->
-      Local(think, err, loadErr, dismissed, images)
+    combine(
+      thinking,
+      localError,
+      loadError,
+      dismissedFailure,
+      combine(draft.images, draft.texts, draft.reading, ::Triple),
+    ) { think, err, loadErr, dismissed, (images, texts, reading) ->
+      Local(think, err, loadErr, dismissed, images, texts, reading > 0)
     }
 
   /** Writes from a dialog opened in one chat: dropped once another chat is the open one. */
@@ -99,7 +114,8 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
         modelBits,
         c.settings.settings,
         local,
-      ) { (id, observed, msgs), gen, bits, settings, (think, err, loadErr, dismissed, pendingImages) ->
+      ) { (id, observed, msgs), gen, bits, settings, extras ->
+        val (think, err, loadErr, dismissed, pendingImages) = extras
         // Room can still be delivering the previous chat after the selected ID changes.
         val conv = observed?.takeIf { it.id == id }
         assertMainThread("Chat UI state")
@@ -121,6 +137,8 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
           ready.map {
             PickerModel(it.id, it.displayName, it.quant, it.downloadBytes, it.id == bits.activeId, vision = it.hasVision)
           }
+        val genBase = SettingsResolver.chatBase(settings.generation, if (active != null) bits.modelGen else null)
+        val chatGen = SettingsJson.decodeGen(conv?.genOverrideJson) ?: GenerationSettings()
         ChatUiState(
           conversationId = id,
           title = conv?.title ?: "New chat",
@@ -135,6 +153,11 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
           supportsThinking = info?.supportsThinking == true,
           supportsVision = info?.supportsVision == true,
           attachments = pendingImages.map(c.chats.attachmentPath),
+          textFiles = extras.texts.map { ComposerFile(it.id, it.file.name, it.file.sizeBytes, it.file.truncated) },
+          readingFile = extras.reading,
+          // Fitted to another model, or to a longer context than the one loaded now.
+          filesTooLong =
+            info != null && extras.texts.sumOf { it.tokens } > fileBudget(info.nCtx, genBase, chatGen),
           thinkingEnabled = think,
           systemPrompt = conv?.systemPrompt,
           gpuNotice = bits.gpuNotice,
@@ -149,8 +172,8 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
                 else c.text.getString(R.string.err_couldnt_load, reason)
               },
           error = err ?: gen.error,
-          genBase = SettingsResolver.chatBase(settings.generation, if (active != null) bits.modelGen else null),
-          gen = SettingsJson.decodeGen(conv?.genOverrideJson) ?: GenerationSettings(),
+          genBase = genBase,
+          gen = chatGen,
         )
       }
       .combine(scrollTarget) { s, target -> s.copy(scrollToMessageId = target) }
@@ -207,11 +230,31 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
   fun send(text: String) {
     // Cheap synchronous checks first so a double tap can't create a second, empty chat.
     val images = draft.images.value
-    if ((text.isBlank() && images.isEmpty()) || c.chatService.isBusy) return
+    val files = draft.texts.value.map { it.file }
+    if ((text.isBlank() && images.isEmpty() && files.isEmpty()) || c.chatService.isBusy) return
     // The draft is sent: it ends here, and an image still being copied for it is dropped.
     draft.clear()
-    viewModelScope.launch { c.chatService.send(ensureConversation(), text, thinking.value, images) }
+    viewModelScope.launch { c.chatService.send(ensureConversation(), text, thinking.value, images, files) }
   }
+
+  /** Reads picked text files and adds them to the next message, cut to what the model's context has room for. */
+  fun attachFiles(uris: List<Uri>) {
+    val engine = c.modelManager.engineState.value
+    val info = (engine as? EngineState.Loaded)?.info ?: (engine as? EngineState.Generating)?.info
+    if (info == null) {
+      localError.value = c.text.getString(R.string.err_load_first)
+      return
+    }
+    val budget = fileBudget(info.nCtx, state.value.genBase, state.value.gen)
+    viewModelScope.launch { draft.attachTexts(uris, budget) }
+  }
+
+  fun removeFile(id: String) = draft.removeText(id)
+
+  fun cancelReadingFiles() = draft.cancelReading()
+
+  private fun fileBudget(nCtx: Int, base: GenerationSettings, chat: GenerationSettings): Int =
+    TextFiles.tokenBudget(nCtx, base.overlay(chat).maxTokens ?: -1)
 
   /** Copies picked images into app storage and adds them to the next message. */
   fun attach(uris: List<Uri>) = viewModelScope.launch { draft.attach(uris) }
@@ -325,6 +368,8 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
     val loadError: String?,
     val dismissed: EngineState.Failed?,
     val pending: List<String>,
+    val texts: List<DraftText>,
+    val reading: Boolean,
   )
 
   companion object {
@@ -353,6 +398,32 @@ private class AppDraftFiles(private val c: AppContainer) : DraftFiles {
   override fun discard(name: String) = c.attachments.delete(name)
 
   override fun notAnImage(): String = c.text.getString(R.string.err_share_not_image)
+
+  override suspend fun importText(uri: Uri, room: Int): DraftText {
+    val source = TextFileSource.read(c.appContext.contentResolver, uri)
+    val (file, tokens) = fitToRoom(source, room) { c.engine.countTokensWithin(c.scope, it) }
+    return withContext(Dispatchers.IO) { c.textDrafts.put(file, tokens) }
+  }
+
+  override fun loadText(id: String): DraftText? = c.textDrafts.get(id)
+
+  override fun discardText(id: String) = c.textDrafts.delete(id)
+
+  override fun couldntAttachFile(cause: Exception): String =
+    when (cause) {
+      is FileRefused ->
+        when (cause.reason) {
+          FileRefusal.UNSUPPORTED_TYPE -> c.text.getString(R.string.err_file_type, cause.fileName)
+          FileRefusal.NOT_TEXT -> c.text.getString(R.string.err_file_not_text, cause.fileName)
+          FileRefusal.TOO_BIG ->
+            c.text.getString(R.string.err_file_too_big, cause.fileName, TextFiles.MAX_FILE_BYTES / (1024 * 1024))
+          FileRefusal.EMPTY -> c.text.getString(R.string.err_file_empty, cause.fileName)
+          FileRefusal.NO_ROOM -> c.text.getString(R.string.err_file_no_room, cause.fileName)
+          FileRefusal.TOO_MANY -> c.text.getString(R.string.err_files_limit, TextFiles.MAX_FILES)
+        }
+      is FileUnreadable -> c.text.getString(R.string.err_file_unreadable, cause.fileName)
+      else -> c.text.getString(R.string.err_attach_file)
+    }
 
   override fun couldntAttach(cause: Exception): String =
     when (cause) {
