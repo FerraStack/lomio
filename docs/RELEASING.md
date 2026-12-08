@@ -58,8 +58,10 @@ Keep the set small (6–8). Light theme reads best in store galleries.
    - **`version`**: checks that the tag `vX.Y.Z` matches `versionName` in
      `android/app/build.gradle.kts` and that the tagged commit is an ancestor of `origin/main`.
    - **`build`**: builds the unsigned arm64 release APK
-     (`-Plomio.abis=arm64-v8a assembleRelease --no-configuration-cache`), verifies that
-     `libOpenCL.so` is not packaged and that the APK is 16 KB aligned (`zipalign -c -P 16 -v 4`),
+     (`-Plomio.abis=arm64-v8a assembleRelease --no-configuration-cache`), verifies that the only
+     native libraries are `arm64-v8a` ones, that the engine is there and `libOpenCL.so` is not
+     (`scripts/ci/check-release-libs.sh`) and that the APK is 16 KB aligned
+     (`zipalign -c -P 16 -v 4`),
      signs it externally with `apksigner` into `dist/lomio-<version>-arm64-v8a.apk`, verifies the
      signature with `apksigner verify --verbose`, writes `SHA256SUMS`, uploads both `dist/` and
      the R8 `mapping.txt` as workflow artifacts, and removes the temporary keystore file in
@@ -200,7 +202,7 @@ What CI proves on such a pull request:
 | llama.cpp pin audit | the projector key table, tensor type count and raw accessor counts match the pinned source | that an existing call's own check is still right |
 | Unit tests, screenshots, debug APK | both ABIs compile and link, the Kotlin GGUF checks hold, no `libOpenCL.so` is packaged, every `.so` is 16 KB aligned | anything at run time |
 | Emulator end-to-end | the real engine loads a tiny text model and a tiny vision model, chats, reuses its cache; the native reader survives wrong-typed metadata (x86_64, CPU) | arm64 CPU kernels, KleidiAI, the OpenCL GPU backend, other model families, speed |
-| Reproducible build | two arm64 release builds are identical | that F-Droid's environment builds the same bytes |
+| Reproducible build | two arm64 release builds are identical and hold `arm64-v8a` libraries only, with the engine | that F-Droid's environment builds the same bytes |
 
 Before a release that carries a new llama.cpp, run one chat on a real arm64 phone, and one with
 GPU acceleration on a Snapdragon phone if there is one: CI can't.
@@ -216,9 +218,12 @@ GPU acceleration on a Snapdragon phone if there is one: CI can't.
 It then compares the two APKs entry by entry with `scripts/ci/repro-compare.sh`. Signature
 files are excluded. The result, and any differing entries, appear in the job summary. If native
 libraries differ, the summary also shows the first differing strings, which usually point
-straight at the cause (a path or a date).
+straight at the cause (a path or a date). Last, `scripts/ci/check-release-libs.sh` checks the
+APK's `lib/` folder: `arm64-v8a` only (the release build type's `abiFilters` in
+`android/app/build.gradle.kts`; debug builds are not filtered), the engine present and no
+`libOpenCL.so`.
 
-It runs on pushes to main, weekly, by hand, and on PRs that touch the build or move a submodule.
+The workflow runs on pushes to main, weekly, by hand, and on PRs that touch the build or move a submodule.
 
 What keeps the build reproducible:
 

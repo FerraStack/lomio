@@ -133,15 +133,8 @@ jobs:
           APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           test -f "$APK"
 
-          ENTRIES="$(unzip -Z1 "$APK")"
-          if ! grep -qx 'lib/arm64-v8a/liblomio_jni.so' <<< "$ENTRIES"; then
-            echo "::error::Expected lib/arm64-v8a/liblomio_jni.so in APK."
-            exit 1
-          fi
-          if grep -q 'libOpenCL\.so$' <<< "$ENTRIES"; then
-            echo "::error::OpenCL stub libOpenCL.so must not be packaged in the APK."
-            exit 1
-          fi
+          # arm64-v8a libraries only, the engine present, no libOpenCL.so.
+          bash scripts/ci/check-release-libs.sh "$APK"
 
           BUILD_TOOLS_VER="$(ls -1 "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
           BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VER"
