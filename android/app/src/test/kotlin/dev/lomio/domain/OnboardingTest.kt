@@ -21,6 +21,25 @@ class OnboardingTest {
   }
 
   @Test
+  fun skipsAnIneligibleOptionAtEveryStep() {
+    val third = listOf(true, true, false, true)
+    // The largest that fits is the ineligible one, so the next largest wins.
+    assertEquals(1, Onboarding.recommend(sizes, listOf(Fit.FITS, Fit.FITS, Fit.FITS, Fit.TIGHT), third))
+    // Smallest tight: the ineligible first option is passed over.
+    assertEquals(1, Onboarding.recommend(sizes, List(4) { Fit.TIGHT }, listOf(false, true, true, true)))
+    // Nothing fits: the smallest eligible option.
+    assertEquals(1, Onboarding.recommend(sizes, List(4) { Fit.WONT_FIT }, listOf(false, true, true, true)))
+    // An eligible TIGHT option beats an ineligible one that fits.
+    assertEquals(3, Onboarding.recommend(sizes, listOf(Fit.WONT_FIT, Fit.WONT_FIT, Fit.FITS, Fit.TIGHT), third))
+  }
+
+  @Test
+  fun stillPicksSomethingWhenNoOptionIsEligible() {
+    assertEquals(3, Onboarding.recommend(sizes, List(4) { Fit.FITS }, List(4) { false }))
+    assertEquals(-1, Onboarding.recommend(emptyList(), emptyList(), emptyList()))
+  }
+
+  @Test
   fun ramIsShownInMarketingSizes() {
     val gib = 1024L * 1024 * 1024
     assertEquals(8, Onboarding.ramGb((7.6 * gib).toLong()))

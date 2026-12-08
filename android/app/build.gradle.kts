@@ -17,6 +17,8 @@ android {
     targetSdk = libs.versions.targetSdk.get().toInt()
     versionCode = 2
     versionName = "1.1.0"
+    // The launcher label; the debug build type replaces it.
+    manifestPlaceholders["appLabel"] = "@string/app_name"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -26,6 +28,14 @@ android {
   }
 
   buildTypes {
+    debug {
+      // A separate app, "Lomio (debug)" (dev.lomio.debug): it installs beside a release install and
+      // never takes its place or blocks its next update. src/debug/res/xml/shortcuts.xml names the
+      // same package. See docs/RELEASING.md, "Debug builds".
+      applicationIdSuffix = ".debug"
+      versionNameSuffix = "-debug"
+      manifestPlaceholders["appLabel"] = "Lomio (debug)"
+    }
     release {
       isMinifyEnabled = true
       isShrinkResources = true

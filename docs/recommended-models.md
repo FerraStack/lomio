@@ -1,9 +1,9 @@
-# Recommended models (refreshed 2026-12-02)
+# Recommended models (refreshed 2026-12-02, Domyn Edge added 2026-12-08)
 
 The starter list on the Models screen and in onboarding lives in
 `android/app/src/main/assets/recommended_models.json`. This page records how the current
 list was chosen, so the next refresh can repeat it. Hub metadata and file sizes were checked
-on 2026-12-02 UTC; release dates come from the publishers. Sizes are exact bytes.
+on 2026-12-02 UTC (Domyn Edge on 2026-12-08); release dates come from the publishers. Sizes are exact bytes.
 
 ## How to refresh
 
@@ -17,6 +17,9 @@ on 2026-12-02 UTC; release dates come from the publishers. Sizes are exact bytes
    the projector. Do not put a numbered GGUF shard in either field.
 4. Run `python3 -I scripts/verify-recommended-models.py` (checks each file, size and sha256 at
    the pinned revision), then `testDebugUnitTest` (the catalog test parses the file).
+5. Decide whether first-run setup may pick the entry by itself. It preselects the largest model
+   that fits, so a new entry can change the default on some phones. `"preselect": false` keeps an
+   entry listed and downloadable but never picks it.
 
 ## llama.cpp support at the pinned revision
 
@@ -29,17 +32,19 @@ re-read from that revision's source on 2026-12-08; the list itself was chosen on
 | Bonsai 2 `Q2_0` and its Hadamard rotation | `src/models/qwen35.cpp`, `ggml/src/ggml-cpu/arch/arm/quants.c` | pin is 1,515 builds ahead of the publisher's minimum [b11556](https://github.com/ggml-org/llama.cpp/releases/tag/b11556); ARM `Q2_0` dot product is present |
 | `gemma4` (Gemma 4) | `src/llama-arch.cpp` | supported |
 | `lfm3` (LFM3) | `src/llama-arch.cpp` | supported |
+| `domynedge` (Domyn Edge) and its `domyn-edge` pre-tokenizer | `src/llama-arch.cpp`, `src/models/domyn-edge.cpp`, `src/llama-vocab.cpp` | supported (added with `b13071`; no model of this family has been loaded in the app) |
 | Qwen3.5 vision projector | `conversion/qwen3vl.py` registers `Qwen3_5ForConditionalGeneration`; `qwen3vl_merger` in `tools/mtmd/mtmd-impl.h` | supported |
 | Gemma 4 vision projector | `gemma4v` in `tools/mtmd/mtmd-impl.h`, `tools/mtmd/models/gemma4v.cpp` | supported |
 | libmtmd in the app's build | `android/llama/src/main/cpp/CMakeLists.txt` links `mtmd` | yes |
 
-No bump is needed for the chosen list.
+The pinned revision covers the chosen list.
 
-## Chosen list (7 entries)
+## Chosen list (8 entries)
 
 Q4_0 is preferred for models of 3B and up because ARM kernels repack it. LFM3 uses a
 quantization-aware Q4_0 build. Bonsai uses the upstream-compatible Q2_0 packing for its ternary
 weights. Qwen3.5 2B keeps the less compressed Q4_K_M weights and F16 projector as an alternative.
+Domyn Edge uses Q4_K_M because its converter publishes no Q4_0.
 Each GGUF is pinned to a Hub commit. Vision models download the projector next to the weights.
 "Native context" is the training context from the GGUF header; the app opens chats at 4096.
 
@@ -50,6 +55,7 @@ Each GGUF is pinned to a Hub commit. Vision models download the projector next t
 | tiny | Qwen3.5 2B | [unsloth/Qwen3.5-2B-GGUF](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF) `Qwen3.5-2B-Q4_K_M.gguf` | 1,280,835,840 | `mmproj-F16.gguf` 668,227,264 | Q4_K_M | 6 GB | Apache-2.0 | 2026-03-02 | 262,144 | yes |
 | small | Gemma 4 E2B | [ggml-org/gemma-4-E2B-it-GGUF](https://huggingface.co/ggml-org/gemma-4-E2B-it-GGUF) `gemma-4-E2B-it-Q4_0.gguf` | 2,841,481,184 | `mmproj-gemma-4-E2B-it-Q8_0.gguf` 557,368,096 | Q4_0 | 8 GB | Apache-2.0 | 2026-04-02 | 131,072 | yes |
 | small | Qwen3.5 4B | [unsloth/Qwen3.5-4B-GGUF](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) `Qwen3.5-4B-Q4_0.gguf` | 2,583,221,408 | `mmproj-F16.gguf` 672,423,616 | Q4_0 | 8 GB | Apache-2.0 | 2026-03-02 | 262,144 | yes |
+| small | Domyn Edge 4B | [prithivMLmods/Domyn-Edge-SFT-GGUF](https://huggingface.co/prithivMLmods/Domyn-Edge-SFT-GGUF) `Domyn-Edge-SFT.Q4_K_M.gguf` | 2,423,095,616 | none | Q4_K_M | 6 GB | Apache-2.0 | 2026-10-20 | 262,144 | no |
 | medium | Gemma 4 E4B | [ggml-org/gemma-4-E4B-it-GGUF](https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF) `gemma-4-E4B-it-Q4_0.gguf` | 4,590,807,392 | `mmproj-gemma-4-E4B-it-Q8_0.gguf` 559,874,848 | Q4_0 | 12 GB | Apache-2.0 | 2026-04-02 | 131,072 | yes |
 | medium | Qwen3.5 9B | [unsloth/Qwen3.5-9B-GGUF](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF) `Qwen3.5-9B-Q4_0.gguf` | 5,379,417,312 | `mmproj-F16.gguf` 918,166,080 | Q4_0 | 16 GB | Apache-2.0 | 2026-03-02 | 262,144 | yes |
 
@@ -79,8 +85,31 @@ Notes:
 - Every vision model here is natively multimodal; the app attaches the projector automatically.
   Gemma 4 E2B/E4B also accept audio upstream, which Lomio does not use.
 - File sizes, SHA-256 and pinned commits were re-checked with
-  `scripts/verify-recommended-models.py`. Independently, all 13 files answered HTTP 200 at
-  `resolve/<commit>/<file>` with the expected `Content-Length`.
+  `scripts/verify-recommended-models.py`, which compares them with the hashes Hugging Face lists
+  for the pinned commit. The files themselves were not downloaded whole. Independently, the 13
+  files of 2026-12-02 answered HTTP 200 at `resolve/<commit>/<file>` with the expected
+  `Content-Length`.
+
+### Domyn Edge 4B
+
+- **Which checkpoint.** `Domyn-Edge-SFT`, the supervised fine-tune that
+  [Domyn's card](https://huggingface.co/domyn/Domyn-Edge-SFT) describes as the first
+  post-training stage. Domyn's own GGUF repository holds only the instruction-following teacher
+  (Q8_0 4.18 GB and BF16), which its card calls
+  [not a general-purpose assistant](https://huggingface.co/domyn/Domyn-Edge-Teacher-IF).
+  So the entry uses a community conversion.
+- **Publisher's caveats.** The card says safety work is incomplete and advises against a
+  user-facing deployment without a safety layer of one's own. Lomio adds none. It also says
+  coverage is strongest in English, Italian, Spanish, French and German, lower in eight other
+  languages including Russian; Ukrainian is not listed. The in-app note says so briefly.
+- **Never preselected** (`"preselect": false`). By size alone, first-run setup would have picked
+  it instead of Qwen3.5 2B on an idle 6 GB phone.
+- **RAM target.** 6 GB by the pre-download estimate. After the download, Lomio estimates from
+  the header and charges every layer the full-attention cache, although two layers in three use a
+  sliding window. That gives about 4.02 GB against a 4.51 GB budget on a full 6 GiB device, so
+  the downloaded row reads `TIGHT` there.
+- **Header.** The file's header passes `GgufHeader` for its exact size, declares `domynedge`
+  with 36 blocks and 434 tensors, which is what the pinned loader expects.
 
 ## Recent alternatives and tradeoffs
 
@@ -120,6 +149,15 @@ Notes:
 
 ## Deferred
 
+- **Apertus v1.5 8B** ([model](https://huggingface.co/swiss-ai/Apertus-v1.5-8B)): decided on
+  2026-12-08 not to add it. It waits for a GGUF that is distributed with the recipient's consent.
+  The pinned llama.cpp has the `apertus` architecture; the obstacle is the terms. Besides
+  Apache-2.0, the publisher's
+  [Acceptable Use Policy](https://github.com/swiss-ai/apertus-legal/blob/main/apertus_1.5/USAGE_POLICY.pdf)
+  (v1.5, 2026-07-14) asks the user to indemnify ETH Zurich and EPFL, and requires anyone who
+  redistributes the model to hand over the policy and get the recipient's express assent. The
+  publisher publishes no GGUF, and the community GGUF files checked on 2026-12-08 download without
+  that step.
 - **Microsoft Aion-1.0-Instruct 2.3B** ([model](https://huggingface.co/microsoft/Aion-1.0-Instruct-2.3B),
   MIT, 2026-11-18): newest small instruct model found on 2026-12-02, but the architecture
   (`aion_instruct`) does not exist in `src/llama-arch.cpp` at the pinned llama.cpp revision

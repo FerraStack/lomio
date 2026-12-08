@@ -1,5 +1,7 @@
 package dev.lomio.domain
 
+import dev.lomio.llama.FlashAttention
+import dev.lomio.llama.KvCacheType
 import dev.lomio.llama.LoadParams
 import dev.lomio.llama.SamplingParams
 import kotlinx.serialization.Serializable
@@ -74,6 +76,11 @@ data class LoadSettings(
   val useMmap: Boolean? = null,
   /** Jinja chat template overriding the GGUF's; only set per model. Null = the GGUF's. */
   val chatTemplate: String? = null,
+  // Stored as ids, not enums: a value this version doesn't know must not lose the whole record.
+  /** [FlashAttention.id]. */
+  val flashAttention: String? = null,
+  /** [KvCacheType.id]. */
+  val kvCacheType: String? = null,
 ) {
   fun overlay(other: LoadSettings?): LoadSettings {
     if (other == null) return this
@@ -83,6 +90,8 @@ data class LoadSettings(
       nBatch = other.nBatch ?: nBatch,
       useMmap = other.useMmap ?: useMmap,
       chatTemplate = other.chatTemplate ?: chatTemplate,
+      flashAttention = other.flashAttention ?: flashAttention,
+      kvCacheType = other.kvCacheType ?: kvCacheType,
     )
   }
 
@@ -94,6 +103,8 @@ data class LoadSettings(
       nBatch = nBatch ?: d.nBatch,
       useMmap = useMmap ?: d.useMmap,
       chatTemplate = chatTemplate?.takeIf { it.isNotBlank() },
+      flashAttention = FlashAttention.fromId(flashAttention),
+      kvCacheType = KvCacheType.fromId(kvCacheType),
     )
   }
 }

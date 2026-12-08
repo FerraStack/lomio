@@ -37,6 +37,8 @@ data class RecommendedModel(
   val projector: RecommendedProjector? = null,
   /** One sentence per language code ("en" is always present). */
   val descriptions: Map<String, String> = mapOf("en" to ""),
+  /** False: listed and downloadable, but first-run setup never picks it for the user. */
+  val preselect: Boolean = true,
 ) {
   val vision: Boolean
     get() = projector != null
@@ -79,6 +81,7 @@ object RecommendedCatalog {
     val minRamGb: Int,
     val projector: FileDto? = null,
     val description: Map<String, String>,
+    val preselect: Boolean = true,
   )
 
   @Serializable private class CatalogDto(val version: Int, val models: List<EntryDto>)
@@ -119,6 +122,7 @@ object RecommendedCatalog {
         minRamGb = e.minRamGb,
         projector = e.projector?.let { RecommendedProjector(it.file, it.sizeBytes, it.sha256) },
         descriptions = e.description,
+        preselect = e.preselect,
       )
     }.also { models ->
       require(models.map { it.repo to it.file }.toSet().size == models.size) { "duplicate model entries" }

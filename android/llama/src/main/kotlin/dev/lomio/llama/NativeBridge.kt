@@ -48,6 +48,10 @@ internal object NativeBridge {
     useMmap: Boolean,
     chatTemplate: ByteArray?,
     mmprojPath: ByteArray?,
+    /** [FlashAttention] ordinal. */
+    flashAttention: Int,
+    /** [KvCacheType] ordinal. */
+    kvCacheType: Int,
   ): Long
 
   /**
@@ -67,14 +71,15 @@ internal object NativeBridge {
   external fun nativeFree(handle: Long)
 
   /**
-   * longs: `[nParams, sizeBytes, nCtxTrain, nCtx, nLayer, supportsThinking, supportsVision]`;
+   * longs: `[nParams, sizeBytes, nCtxTrain, nCtx, nLayer, supportsThinking, supportsVision,
+   * flashAttention ordinal, kvCacheType ordinal, kvCacheBytes, computeBytes]`;
    * strings: `[description, architecture, chatTemplate, backend, gpuNote]`.
    */
   external fun nativeModelInfo(handle: Long, longs: LongArray, strings: Array<ByteArray?>)
 
   /**
    * longs (-1 = missing): `[fileType, nCtxTrain, nLayer, nEmbd, nHead, nHeadKv, keyLength,
-   * valueLength, nTensors, nParams]`; strings: `[architecture, name, sizeLabel, chatTemplate]`.
+   * valueLength, nTensors, nParams, nVocab]`; strings: `[architecture, name, sizeLabel, chatTemplate]`.
    * Returns false if the file is not a readable GGUF.
    */
   external fun nativeReadGguf(path: ByteArray, longs: LongArray, strings: Array<ByteArray?>): Boolean

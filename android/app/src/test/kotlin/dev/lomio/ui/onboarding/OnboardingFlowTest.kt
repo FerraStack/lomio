@@ -5,6 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -71,6 +75,25 @@ class OnboardingFlowTest {
       "${Format.bytes(1_800_000_000)} of ${Format.bytes(1_949_063_104)}.",
       substring = true,
     ).assertExists()
+  }
+
+  @Test
+  @Config(qualifiers = "+en-rUS")
+  fun theRecommendedTagSkipsAModelThatOptedOut() {
+    // The opted-out model is the largest that fits, so size alone would tag it.
+    val small = RECOMMENDED.single { it.title == "Qwen3.5 2B" }
+    val optedOut = RECOMMENDED.single { it.title == "Domyn Edge 4B" }
+    assertTrue(optedOut.totalBytes > small.totalBytes)
+    val options = listOf(small, optedOut).map { StarterOption(it, Fit.FITS) }
+    compose.setContent {
+      LomioTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+        OnboardingScreen(OnboardingUiState(step = OnboardingStep.PICK, ramGb = 6, options = options, selected = 0), OnboardingActions())
+      }
+    }
+    compose.onNode(hasText("Recommended") and hasAnyAncestor(isSelectable() and hasAnyDescendant(hasText(small.title))), useUnmergedTree = true)
+      .assertExists()
+    compose.onNode(hasText("Recommended") and hasAnyAncestor(isSelectable() and hasAnyDescendant(hasText(optedOut.title))), useUnmergedTree = true)
+      .assertDoesNotExist()
   }
 
   @Test
