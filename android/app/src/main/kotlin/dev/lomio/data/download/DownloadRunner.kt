@@ -191,7 +191,7 @@ class DownloadRunner(private val c: DownloadDeps) {
           e !is InsufficientStorageException &&
           e !is UnusableSizeException &&
           e !is InvalidModelFileException &&
-          e.httpStatus !in 400..499
+          !e.isFinalRefusal()
       if (transient && attempt < MAX_ATTEMPTS) {
         // Network dropped for longer than the downloader's own retries: back off and resume
         // when connectivity returns.
@@ -243,6 +243,13 @@ class DownloadRunner(private val c: DownloadDeps) {
         is HubStatusException -> code
         else -> null
       }
+
+  /**
+   * A 4xx that asking again won't change. The Hub's API also answers 408 (timed out) and 429 (rate
+   * limit, which phones behind one carrier address share): those two are asked again later.
+   */
+  private fun Throwable.isFinalRefusal(): Boolean =
+    httpStatus in 400..499 && !(this is HubStatusException && (code == 408 || code == 429))
 
   private fun userMessage(e: Throwable): String =
     when {

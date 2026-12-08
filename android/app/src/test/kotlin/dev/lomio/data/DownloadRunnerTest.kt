@@ -293,15 +293,24 @@ class DownloadRunnerTest {
     assertRefusedAtTheLookup(deps(), 401, ctx.getString(R.string.dl_access_denied, 401))
   }
 
-  @Test
-  fun a503AtTheCommitLookupStillWaitsAndRetries() = runTest {
-    answerEverythingWith(503)
+  private suspend fun TestScope.assertWaitsAfterTheLookup(code: Int) {
+    answerEverythingWith(code)
     val d = deps()
     val id = unpinned()
-    assertEquals(DownloadOutcome.RETRY, DownloadRunner(d).run(id, attempt = 0) { _, _, _ -> })
+    assertEquals("HTTP $code is retried", DownloadOutcome.RETRY, DownloadRunner(d).run(id, attempt = 0) { _, _, _ -> })
     assertEquals(ModelState.QUEUED, db.models().get(id)!!.state)
-    assertEquals("Waiting for network… (The server answered with HTTP 503)", db.models().get(id)!!.errorMessage)
+    assertEquals("Waiting for network… (The server answered with HTTP $code)", db.models().get(id)!!.errorMessage)
+    // Not for ever: the last attempt ends as an error that keeps the code.
+    assertEquals(DownloadOutcome.FAILED, DownloadRunner(d).run(id, attempt = DownloadRunner.MAX_ATTEMPTS) { _, _, _ -> })
+    assertEquals(ModelState.ERROR, db.models().get(id)!!.state)
+    assertEquals("The server answered with HTTP $code", db.models().get(id)!!.errorMessage)
   }
+
+  @Test fun a503AtTheCommitLookupStillWaitsAndRetries() = runTest { assertWaitsAfterTheLookup(503) }
+
+  @Test fun a429AtTheCommitLookupStillWaitsAndRetries() = runTest { assertWaitsAfterTheLookup(429) }
+
+  @Test fun a408AtTheCommitLookupStillWaitsAndRetries() = runTest { assertWaitsAfterTheLookup(408) }
 
   @Test
   fun aLostConnectionAtTheCommitLookupStillWaitsAndRetries() = runTest {
@@ -322,30 +331,42 @@ class DownloadRunnerTest {
     assertEquals(1, fileRequests().size)
   }
 
-  @Test
-  fun theCommitLookupCarriesTheStoredTokenBeforeTheAppHasHandedItToTheClient() = runTest {
-    // A process started just for the download: the client's own token supplier still has nothing.
+  /** A client that answers 403 itself, so nothing leaves the test, and notes what each request carried. */
+  private fun recordingHub(sent: MutableList<String>): OkHttpClient =
+    OkHttpClient.Builder()
+      .addInterceptor(
+        Interceptor { chain ->
+          val url = chain.request().url
+          sent += "${url.host}${url.encodedPath} ${chain.request().header("Authorization")}"
+          Response.Builder()
+            .request(chain.request())
+            .protocol(Protocol.HTTP_1_1)
+            .code(403)
+            .message("Forbidden")
+            .body("".toResponseBody())
+            .build()
+        }
+      )
+      .build()
+
+  /** One attempt in a process started just for it: the client's own token supplier still has nothing. */
+  private suspend fun TestScope.lookupWithAStoredToken(hubUrl: String): List<String> {
     val sent = CopyOnWriteArrayList<String>()
-    val hub =
-      OkHttpClient.Builder()
-        .addInterceptor(
-          Interceptor { chain ->
-            // Answered here: nothing leaves the test.
-            sent += "${chain.request().url.encodedPath} ${chain.request().header("Authorization")}"
-            Response.Builder()
-              .request(chain.request())
-              .protocol(Protocol.HTTP_1_1)
-              .code(403)
-              .message("Forbidden")
-              .body("".toResponseBody())
-              .build()
-          }
-        )
-        .build()
-    val d = deps(hub, HfClient.DEFAULT_BASE_URL)
+    val d = deps(recordingHub(sent), hubUrl)
     d.settings.update { it.copy(hfToken = "stored-token") }
     DownloadRunner(d).run(unpinned(), attempt = 0) { _, _, _ -> }
-    assertEquals(listOf("$lookup Bearer stored-token"), sent.toList())
+    return sent.toList()
+  }
+
+  @Test
+  fun theCommitLookupCarriesTheStoredTokenBeforeTheAppHasHandedItToTheClient() = runTest {
+    assertEquals(listOf("huggingface.co$lookup Bearer stored-token"), lookupWithAStoredToken(HfClient.DEFAULT_BASE_URL))
+  }
+
+  @Test
+  fun theCommitLookupNeverSendsTheStoredTokenToAnotherHost() = runTest {
+    // https, and spelled to look like the official host.
+    assertEquals(listOf("huggingface.co.example$lookup null"), lookupWithAStoredToken("https://huggingface.co.example"))
   }
 
   // --- sizes: the overrun guard needs the true one ---
