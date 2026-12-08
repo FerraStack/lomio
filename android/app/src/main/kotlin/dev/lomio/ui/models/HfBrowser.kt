@@ -32,6 +32,8 @@ class HfBrowser(
   private val debounceMs: Long = 350,
   /** Called when the open repo is left (see [back]), so a caller holding state about it can drop it. */
   private val onRepoClosed: () -> Unit = {},
+  /** A failure in words for the screen; null falls back to [searchFailed] or [listFailed]. */
+  private val describe: (Throwable) -> String? = { it.message },
 ) {
   private val _state = MutableStateFlow(HfUiState())
   val state: StateFlow<HfUiState> = _state.asStateFlow()
@@ -75,7 +77,7 @@ class HfBrowser(
         if (result.exceptionOrNull() is CancellationException || !searchRequest.isCurrent(token)) return@launch
         result
           .onSuccess { r -> _state.update { it.copy(loading = false, results = r, searched = true) } }
-          .onFailure { e -> _state.update { it.copy(loading = false, searchError = e.message ?: searchFailed()) } }
+          .onFailure { e -> _state.update { it.copy(loading = false, searchError = describe(e) ?: searchFailed()) } }
       }
   }
 
@@ -89,7 +91,7 @@ class HfBrowser(
         if (result.exceptionOrNull() is CancellationException || !repoRequest.isCurrent(token)) return@launch
         result
           .onSuccess { l -> _state.update { it.copy(filesLoading = false, projector = l.projector, files = l.files) } }
-          .onFailure { e -> _state.update { it.copy(filesLoading = false, repoError = e.message ?: listFailed()) } }
+          .onFailure { e -> _state.update { it.copy(filesLoading = false, repoError = describe(e) ?: listFailed()) } }
       }
   }
 

@@ -21,6 +21,13 @@ class SizeMismatchException(val expected: Long, val actual: Long) :
 
 class HttpStatusException(val code: Int) : IOException("HTTP $code")
 
+/** The connection closed before the whole file arrived; retried from where it stopped. */
+class StreamEndedException(val done: Long, val expected: Long) :
+  IOException("stream ended at $done of $expected bytes")
+
+/** The server refused to continue a partial file; the next attempt starts from the beginning. */
+class ResumeRefusedException : IOException("range not satisfiable, restarting")
+
 /**
  * Resumable, verified file download (RESEARCH.md §8.1): writes to `<dest>.part`, resumes with
  * an HTTP `Range` request, verifies size + sha256 and atomically renames on success.
@@ -127,7 +134,7 @@ class ResumableDownloader(
           // and start over if the size is wrong.
           if (expectedSize == null || offset == expectedSize) return
           part.delete()
-          throw IOException("range not satisfiable, restarting")
+          throw ResumeRefusedException()
         }
         !resp.isSuccessful -> throw HttpStatusException(resp.code)
       }
@@ -170,7 +177,7 @@ class ResumableDownloader(
       onProgress(done, total)
       // Connection dropped early: an IOException makes the retry loop resume from here.
       if (expectedSize != null && done < expectedSize) {
-        throw IOException("stream ended at $done of $expectedSize bytes")
+        throw StreamEndedException(done, expectedSize)
       }
     }
   }

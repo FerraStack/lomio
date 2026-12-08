@@ -144,7 +144,7 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
             loadErr
               ?: (bits.engine as? EngineState.Failed)?.takeIf { it != dismissed }?.let { f ->
                 val name = bits.models.firstOrNull { it.filePath == f.path }?.displayName
-                val reason = f.problem?.localized(c.text) ?: f.message
+                val reason = f.problem?.localized(c.text, f.projector) ?: f.message
                 if (name != null) c.text.getString(R.string.err_couldnt_load_named, name, reason)
                 else c.text.getString(R.string.err_couldnt_load, reason)
               },
