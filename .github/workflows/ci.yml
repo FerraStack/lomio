@@ -114,6 +114,11 @@ jobs:
           # The OpenCL stub is link-time only; the device's driver must be the one loaded.
           if unzip -l $apk | grep -q 'libOpenCL\.so'; then echo "::error::libOpenCL.so stub packaged"; exit 1; fi
           bash ../scripts/ci/check-so-alignment.sh $apk
+          # The uploaded APK is signed with the runner's throwaway debug key: it must not carry the
+          # release applicationId (docs/RELEASING.md, "Debug builds").
+          aapt2="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2"
+          package="$("$aapt2" dump packagename $apk)"
+          [ "$package" = dev.lomio.debug ] || { echo "::error::$apk is $package, not dev.lomio.debug"; exit 1; }
           echo "APK size: $(stat -c %s $apk) bytes"
           for abi in arm64-v8a x86_64; do
             echo "native libs $abi (uncompressed): $(unzip -l $apk "lib/$abi/*" | tail -1 | awk '{print $1}') bytes"
