@@ -230,9 +230,10 @@ ccache.
 
 ## CI
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) has four jobs. **`llama-audit`** checks that the
-GGUF pre-validation still matches the pinned llama.cpp sources
-([Updating llama.cpp](docs/RELEASING.md#updating-llamacpp)). The other three:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) has five jobs. Two quick ones need no build:
+**`llama-audit`** checks that the GGUF pre-validation still matches the pinned llama.cpp sources
+([Updating llama.cpp](docs/RELEASING.md#updating-llamacpp)), and **`icon`** checks the launcher
+icon files. The other three:
 
 1. **`android`**:
    - checks out the repo with submodules and installs the NDK and CMake

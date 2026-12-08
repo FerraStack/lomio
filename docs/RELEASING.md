@@ -25,8 +25,11 @@ fastlane/metadata/android/
 └── uk/     the same in Ukrainian
 ```
 
-Locales without their own icon or screenshots fall back to `en-US`. The launcher icon and
-`en-US/images/icon.png` are generated from `branding/icon/` via `branding/icon/tools/build.sh lomio`.
+Locales without their own icon or screenshots fall back to `en-US`. The launcher icon is
+rebuilt from the layer SVGs in `branding/icon/` via `branding/icon/tools/build.sh`.
+`en-US/images/icon.png` is a copy of `branding/icon/icon-512.png`, which `build.sh` does not
+write; copy it over after replacing the artwork (see
+[branding/icon/README.md](../branding/icon/README.md#store-listing)).
 
 **Screenshots** come from the Roborazzi set CI renders on every PR (`ScreenshotTest`, fake
 data, Pixel 7 size). To refresh them:
