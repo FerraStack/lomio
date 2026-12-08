@@ -1,0 +1,6 @@
+• Share text, links and images into Lomio, or pick "Ask Lomio" on selected text
+• Updated list of recommended models
+• Android 11+: a notice explains why Lomio last closed (low memory, crash or freeze)
+• Safer handling of damaged model files, chat backups and server replies
+• Interface and accessibility fixes
+• New app icon
