@@ -91,7 +91,8 @@ class ModelSettingsViewModel(
         name = m?.displayName.orEmpty(),
         subtitle = listOfNotNull(m?.quant, m?.sizeBytes?.takeIf { it > 0 }?.let(Format::bytes)).joinToString(" · "),
         version = v,
-        needsReload = loaded && active != null && active != SettingsResolver.load(app.load, load),
+        // Compared as the engine gets them: choosing a value that was already in effect asks nothing.
+        needsReload = loaded && active != null && active.toLoadParams() != SettingsResolver.load(app.load, load).toLoadParams(),
         systemPrompt = s?.systemPrompt.orEmpty(),
         globalSystemPrompt = app.systemPrompt,
         genBase = SettingsResolver.modelBase(app.generation),

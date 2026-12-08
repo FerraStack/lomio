@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -99,6 +100,27 @@ class ContextCacheManagerTest {
     assertEquals(16_384L * 512 * 98, off.second.attentionBytes)
     assertTrue(off.second.kvCacheBytes > on.second.kvCacheBytes)
     assertEquals(Fit.WONT_FIT, off.first)
+  }
+
+  @Test
+  fun reloadingWithASettingThatNoLongerFitsAsksFirstAndKeepsTheLoadedModel() = runTest {
+    val (mm, settings) = manager()
+    model()
+    settings.update { it.copy(load = it.load.copy(nCtx = 16_384, kvCacheType = "q8_0")) }
+    assertTrue(mm.load("a") is LoadOutcome.Loaded)
+    memory.available = 1000L * 1024 * 1024 // what is left next to the loaded model
+
+    settings.update { it.copy(load = it.load.copy(flashAttention = "off")) }
+    assertTrue(mm.load("a") is LoadOutcome.NeedsConfirmation)
+    assertEquals(1, engine.loads.size)
+    assertEquals("a", mm.activeModelId.value)
+    assertNull(mm.activeLoadSettings!!.flashAttention)
+
+    // A choice that fits in the memory the loaded model gives back reloads without asking.
+    settings.update { it.copy(load = it.load.copy(flashAttention = "on")) }
+    assertTrue(mm.load("a") is LoadOutcome.Loaded)
+    assertEquals(FlashAttention.ON, engine.lastLoadParams!!.flashAttention)
+    assertEquals("on", mm.activeLoadSettings!!.flashAttention)
   }
 
   @Test
