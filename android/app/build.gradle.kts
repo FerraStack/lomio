@@ -30,6 +30,11 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // The release APK is for arm64 phones only. -Plomio.abis limits what :llama compiles, not
+      // what dependencies bring: without this filter their 32-bit and x86 libraries add lib/
+      // folders with no engine, and such a device installs the app and then fails.
+      // Debug stays unfiltered: CI's emulator needs x86_64.
+      ndk { abiFilters += "arm64-v8a" }
     }
   }
 
