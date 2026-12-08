@@ -436,7 +436,7 @@ private fun TokenTestRow(enabled: Boolean, state: TokenCheckState?, onTest: () -
         it,
         style = MaterialTheme.typography.bodySmall,
         color = color,
-        maxLines = 2,
+        // No line limit: the reason an unreachable check gives must show whole in every language.
         modifier = Modifier.padding(start = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
       )
     }

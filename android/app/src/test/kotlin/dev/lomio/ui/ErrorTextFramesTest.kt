@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.core.app.ApplicationProvider
@@ -21,6 +22,8 @@ import dev.lomio.data.ChatRepository
 import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.ModelState
+import dev.lomio.data.hf.TokenCheck
+import dev.lomio.data.settings.AppSettings
 import dev.lomio.data.settings.ThemeMode
 import dev.lomio.data.transfer.ChatArchive
 import dev.lomio.domain.Fit
@@ -35,8 +38,11 @@ import dev.lomio.ui.models.ModelCardState
 import dev.lomio.ui.models.ModelsActions
 import dev.lomio.ui.models.ModelsScreen
 import dev.lomio.ui.models.ModelsUiState
+import dev.lomio.ui.settings.SettingsScreen
+import dev.lomio.ui.settings.TokenCheckState
 import dev.lomio.ui.theme.LomioTheme
 import java.io.File
+import java.net.UnknownHostException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -167,6 +173,27 @@ class ErrorTextFramesTest {
       assertEquals("$size is split across lines in: $error", layout.getLineForOffset(start), layout.getLineForOffset(start + size.length - 1))
     }
   }
+
+  /** The Settings token test with no network: the reason is translated and none of it is cut off. */
+  private fun shootTokenUnreachable(language: String, dark: Boolean) {
+    assertEquals(language, ctx.resources.configuration.locales[0].language)
+    val cause = UnknownHostException("Unable to resolve host \"huggingface.co\"")
+    val text = ctx.getString(R.string.token_unreachable, ctx.getString(R.string.net_no_connection))
+    setScreen(dark) {
+      SettingsScreen(AppSettings(hfToken = "hf_example"), {}, {}, tokenCheck = TokenCheckState.Done(TokenCheck.Unreachable(cause)))
+    }
+    // The text, not the button beside it: it may be the taller of the two.
+    compose.onNodeWithText(text, useUnmergedTree = true).performScrollTo()
+    compose.waitForIdle()
+    compose.onNodeWithText(text, useUnmergedTree = true).assertWhollyVisible(text)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/token_unreachable_${language}_${mode(dark)}.png")
+  }
+
+  @Test fun tokenUnreachableEn() = shootTokenUnreachable("en", dark = false)
+
+  @Test @Config(qualifiers = "+ru") fun tokenUnreachableRu() = shootTokenUnreachable("ru", dark = false)
+
+  @Test @Config(qualifiers = "+uk") fun tokenUnreachableUk() = shootTokenUnreachable("uk", dark = true)
 
   @Test fun modelErrorsEnLight() = shootModelErrors("en", dark = false)
 
