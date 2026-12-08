@@ -223,6 +223,9 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME isn't se
 Faster local builds:
 
 - `-Plomio.abis=arm64-v8a` builds llama.cpp for one ABI only.
+
+The release APK holds `arm64-v8a` native libraries only, whatever `-Plomio.abis` says; debug
+builds keep `x86_64` for emulators.
 - On a shared machine, add `--max-workers=4` and `CMAKE_BUILD_PARALLEL_LEVEL=4`.
 
 The first build compiles llama.cpp: about 10–20 minutes per ABI on a laptop. CI caches it with
@@ -287,8 +290,9 @@ SHAs (Dependabot proposes updates, and a monthly llama.cpp one); workflows defau
 `contents: read`.
 
 [`reproducible.yml`](.github/workflows/reproducible.yml) builds the unsigned arm64 release APK
-twice, on two runners, in two checkout paths, without caches, and compares the APKs entry by
-entry (on main, weekly, and on PRs that touch the build or move a submodule).
+twice, on two runners, in two checkout paths, without caches, compares the APKs entry by
+entry, and checks that the only native libraries are `arm64-v8a` ones (on main, weekly, and on
+PRs that touch the build or move a submodule).
 [`release.yml`](.github/workflows/release.yml) builds, verifies, externally signs, and publishes
 signed arm64 APKs with `SHA256SUMS` to GitHub Releases on `v*` tags. The store listing for F-Droid
 lives in `fastlane/metadata/android/` (en-US, ru, uk). See [docs/RELEASING.md](docs/RELEASING.md).
