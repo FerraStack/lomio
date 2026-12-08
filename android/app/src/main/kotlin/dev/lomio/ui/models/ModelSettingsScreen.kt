@@ -1,5 +1,7 @@
 package dev.lomio.ui.models
 
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.NavigationBarSpace
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +64,8 @@ import dev.lomio.ui.settings.OverridableSlider
 import dev.lomio.ui.settings.OverridableSwitch
 import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.testTag
 import dev.lomio.R
 import androidx.annotation.StringRes
 import androidx.compose.ui.platform.LocalContext
@@ -118,6 +122,9 @@ class ModelSettingsActions(
 /** Batch sizes offered on the slider (llama.cpp n_batch). */
 val BATCH_SIZES = listOf(32, 64, 128, 256, 512, 1024, 2048)
 
+/** Lets tests measure the screen's readable-width column. */
+const val MODEL_SETTINGS_CONTENT_TAG = "model-settings-content"
+
 /** Per-model settings (RESEARCH.md §9.2): every value inherits the global one until changed here. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,6 +132,7 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
   var confirmReset by remember { mutableStateOf(false) }
   Scaffold(
     modifier = modifier,
+    contentWindowInsets = listScreenInsets,
     topBar = {
       TopAppBar(
         navigationIcon = {
@@ -145,49 +153,56 @@ fun ModelSettingsScreen(state: ModelSettingsUiState, actions: ModelSettingsActio
       )
     },
   ) { padding ->
+    // The outer column is the scrolling window; the tagged inner column is the readable text column,
+    // so the tag measures the capped width and not the window.
     Column(
-      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
+      Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()),
+      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      if (state.needsReload) ReloadBanner(state.name, actions.onReload)
-
-      Section(stringResource(R.string.ms_general), first = true)
-      KeyedTextField(
-        key = "name-${state.version}",
-        initial = state.name,
-        onValueChange = actions.onRename,
-        label = stringResource(R.string.ms_name),
-        singleLine = true,
-        supporting = state.subtitle,
-      )
-      KeyedTextField(
-        key = "prompt-${state.version}",
-        initial = state.systemPrompt,
-        onValueChange = actions.onSystemPrompt,
-        label = stringResource(R.string.ms_system_prompt),
-        minLines = 3,
-        supporting =
-          if (state.globalSystemPrompt.isBlank()) stringResource(R.string.ms_prompt_empty_none)
-          else stringResource(R.string.ms_prompt_empty_global, systemPromptText(state.globalSystemPrompt).lineSequence().first().take(60)),
-      )
-
-      Section(stringResource(R.string.ms_generation), stringResource(R.string.ms_generation_sub))
-      OverridableGenerationControls(state.genBase, state.gen, inheritedFrom = InheritedFrom.GLOBAL, onChange = actions.onGen)
-
-      Section(stringResource(R.string.ms_load), stringResource(R.string.ms_load_sub))
-      LoadControls(state, actions.onLoad)
-
-      Section(stringResource(R.string.ms_template), stringResource(R.string.ms_template_sub))
-      TemplateControls(state, actions)
-
-      HorizontalDivider(Modifier.padding(top = 16.dp))
-      TextButton(
-        onClick = { confirmReset = true },
-        modifier = Modifier.padding(vertical = 8.dp),
+      Column(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().testTag(MODEL_SETTINGS_CONTENT_TAG).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Text(stringResource(R.string.ms_reset_defaults), color = MaterialTheme.colorScheme.error)
+        if (state.needsReload) ReloadBanner(state.name, actions.onReload)
+
+        Section(stringResource(R.string.ms_general), first = true)
+        KeyedTextField(
+          key = "name-${state.version}",
+          initial = state.name,
+          onValueChange = actions.onRename,
+          label = stringResource(R.string.ms_name),
+          singleLine = true,
+          supporting = state.subtitle,
+        )
+        KeyedTextField(
+          key = "prompt-${state.version}",
+          initial = state.systemPrompt,
+          onValueChange = actions.onSystemPrompt,
+          label = stringResource(R.string.ms_system_prompt),
+          minLines = 3,
+          supporting =
+            if (state.globalSystemPrompt.isBlank()) stringResource(R.string.ms_prompt_empty_none)
+            else stringResource(R.string.ms_prompt_empty_global, systemPromptText(state.globalSystemPrompt).lineSequence().first().take(60)),
+        )
+
+        Section(stringResource(R.string.ms_generation), stringResource(R.string.ms_generation_sub))
+        OverridableGenerationControls(state.genBase, state.gen, inheritedFrom = InheritedFrom.GLOBAL, onChange = actions.onGen)
+
+        Section(stringResource(R.string.ms_load), stringResource(R.string.ms_load_sub))
+        LoadControls(state, actions.onLoad)
+
+        Section(stringResource(R.string.ms_template), stringResource(R.string.ms_template_sub))
+        TemplateControls(state, actions)
+
+        HorizontalDivider(Modifier.padding(top = 16.dp))
+        TextButton(
+          onClick = { confirmReset = true },
+          modifier = Modifier.padding(vertical = 8.dp),
+        ) {
+          Text(stringResource(R.string.ms_reset_defaults), color = MaterialTheme.colorScheme.error)
+        }
       }
-      Spacer(Modifier.size(16.dp))
+      NavigationBarSpace()
     }
   }
 

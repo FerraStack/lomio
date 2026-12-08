@@ -8,11 +8,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import dev.lomio.AppContainer
+import android.content.res.Resources
 import dev.lomio.MainActivity
 import dev.lomio.R
 import dev.lomio.data.ModelFiles
+import dev.lomio.data.ModelRepository
+import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.ModelState
+import dev.lomio.data.hf.HfClient
+import dev.lomio.data.settings.SettingsRepository
+import dev.lomio.llama.GgufHeader
+import dev.lomio.llama.InvalidModelFileException
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -36,6 +42,23 @@ class DownloadGate(permits: Int = MAX) {
   }
 }
 
+/** What a download attempt needs from the app; [dev.lomio.AppContainer] provides it, tests provide their own. */
+interface DownloadDeps {
+  val db: LomioDatabase
+  val models: ModelRepository
+  val hfClient: HfClient
+  val settings: SettingsRepository
+  val downloader: ResumableDownloader
+  val downloadGate: DownloadGate
+  val text: Resources
+}
+
+/**
+ * A file the listing gave no usable size for. Without the true size a download can't tell the file
+ * from a stream that never ends, so it isn't started (and isn't retried: asking again changes nothing).
+ */
+class UnusableSizeException(val path: String) : IOException("No usable size for $path")
+
 /** How a download attempt ended, for the job / worker to report to the OS. */
 enum class DownloadOutcome { DONE, RETRY, FAILED }
 
@@ -43,7 +66,7 @@ enum class DownloadOutcome { DONE, RETRY, FAILED }
  * One download attempt, shared by the API 34+ user-initiated job and the WorkManager worker.
  * Progress goes to the DB (the UI observes it) and to [onProgress] for the notification.
  */
-class DownloadRunner(private val c: AppContainer) {
+class DownloadRunner(private val c: DownloadDeps) {
   suspend fun run(
     modelId: String,
     attempt: Int,
@@ -71,11 +94,6 @@ class DownloadRunner(private val c: AppContainer) {
     val token = c.settings.current().hfToken
 
     return try {
-      // Pin the download to a commit so a resume can never mix two versions of the file.
-      if (model.hfRevision.isNullOrBlank() || model.hfRevision == "main") {
-        model = model.copy(hfRevision = hf.commitSha(repo))
-        dao.upsert(model)
-      }
       // The weights (one file, or each part of a split model, each resumable on its own), then
       // the vision projector if the repo has one, all from the same commit. A piece whose file
       // is already complete (e.g. a retry after a later part failed) is skipped.
@@ -86,6 +104,14 @@ class DownloadRunner(private val c: AppContainer) {
         else listOf(Piece(path, dest, model.sizeBytes, model.sha256))
       val pieces =
         weights + listOfNotNull(model.mmprojFile?.let { Piece(it, projectorDest!!, model.mmprojSize ?: 0, model.mmprojSha256) })
+      // Every piece is announced with its real size, or nothing is started: no request, no .part file.
+      pieces.firstOrNull { it.size <= 0 }?.let { throw UnusableSizeException(it.repoPath) }
+      // Pin the download to a commit so a resume can never mix two versions of the file. Only now:
+      // a row refused above must not touch the network.
+      if (model.hfRevision.isNullOrBlank() || model.hfRevision == "main") {
+        model = model.copy(hfRevision = hf.commitSha(repo))
+        dao.upsert(model)
+      }
       val total = pieces.sumOf { it.size }
       val alreadyDone = pieces.sumOf { it.onDisk() }
       val remaining = (total - alreadyDone).coerceAtLeast(0)
@@ -110,7 +136,7 @@ class DownloadRunner(private val c: AppContainer) {
         c.downloader.download(
           url = url,
           dest = piece.dest,
-          expectedSize = piece.size.takeIf { it > 0 },
+          expectedSize = piece.size,
           expectedSha256 = piece.sha256,
           headers = hf.authHeaders(url, token),
           progressIntervalMs = 500,
@@ -127,7 +153,15 @@ class DownloadRunner(private val c: AppContainer) {
             onProgress(model.displayName, done, total)
           }
         }
-        finished += piece.size.takeIf { it > 0 } ?: piece.dest.length()
+        finished += piece.size
+      }
+      // Whatever arrived (right size, right hash) must also be a model the loader can read: a file
+      // whose header is corrupt, whose tensors are cut short or whose metadata would need too much
+      // memory is refused now, with the reason, instead of being marked ready and failing at load.
+      for (piece in pieces) {
+        val problem = GgufHeader.check(piece.dest) ?: continue
+        piece.dest.delete()
+        throw InvalidModelFileException(problem)
       }
       val ready =
         c.models.withMetadata(
@@ -151,6 +185,8 @@ class DownloadRunner(private val c: AppContainer) {
           e !is ChecksumMismatchException &&
           e !is SizeMismatchException &&
           e !is InsufficientStorageException &&
+          e !is UnusableSizeException &&
+          e !is InvalidModelFileException &&
           !(e is HttpStatusException && e.code in 400..499)
       if (transient && attempt < MAX_ATTEMPTS) {
         // Network dropped for longer than the downloader's own retries: back off and resume
@@ -196,6 +232,7 @@ class DownloadRunner(private val c: AppContainer) {
       e is HttpStatusException && e.code == 404 -> c.text.getString(R.string.dl_not_found)
       e is InsufficientStorageException -> c.text.getString(R.string.err_no_space, Format.bytes(e.needed), Format.bytes(e.free))
       e is ChecksumMismatchException -> c.text.getString(R.string.dl_corrupt)
+      e is UnusableSizeException -> c.text.getString(R.string.dl_size_unknown, e.path.substringAfterLast('/'))
       else -> e.message ?: e.javaClass.simpleName
     }
 

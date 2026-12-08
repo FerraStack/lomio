@@ -1,5 +1,7 @@
 package dev.lomio.ui.models
 
+import dev.lomio.ui.components.navigationBarSpaceItem
+import dev.lomio.ui.components.listScreenInsets
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +39,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.lomio.data.hf.HfFile
@@ -56,7 +61,12 @@ data class HfUiState(
   val sort: HfSort = HfSort.TRENDING,
   val loading: Boolean = false,
   val results: List<HfModel> = emptyList(),
-  val error: String? = null,
+  /** A search has finished (with [results], possibly none): an empty list then means "nothing found", not "not asked yet". */
+  val searched: Boolean = false,
+  /** The search failed; shown in the result list, never over an open repo. */
+  val searchError: String? = null,
+  /** The open repo's listing failed; shown in the repo pane only. */
+  val repoError: String? = null,
   /** Non-null when a repo is open. */
   val repo: String? = null,
   val files: List<HfFileRow> = emptyList(),
@@ -79,6 +89,7 @@ class HfActions(
 fun HfSearchScreen(state: HfUiState, actions: HfActions, modifier: Modifier = Modifier) {
   Scaffold(
     modifier = modifier,
+    contentWindowInsets = listScreenInsets,
     topBar = {
       TopAppBar(
         title = { Text(state.repo ?: stringResource(R.string.hf_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -94,29 +105,51 @@ fun HfSearchScreen(state: HfUiState, actions: HfActions, modifier: Modifier = Mo
 
 @Composable
 private fun SearchPane(state: HfUiState, actions: HfActions) {
-  OutlinedTextField(
-    value = state.query,
-    onValueChange = actions.onQuery,
-    placeholder = { Text(stringResource(R.string.hf_search_hint)) },
-    leadingIcon = { Icon(Icons.Outlined.Search, null) },
-    singleLine = true,
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-  )
-  Row(
-    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    HfSort.entries.forEach { s ->
-      FilterChip(selected = s == state.sort, onClick = { actions.onSort(s) }, label = { Text(stringResource(s.labelRes())) })
+  // One scrolling list holds the field, the sort chips and the results: with the keyboard up in a
+  // short window (landscape) a pinned field and chip row left no room for the results at all, so the
+  // last result could not be reached. The field is focused, so the list keeps it composed while the
+  // results scroll under the keyboard's edge.
+  LazyColumn(Modifier.fillMaxSize()) {
+    item(key = "query") {
+      OutlinedTextField(
+        value = state.query,
+        onValueChange = actions.onQuery,
+        placeholder = { Text(stringResource(R.string.hf_search_hint)) },
+        leadingIcon = { Icon(Icons.Outlined.Search, null) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      )
     }
-  }
-  when {
-    state.loading -> Centered { CircularProgressIndicator() }
-    state.error != null -> Centered { Text(state.error, color = MaterialTheme.colorScheme.error) }
-    else ->
-      LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+    item(key = "sort") {
+      Row(
+        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        HfSort.entries.forEach { s ->
+          FilterChip(selected = s == state.sort, onClick = { actions.onSort(s) }, label = { Text(stringResource(s.labelRes())) })
+        }
+      }
+    }
+    when {
+      state.loading -> item(key = "loading") { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+      state.searchError != null ->
+        item(key = "error") {
+          Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Text(state.searchError, color = MaterialTheme.colorScheme.error) }
+        }
+      state.searched && state.results.isEmpty() ->
+        item(key = "none") {
+          Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(
+              stringResource(R.string.hf_no_results),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              textAlign = TextAlign.Center,
+            )
+          }
+        }
+      else ->
         items(state.results, key = { it.id }) { m ->
-          Column(Modifier.fillMaxWidth().clickable { actions.onOpenRepo(m.id) }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+          Column(Modifier.fillMaxWidth().clickable { actions.onOpenRepo(m.id) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
               Text(m.id.substringAfter('/'), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
               if (m.gated) Icon(Icons.Outlined.Lock, stringResource(R.string.hf_gated), Modifier.size(16.dp))
@@ -124,23 +157,31 @@ private fun SearchPane(state: HfUiState, actions: HfActions) {
             Row(verticalAlignment = Alignment.CenterVertically) {
               Text(m.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               Spacer(Modifier.size(12.dp))
-              Icon(Icons.Outlined.Download, null, Modifier.size(14.dp))
-              Text(Format.count(m.downloads), style = MaterialTheme.typography.bodySmall)
+              // Icon and number are one spoken fact ("Downloads: 1.2M"), not a bare number.
+              val downloads = stringResource(R.string.hf_downloads_count, Format.count(m.downloads))
+              Row(Modifier.semantics(mergeDescendants = true) { contentDescription = downloads }, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Download, null, Modifier.size(14.dp))
+                Text(Format.count(m.downloads), style = MaterialTheme.typography.bodySmall)
+              }
               Spacer(Modifier.size(8.dp))
-              Icon(Icons.Outlined.FavoriteBorder, null, Modifier.size(14.dp))
-              Text(Format.count(m.likes), style = MaterialTheme.typography.bodySmall)
+              val likes = stringResource(R.string.hf_likes_count, Format.count(m.likes))
+              Row(Modifier.semantics(mergeDescendants = true) { contentDescription = likes }, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.FavoriteBorder, null, Modifier.size(14.dp))
+                Text(Format.count(m.likes), style = MaterialTheme.typography.bodySmall)
+              }
             }
           }
           HorizontalDivider()
         }
-      }
+    }
+    navigationBarSpaceItem()
   }
 }
 
 @Composable
 private fun RepoPane(state: HfUiState, actions: HfActions) {
   if (state.filesLoading) return Centered { CircularProgressIndicator() }
-  if (state.error != null) return Centered { Text(state.error, color = MaterialTheme.colorScheme.error) }
+  if (state.repoError != null) return Centered { Text(state.repoError, color = MaterialTheme.colorScheme.error) }
   LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
     item {
       Text(
@@ -204,6 +245,7 @@ private fun RepoPane(state: HfUiState, actions: HfActions) {
       }
       HorizontalDivider()
     }
+    navigationBarSpaceItem()
   }
 }
 

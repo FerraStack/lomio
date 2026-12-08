@@ -24,15 +24,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
@@ -42,6 +46,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
@@ -50,12 +56,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,45 +112,91 @@ fun DrawerContent(
   var deleting by remember { mutableStateOf<ConversationSummary?>(null) }
   var exporting by remember { mutableStateOf<ConversationSummary?>(null) }
   DrawerSheet {
-    Column(Modifier.padding(horizontal = 12.dp)) {
-      FilledTonalButton(
-        onClick = actions.onNewChat,
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
-      ) {
-        Icon(Icons.Outlined.Add, null)
-        Spacer(Modifier.size(8.dp))
-        Text(stringResource(R.string.chat_new))
-      }
-      Destination.entries.forEach { d ->
-        NavigationDrawerItem(
-          label = { Text(stringResource(d.label)) },
-          icon = { Icon(d.icon, null) },
-          selected = d == current,
-          onClick = { actions.onNavigate(d) },
-        )
-      }
-      HorizontalDivider(Modifier.padding(vertical = 8.dp))
-      OutlinedTextField(
-        value = query,
-        onValueChange = actions.onSearch,
-        placeholder = { Text(stringResource(R.string.drawer_search_chats)) },
-        leadingIcon = { Icon(Icons.Outlined.Search, null) },
-        singleLine = true,
-        shape = RoundedCornerShape(28.dp),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) actions.onOpenSearch(query) }),
-        modifier = Modifier.fillMaxWidth(),
-      )
+    // While a query is typed the drawer is a search view: the field comes first and the hits
+    // right below it, so the query and a selectable result stay visible together even when the
+    // IME leaves a short viewport (landscape). The field's clear button (or opening a hit) brings
+    // the navigation back.
+    val searching = query.isNotBlank()
+    // Entering or leaving the search view removes or inserts the navigation above the field. A lazy
+    // list keeps its first visible item anchored by key, but when that item is itself removed (a
+    // destination scrolled to the top) it falls back to the old index, which now points below the
+    // field and the clear control; leaving inserts the navigation above the anchored field. Either
+    // way the viewport must start at the top of the new layout: the field, the clear control, the
+    // message-search action and the first hit.
+    val listState = rememberLazyListState()
+    // A focused search field asks the list to scroll it into view whenever its text or the layout
+    // changes, which after the reset above would push the navigation offscreen again (and keep the
+    // keyboard up over a short viewport). Leaving the search view therefore ends the field's focus and
+    // the keyboard first; only then does the list go back to the top.
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val endSearch: () -> Unit = {
+      focus.clearFocus(force = true)
+      keyboard?.hide()
+      actions.onSearch("")
     }
-    LazyColumn(Modifier.padding(horizontal = 12.dp)) {
-      if (query.isNotBlank()) {
+    var wasSearching by remember { mutableStateOf(searching) }
+    LaunchedEffect(searching) {
+      if (wasSearching != searching) {
+        if (!searching) {
+          focus.clearFocus(force = true)
+          keyboard?.hide()
+        }
+        listState.scrollToItem(0)
+      }
+      wasSearching = searching
+    }
+    LazyColumn(state = listState, modifier = Modifier.imePadding().padding(horizontal = 12.dp).testTag("drawer_viewport")) {
+      if (!searching) {
+        item(key = "new-chat") {
+          FilledTonalButton(
+            onClick = actions.onNewChat,
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+          ) {
+            Icon(Icons.Outlined.Add, null)
+            Spacer(Modifier.size(8.dp))
+            Text(stringResource(R.string.chat_new))
+          }
+        }
+        items(Destination.entries, key = { "destination-${it.name}" }) { d ->
+          NavigationDrawerItem(
+            label = { Text(stringResource(d.label)) },
+            icon = { Icon(d.icon, null) },
+            selected = d == current,
+            onClick = { actions.onNavigate(d) },
+          )
+        }
+      }
+      item(key = "search-field") {
+        Column {
+          if (!searching) HorizontalDivider(Modifier.padding(vertical = 8.dp))
+          OutlinedTextField(
+            value = query,
+            onValueChange = actions.onSearch,
+            placeholder = { Text(stringResource(R.string.drawer_search_chats)) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null) },
+            // The way out of the search view: an empty query brings the navigation back.
+            trailingIcon = {
+              if (query.isNotEmpty()) {
+                IconButton(onClick = endSearch) { Icon(Icons.Outlined.Close, stringResource(R.string.search_clear)) }
+              }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) actions.onOpenSearch(query) }),
+            modifier = Modifier.fillMaxWidth().testTag("drawer_search_input"),
+          )
+        }
+      }
+      // Right under the field, before any number of hits.
+      if (searching) {
         item(key = "search-messages") {
           NavigationDrawerItem(
             label = { Text(stringResource(R.string.drawer_search_messages_for, query.trim()), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             icon = { Icon(Icons.AutoMirrored.Outlined.ManageSearch, null) },
             selected = false,
             onClick = { actions.onOpenSearch(query) },
-            modifier = Modifier.padding(top = 8.dp),
           )
         }
       }
@@ -154,19 +210,29 @@ fun DrawerContent(
         }
       }
       history.forEach { (bucket, items) ->
-        item(key = "h-${bucket.name}") {
-          Text(
-            bucket.title(),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-          )
+        // The hits of a search are one list: date headings would push the first hit under the keyboard
+        // of a short landscape window (the viewport above it holds the field, the message-search row
+        // and one hit, no more).
+        if (!searching) {
+          item(key = "h-${bucket.name}") {
+            Text(
+              bucket.title(),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+            )
+          }
         }
         items(items, key = { it.id }) { c ->
           HistoryRow(
             c,
             selected = c.id == currentChatId && current == Destination.CHAT,
             actions = actions,
+            // Opening a hit ends the search: the query would otherwise hide the navigation for good.
+            onOpen = {
+              if (searching) endSearch()
+              actions.onOpenChat(c.id)
+            },
             onRename = { renaming = c },
             onDelete = { deleting = c },
             onExport = { exporting = c },
@@ -212,6 +278,7 @@ private fun HistoryRow(
   c: ConversationSummary,
   selected: Boolean,
   actions: DrawerActions,
+  onOpen: () -> Unit,
   onRename: () -> Unit,
   onDelete: () -> Unit,
   onExport: () -> Unit,
@@ -225,17 +292,28 @@ private fun HistoryRow(
         Modifier.fillMaxWidth()
           .clip(RoundedCornerShape(28.dp))
           .combinedClickable(
-            onClick = { actions.onOpenChat(c.id) },
+            onClick = onOpen,
             onLongClick = { menu = true },
             onLongClickLabel = stringResource(R.string.drawer_chat_options),
           ),
     ) {
-      Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+      Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (c.pinned) {
           Icon(Icons.Outlined.PushPin, stringResource(R.string.drawer_pinned), Modifier.size(14.dp))
           Spacer(Modifier.size(8.dp))
         }
-        Text(chatTitle(c.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+        Text(
+          chatTitle(c.title),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          style = MaterialTheme.typography.bodyLarge,
+          modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+        )
+        // The long press stays; this button shows a sighted user that the row has options (pin,
+        // rename, export, delete) and opens the same menu.
+        IconButton(onClick = { menu = true }) {
+          Icon(Icons.Outlined.MoreVert, stringResource(R.string.drawer_chat_options), Modifier.size(20.dp))
+        }
       }
     }
     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

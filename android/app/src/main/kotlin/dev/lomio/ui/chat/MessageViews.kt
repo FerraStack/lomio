@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -79,7 +81,6 @@ import dev.lomio.data.db.MessageStatus
 import dev.lomio.domain.UiMessage
 import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.StopReason
-import java.util.Locale
 import androidx.compose.ui.res.stringResource
 import dev.lomio.R
 
@@ -153,6 +154,7 @@ fun UserMessage(message: UiMessage, actions: MessageActions, modifier: Modifier 
 }
 
 /** Assistant message: full width, no bubble, rendered Markdown (RESEARCH.md §9.1). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AssistantMessage(
   message: UiMessage,
@@ -170,7 +172,8 @@ fun AssistantMessage(
       if (progress != null && progress < 1f) PromptProgress(progress) else TypingIndicator()
     }
     when (message.status) {
-      MessageStatus.STOPPED -> StatusNote(stringResource(R.string.message_stopped))
+      // A stop the user asked for is not an error: neutral colour, unlike a failure or a cut-off.
+      MessageStatus.STOPPED -> StatusNote(stringResource(R.string.message_stopped), isError = false)
       MessageStatus.ERROR -> StatusNote(stringResource(R.string.message_failed))
       else ->
         if (message.stats?.stopReason == StopReason.CONTEXT_FULL) {
@@ -179,17 +182,19 @@ fun AssistantMessage(
     }
     if (!streaming) {
       var more by remember { mutableStateOf(false) }
-      Row(verticalAlignment = Alignment.CenterVertically) {
+      FlowRow {
         if (message.versionCount > 1) {
           VersionSwitcher(message.versionIndex, message.versionCount, actions.onStepVersion)
         }
-        FooterButton(Icons.Outlined.ContentCopy, stringResource(R.string.action_copy), actions.onCopy)
-        actions.onRegenerate?.let { FooterButton(Icons.Outlined.Refresh, stringResource(R.string.message_regenerate), it) }
-        FooterButton(Icons.Outlined.Share, stringResource(R.string.action_share), actions.onShare)
-        Box {
-          FooterButton(Icons.Outlined.MoreHoriz, stringResource(R.string.message_more_actions)) { more = true }
-          DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
-            MenuItem(stringResource(R.string.action_delete), Icons.Outlined.Delete, destructive = true) { more = false; actions.onDelete() }
+        Row {
+          FooterButton(Icons.Outlined.ContentCopy, stringResource(R.string.action_copy), actions.onCopy)
+          actions.onRegenerate?.let { FooterButton(Icons.Outlined.Refresh, stringResource(R.string.message_regenerate), it) }
+          FooterButton(Icons.Outlined.Share, stringResource(R.string.action_share), actions.onShare)
+          Box {
+            FooterButton(Icons.Outlined.MoreHoriz, stringResource(R.string.message_more_actions)) { more = true }
+            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+              MenuItem(stringResource(R.string.action_delete), Icons.Outlined.Delete, destructive = true) { more = false; actions.onDelete() }
+            }
           }
         }
       }
@@ -209,7 +214,8 @@ fun AssistantMessage(
  */
 @Composable
 private fun FooterButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-  IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
+  // Default IconButton size: a 48dp touch target (a smaller size modifier would shrink it).
+  IconButton(onClick = onClick) {
     Icon(icon, label, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
   }
 }
@@ -231,7 +237,6 @@ fun VersionSwitcher(index: Int, count: Int, onStep: ((Int) -> Unit)?) {
     IconButton(
       onClick = { onStep?.invoke(-1) },
       enabled = onStep != null && index > 0,
-      modifier = Modifier.size(32.dp),
     ) {
       Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.message_previous_version), Modifier.size(18.dp))
     }
@@ -245,7 +250,6 @@ fun VersionSwitcher(index: Int, count: Int, onStep: ((Int) -> Unit)?) {
     IconButton(
       onClick = { onStep?.invoke(+1) },
       enabled = onStep != null && index < count - 1,
-      modifier = Modifier.size(32.dp),
     ) {
       Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.message_next_version), Modifier.size(18.dp))
     }
@@ -408,7 +412,11 @@ private fun PromptProgress(progress: Float) {
 
 @Composable
 private fun TypingIndicator() {
-  Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+  val description = stringResource(R.string.message_thinking)
+  Row(
+    Modifier.padding(vertical = 8.dp).semantics(mergeDescendants = true) { contentDescription = description },
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
     repeat(3) {
       Box(
         Modifier.size(8.dp)
@@ -420,11 +428,11 @@ private fun TypingIndicator() {
 }
 
 @Composable
-private fun StatusNote(text: String) {
+private fun StatusNote(text: String, isError: Boolean = true) {
   Text(
     text,
     style = MaterialTheme.typography.labelMedium,
-    color = MaterialTheme.colorScheme.error,
+    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = Modifier.padding(top = 4.dp),
   )
 }
@@ -432,7 +440,7 @@ private fun StatusNote(text: String) {
 @Composable
 private fun StatsLine(stats: GenerationStats, modifier: Modifier = Modifier) {
   Text(
-    statsText(stats),
+    stringResource(R.string.message_stats, stats.generatedTokens, stats.genTokensPerSec, stats.timeToFirstTokenMs),
     style = MaterialTheme.typography.labelSmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
     maxLines = 1,
@@ -440,15 +448,6 @@ private fun StatsLine(stats: GenerationStats, modifier: Modifier = Modifier) {
     modifier = modifier.padding(start = 4.dp),
   )
 }
-
-fun statsText(s: GenerationStats): String =
-  String.format(
-    Locale.US,
-    "%d tok · %.1f tok/s · TTFT %d ms",
-    s.generatedTokens,
-    s.genTokensPerSec,
-    s.timeToFirstTokenMs,
-  )
 
 /**
  * A "Summarize & continue" note: from here on the model sees this summary instead of the

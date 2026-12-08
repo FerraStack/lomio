@@ -29,6 +29,14 @@ personas ("Pals"), the marketplace, voice and other extras.
 - Chat: streaming Markdown with highlighted code blocks and a Copy button, a collapsible
   reasoning block for thinking models, Stop, Regenerate, edit-and-resend, and per-chat system
   prompts.
+- Share into Lomio: share text, a link or one image from any app, or select text and choose
+  *Ask Lomio*. A new chat opens with it as a draft (never sent for you) and Summarize /
+  Translate / Explain chips; with no model yet, the draft waits while you pick one (it also
+  survives first-run onboarding, a rotation and the system recreating the app). Each share is a
+  draft of its own, and opening an existing chat shows none of it. Shared text is untrusted:
+  control characters are dropped, it's cut to about 6 KB (about 2,400 tokens) with a status line
+  above the draft, and only `content://` images are accepted, copied only if the provider says the
+  file is an image, at most 25 MB of encoded data and 16,384 px a side.
 - History: a drawer with date-grouped chats, full-text search, pin, rename and delete.
 - Export chats as Markdown (readable) or JSON (everything, importable) through the system file
   picker, per chat or all at once; import JSON exports.
@@ -174,6 +182,24 @@ How the parts work:
   model and shows a banner instead. Auto-load only happens when the UI comes to the foreground,
   never when WorkManager starts the process. The model is unloaded after a configurable time in
   the background.
+- **Why the last run ended.** On Android 11+ the first foreground after a kill reads the system's
+  own exit history (`ApplicationExitInfo`) and shows one dismissible notice for a low-memory kill,
+  a native crash or an ANR. A swipe-away, force stop or normal exit says nothing.
+  Handled exits are remembered by identity (process, time and reason, never by comparing times), so
+  a device clock set back can't hide a new one. The exit behind a notice counts as handled only once
+  the notice has been drawn: a run that ends in onboarding shows it next time. Nothing leaves the
+  device.
+- **Untrusted input.** GGUF files (every part of a split model and the projector are opened and
+  checked in Kotlin as one set before llama.cpp opens them: counts and lengths bounded by the
+  file's size, the metadata llama.cpp would allocate bounded to 256 MiB at its peak, every tensor
+  entirely inside the file by ggml's own type sizes; the files llama.cpp then loads must still be
+  those very files, or the load is refused and released), Hugging Face replies (decoded one entry
+  at a time; a listing over 2,000 GGUF files is refused, never cut), chat exports (every database
+  row measured whole against the cursor window, id collisions; the same limits apply when writing
+  one, so a backup Lomio writes is one it can restore), downloads (a size is required and
+  never exceeded; the finished file must pass the GGUF check too) and local API requests (strict
+  chunked framing) are parsed as hostile; a bad one is refused with a message. Lomio has no
+  archive extraction.
 - **Storage.** Models live in `noBackupFilesDir`. Backup and device-transfer rules exclude the
   models and the settings; the HF token is stored only as Keystore-encrypted ciphertext.
 
@@ -234,6 +260,15 @@ ccache.
    - runs `ShortcutsEndToEndTest`: the latest-chat shortcut opens that chat, and the Quick
      Settings tile (added and clicked with `cmd statusbar`) opens a new chat with the message
      field focused
+   - runs `ShareInEndToEndTest`: fires `am start -W -a android.intent.action.SEND` and
+     `PROCESS_TEXT` (each start must exit 0 with "Status: ok", stderr included) and checks the
+     text lands as an unsent draft with the chips; an oversized text is cut with a status line
+     on the first screen; a shared image is attached, a fake one and an over-sized one are
+     refused and leave no copy; intents sent straight at the activity with the wrong type, a
+     `file://` or `http://` image, or wrongly typed extras change nothing (a valid share sent
+     after them marks the end); the share survives first-run onboarding, a rotation and a
+     recreation from saved state (from the chat and from the Models screen), and a fresh share
+     afterwards still replaces it
    - runs `SplitModelTest`, over the network: downloads llama.cpp's own 3-part split test model
      (stories15M Q8_0, 26 MB, pinned commit) through the real download job, checks it's one
      model on Storage and in the list, loads it through the first part and gets a reply

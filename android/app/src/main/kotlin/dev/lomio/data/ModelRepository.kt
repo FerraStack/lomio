@@ -18,9 +18,12 @@ import dev.lomio.domain.GenerationSettings
 import dev.lomio.domain.LoadSettings
 import dev.lomio.domain.ModelShape
 import dev.lomio.domain.SettingsJson
+import dev.lomio.llama.GgufHeader
 import dev.lomio.llama.GgufMetadata
+import dev.lomio.llama.InvalidModelFileException
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -54,9 +57,39 @@ class ModelRepository(
 
   suspend fun all(): List<ModelEntity> = dao.observeAll().first()
 
-  /** Destination for a Hugging Face file: `filesDir/models/hf_<owner>_<repo>/<file>`. */
-  fun hfDestination(repo: String, path: String): File =
-    File(File(modelsDir, "hf_" + repo.replace("/", "_")), path.substringAfterLast("/"))
+  /**
+   * Destination for a Hugging Face file: `models/hf_<owner>_<repo>/<file>` for a file at the top of the
+   * repository, and `models/hf_<owner>_<repo>/sub_<folder>/<file>` for one inside a folder (the folder
+   * escaped so that two folders never share a name). The folder is part of the destination because
+   * repositories keep the same file name in several folders (`Q4_K_M/model-00001-of-00002.gguf`,
+   * `Q8_0/model-00001-of-00002.gguf`): by file name alone those would be one file on disk, and a
+   * download of one would replace the other's weights.
+   */
+  fun hfDestination(repo: String, path: String): File {
+    val repoDir = File(modelsDir, "hf_" + repo.replace("/", "_"))
+    val folder = path.substringBeforeLast('/', "")
+    val name = path.substringAfterLast('/')
+    if (folder.isEmpty()) return File(repoDir, name)
+    return File(File(repoDir, folderDirName(folder)), name)
+  }
+
+  /**
+   * The destination for [file] (all its parts) such that no other model already owns any
+   * of the files it would write. Normally [hfDestination]; if another model's row still points at one of
+   * those paths (a download made before folders counted, say), a numbered sibling folder is used instead.
+   * The projector keeps its own destination: sharing one between quants of a repository is by design.
+   */
+  private suspend fun freeDestination(file: HfFile): File {
+    val owned = dao.observeAll().first().filter { it.hfRepo != file.repo || it.hfFile != file.path }.flatMap { ModelFiles.owned(it) }.map { it.absoluteFile.normalize().path }.toSet()
+    val first = hfDestination(file.repo, file.path)
+    var dir = first.parentFile!!
+    var n = 1
+    while (true) {
+      val names = (file.parts.ifEmpty { listOf(file) }).map { it.fileName }
+      if (names.none { File(dir, it).absoluteFile.normalize().path in owned }) return File(dir, first.name)
+      dir = File(first.parentFile!!.parentFile, first.parentFile!!.name + "~" + n++)
+    }
+  }
 
   /**
    * Queues [file] (and its vision projector [mmproj], if the repo has one) for download.
@@ -78,7 +111,7 @@ class ModelRepository(
             hfFile = file.path,
             hfRevision = file.revision,
             displayName = GgufNames.displayName(file.fileName),
-            filePath = hfDestination(file.repo, file.path).absolutePath,
+            filePath = freeDestination(file).absolutePath,
             sizeBytes = file.sizeBytes,
             sha256 = file.sha256,
             state = ModelState.REMOTE,
@@ -133,7 +166,12 @@ class ModelRepository(
           f.delete()
           File("$path.part").delete()
           File("$path.part.etag").delete()
-          f.parentFile?.takeIf { it.list().isNullOrEmpty() }?.delete()
+          // The folder, and the repository folder above it once it is empty too (never models/ itself).
+          var parent = f.parentFile
+          while (parent != null && parent.canonicalPath != modelsDir.canonicalPath && parent.list().isNullOrEmpty()) {
+            parent.delete()
+            parent = parent.parentFile
+          }
         }
       }
     }
@@ -176,6 +214,8 @@ class ModelRepository(
       try {
         resolver.openInputStream(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it, 1 shl 20) } }
           ?: throw IOException("Cannot open $uri")
+        // Refused now, with a reason, rather than failing later when llama.cpp opens a broken file.
+        GgufHeader.check(tmp)?.let { throw InvalidModelFileException(it) }
         if (!tmp.renameTo(dest)) throw IOException("Cannot move imported file into place")
       } catch (t: Throwable) {
         tmp.delete()
@@ -259,6 +299,33 @@ class ModelRepository(
   }
 
   companion object {
+    /** A file system takes 255 bytes per name; this leaves room for the `~N` of a sibling folder. */
+    private const val MAX_FOLDER_NAME_BYTES = 240
+
+    /**
+     * One directory name for a repository [folder] of any depth. Escaping makes it longer than the
+     * folder itself, so a name over the limit is cut and ends in a hash of the whole folder; `%~`
+     * never occurs in an escaped name, so a cut name can't equal an uncut one.
+     */
+    internal fun folderDirName(folder: String): String {
+      val escaped = "sub_" + folder.replace("%", "%25").replace("/", "%2F")
+      if (escaped.toByteArray().size <= MAX_FOLDER_NAME_BYTES) return escaped
+      val hash = MessageDigest.getInstance("SHA-256").digest(folder.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+      val suffix = "%~$hash"
+      val kept = StringBuilder()
+      var bytes = suffix.length
+      var i = 0
+      while (i < escaped.length) {
+        // Whole code points only: half a surrogate pair is not a name.
+        val next = String(Character.toChars(escaped.codePointAt(i)))
+        bytes += next.toByteArray().size
+        if (bytes > MAX_FOLDER_NAME_BYTES) break
+        kept.append(next)
+        i += next.length
+      }
+      return kept.toString() + suffix
+    }
+
     fun shapeOf(m: ModelEntity) =
       ModelShape(
         fileSizeBytes = m.sizeBytes,
@@ -279,7 +346,7 @@ class ModelRepository(
           15 to "Q4_K_M", 16 to "Q5_K_S", 17 to "Q5_K_M", 18 to "Q6_K", 19 to "IQ2_XXS",
           20 to "IQ2_XS", 21 to "Q2_K_S", 22 to "IQ3_XS", 23 to "IQ3_XXS", 24 to "IQ1_S",
           25 to "IQ4_NL", 26 to "IQ3_S", 27 to "IQ3_M", 28 to "IQ2_S", 29 to "IQ2_M",
-          30 to "IQ4_XS", 31 to "IQ1_M", 32 to "BF16", 36 to "TQ1_0", 37 to "TQ2_0", 38 to "MXFP4",
+          30 to "IQ4_XS", 31 to "IQ1_M", 32 to "BF16", 36 to "TQ1_0", 37 to "TQ2_0", 38 to "MXFP4", 41 to "Q2_0",
         )[fileType]
     /**
      * Strips directory components, control chars and `..` from a SAF `DISPLAY_NAME` so imported

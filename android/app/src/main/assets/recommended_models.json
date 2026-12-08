@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "name": "Bonsai 2 2B",
+      "repo": "prism-ml/Ternary-Bonsai-2-2B-gguf",
+      "revision": "a6032a5089ac27e96be3a80c7b42d1ad0bd89887",
+      "file": "Ternary-Bonsai-2-2B-Q2_0.gguf",
+      "sizeBytes": 546689504,
+      "sha256": "c2893fa6f951daee8b7263d5f49b455e57989ef56417a22125b03566dc560650",
+      "quant": "Q2_0",
+      "tier": "tiny",
+      "minRamGb": 3,
+      "projector": {
+        "file": "Ternary-Bonsai-2-2B-mmproj-Q8_0.gguf",
+        "sizeBytes": 364664352,
+        "sha256": "ac9934e8d7966d0d62442c202ec8fdad99a045dea79366c1a4a246a46f5c0533"
+      },
+      "description": {
+        "en": "The smallest image-capable download. Heavy compression can reduce answer quality.",
+        "ru": "Самая компактная модель с поддержкой изображений. Сильное сжатие может ухудшать ответы.",
+        "uk": "Найкомпактніша модель із підтримкою зображень. Сильне стиснення може погіршувати відповіді."
+      }
+    },
+    {
+      "name": "LFM3 1.7B",
+      "repo": "LiquidAI/LFM3-1.7B-GGUF",
+      "revision": "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+      "file": "LFM3-1.7B-QAD-Q4_0.gguf",
+      "sizeBytes": 1049615680,
+      "sha256": "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
+      "quant": "Q4_0",
+      "tier": "tiny",
+      "minRamGb": 3,
+      "description": {
+        "en": "Compact text-only model for short chats and simple instructions.",
+        "ru": "Компактная текстовая модель для коротких бесед и простых инструкций.",
+        "uk": "Компактна текстова модель для коротких розмов і простих інструкцій."
+      }
+    },
+    {
+      "name": "Qwen3.5 2B",
+      "repo": "unsloth/Qwen3.5-2B-GGUF",
+      "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+      "file": "Qwen3.5-2B-Q4_K_M.gguf",
+      "sizeBytes": 1280835840,
+      "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+      "quant": "Q4_K_M",
+      "tier": "tiny",
+      "minRamGb": 6,
+      "projector": {
+        "file": "mmproj-F16.gguf",
+        "sizeBytes": 668227264,
+        "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
+      },
+      "description": {
+        "en": "A compact option for text and images with less aggressive compression than Bonsai.",
+        "ru": "Компактная модель для текста и изображений с менее сильным сжатием, чем у Bonsai.",
+        "uk": "Компактна модель для тексту й зображень із менш агресивним стисненням, ніж у Bonsai."
+      }
+    },
+    {
+      "name": "Gemma 4 E2B",
+      "repo": "ggml-org/gemma-4-E2B-it-GGUF",
+      "revision": "2a8538c2e2d4687953a86c422c7c623cfd022880",
+      "file": "gemma-4-E2B-it-Q4_0.gguf",
+      "sizeBytes": 2841481184,
+      "sha256": "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+      "quant": "Q4_0",
+      "tier": "small",
+      "minRamGb": 8,
+      "projector": {
+        "file": "mmproj-gemma-4-E2B-it-Q8_0.gguf",
+        "sizeBytes": 557368096,
+        "sha256": "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429"
+      },
+      "description": {
+        "en": "A smaller Gemma for general chat and questions about images.",
+        "ru": "Младшая модель Gemma для обычных бесед и вопросов об изображениях.",
+        "uk": "Менша модель Gemma для звичайних розмов і запитань про зображення."
+      }
+    },
+    {
+      "name": "Qwen3.5 4B",
+      "repo": "unsloth/Qwen3.5-4B-GGUF",
+      "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+      "file": "Qwen3.5-4B-Q4_0.gguf",
+      "sizeBytes": 2583221408,
+      "sha256": "298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb",
+      "quant": "Q4_0",
+      "tier": "small",
+      "minRamGb": 8,
+      "projector": {
+        "file": "mmproj-F16.gguf",
+        "sizeBytes": 672423616,
+        "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
+      },
+      "description": {
+        "en": "An option for multi-step text questions and image input.",
+        "ru": "Модель для многошаговых текстовых задач и работы с изображениями.",
+        "uk": "Модель для багатоетапних текстових завдань і роботи із зображеннями."
+      }
+    },
+    {
+      "name": "Gemma 4 E4B",
+      "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+      "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+      "file": "gemma-4-E4B-it-Q4_0.gguf",
+      "sizeBytes": 4590807392,
+      "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+      "quant": "Q4_0",
+      "tier": "medium",
+      "minRamGb": 12,
+      "projector": {
+        "file": "mmproj-gemma-4-E4B-it-Q8_0.gguf",
+        "sizeBytes": 559874848,
+        "sha256": "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34"
+      },
+      "description": {
+        "en": "A larger Gemma for more involved text and image tasks.",
+        "ru": "Более крупная модель Gemma для сложных задач с текстом и изображениями.",
+        "uk": "Більша модель Gemma для складніших завдань із текстом і зображеннями."
+      }
+    },
+    {
+      "name": "Qwen3.5 9B",
+      "repo": "unsloth/Qwen3.5-9B-GGUF",
+      "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+      "file": "Qwen3.5-9B-Q4_0.gguf",
+      "sizeBytes": 5379417312,
+      "sha256": "17670346b4260ddcb0173965145155885024f3c9a4a24389a3370751edbcde24",
+      "quant": "Q4_0",
+      "tier": "medium",
+      "minRamGb": 16,
+      "projector": {
+        "file": "mmproj-F16.gguf",
+        "sizeBytes": 918166080,
+        "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+      },
+      "description": {
+        "en": "An option for detailed text and image questions if your device has room for a larger model.",
+        "ru": "Модель для подробных вопросов о тексте и изображениях, если на устройстве хватает ресурсов.",
+        "uk": "Модель для докладних запитань про текст і зображення, якщо пристрій має достатньо ресурсів."
+      }
+    }
+  ]
+}

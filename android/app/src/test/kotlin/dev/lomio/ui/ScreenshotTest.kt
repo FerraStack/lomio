@@ -46,6 +46,9 @@ import dev.lomio.ui.bench.BenchmarkScreen
 import dev.lomio.ui.bench.BenchUiState
 import dev.lomio.llama.BenchResult
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -67,6 +70,7 @@ import dev.lomio.domain.GpuSupport
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import dev.lomio.ui.theme.LomioTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -210,8 +214,8 @@ class ScreenshotTest {
         ),
       recommended =
         listOf(
-          RecommendedCardState(RECOMMENDED[0], Fit.FITS, added = false),
-          RecommendedCardState(RECOMMENDED[3], Fit.TIGHT, added = false),
+          RecommendedCardState(RECOMMENDED[1], Fit.FITS, added = false),
+          RecommendedCardState(RECOMMENDED[4], Fit.TIGHT, added = false),
         ),
     )
 
@@ -685,16 +689,35 @@ class ScreenshotTest {
 
   @Test fun onboardingWelcomeDark() = shoot("onboarding_1_welcome", dark = true) { OnboardingScreen(onboarding, OnboardingActions()) }
 
-  @Test
-  fun onboardingPickLight() =
-    shoot("onboarding_2_pick", dark = false) { OnboardingScreen(onboarding.copy(step = OnboardingStep.PICK), OnboardingActions()) }
+  @Test fun onboardingPickLight() = shootPicker(dark = false)
 
-  @Test
-  fun onboardingPickDark() =
-    shoot("onboarding_2_pick", dark = true) { OnboardingScreen(onboarding.copy(step = OnboardingStep.PICK), OnboardingActions()) }
+  @Test fun onboardingPickDark() = shootPicker(dark = true)
+
+  /** The English picker with a pick other than the recommendation (Bonsai): the full catalog in two phone-width frames (natural top, scrolled to the end), each audited line by line; only a card cut by the scroll area's own edge is excused. */
+  private fun shootPicker(dark: Boolean) {
+    val state = onboarding.copy(step = OnboardingStep.PICK, selected = 0)
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    org.junit.Assert.assertEquals("en", context.resources.configuration.locales[0].language)
+    compose.capturePickerPhoneFrames(
+      context,
+      "en",
+      state,
+      theme = { content ->
+        CompositionLocalProvider(LocalInspectionMode provides true) {
+          LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { content() }
+        }
+      },
+    ) { frame, suffix ->
+      frame.captureRoboImage("build/outputs/roborazzi/onboarding_2_pick${suffix}_${if (dark) "dark" else "light"}.png")
+    }
+  }
 
   private val downloading =
-    onboarding.copy(step = OnboardingStep.DOWNLOAD, download = StarterDownload.Running(1_150_000_000, 1_921_909_280))
+    onboarding.copy(
+      step = OnboardingStep.DOWNLOAD,
+      selected = RECOMMENDED.indexOfFirst { it.title == "Qwen3.5 2B" },
+      download = StarterDownload.Running(1_800_000_000, RECOMMENDED.single { it.title == "Qwen3.5 2B" }.totalBytes),
+    )
 
   @Test fun onboardingDownloadLight() = shoot("onboarding_3_download", dark = false) { OnboardingScreen(downloading, OnboardingActions()) }
 
@@ -704,14 +727,20 @@ class ScreenshotTest {
   fun onboardingReadyLight() =
     shoot("onboarding_4_ready", dark = false) { OnboardingScreen(downloading.copy(download = StarterDownload.Ready), OnboardingActions()) }
 
-  @Test
-  fun onboardingFailedLight() =
-    shoot("onboarding_5_failed", dark = false) {
+  private fun onboardingFailed(dark: Boolean) {
+    shoot("onboarding_5_failed", dark) {
       OnboardingScreen(
         downloading.copy(download = StarterDownload.Failed("Not enough storage: need 2.2 GB, 1.4 GB free.")),
         OnboardingActions(),
       )
     }
+    compose.onNodeWithText("Try again").assertHeightIsEqualTo(52.dp)
+    compose.onNodeWithText("Pick another model").assertHeightIsEqualTo(52.dp)
+  }
+
+  @Test fun onboardingFailedLight() = onboardingFailed(dark = false)
+
+  @Test fun onboardingFailedDark() = onboardingFailed(dark = true)
 
   private val loadFailed =
     ChatUiState(
@@ -916,9 +945,22 @@ class ScreenshotTest {
         ),
     )
 
-  @Test fun chatVisionLight() = sceneImage().let { img -> shoot("chat_vision", dark = false) { ChatScreen(visionChat(img), ChatActions()) } }
+  private fun chatVision(dark: Boolean) {
+    val image = sceneImage()
+    var removed: String? = null
+    shoot("chat_vision", dark) {
+      ChatScreen(visionChat(image), ChatActions(onRemoveAttachment = { removed = it }))
+    }
+    val control = compose.onNodeWithContentDescription("Remove image 1")
+    control.assertTouchHeightIsEqualTo(48.dp)
+    control.assertTouchWidthIsEqualTo(48.dp)
+    control.performClick()
+    assertEquals(image, removed)
+  }
 
-  @Test fun chatVisionDark() = sceneImage().let { img -> shoot("chat_vision", dark = true) { ChatScreen(visionChat(img), ChatActions()) } }
+  @Test fun chatVisionLight() = chatVision(dark = false)
+
+  @Test fun chatVisionDark() = chatVision(dark = true)
 
   private val bench =
     BenchUiState(
@@ -981,4 +1023,75 @@ class ScreenshotTest {
   @Test
   fun drawerDark() =
     shoot("drawer", dark = true) { DrawerContent(Destination.CHAT, "c1", "", history, DrawerActions()) }
+
+  // ---- Refused downloads, imports and listings: the reason is on screen in full ----
+
+  private fun string(id: Int, vararg args: Any) =
+    androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getString(id, *args)
+
+  /** Every [texts] entry is on screen and whole, as is every other line; then the frame is written. */
+  private fun auditAndCapture(name: String, dark: Boolean, vararg texts: String) {
+    for (text in texts) compose.onNodeWithText(text, useUnmergedTree = true).assertWhollyVisible(text)
+    val frame = "${name}_${if (dark) "dark" else "light"}"
+    compose.assertFrameIsClean(frame)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/$frame.png")
+  }
+
+  private fun themed(dark: Boolean, content: @Composable () -> Unit) =
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { content() }
+      }
+    }
+
+  private fun shootDownloadErrors(dark: Boolean) {
+    // The texts a refused download stores on its card, from the code that produces them.
+    val errors =
+      listOf(
+        string(dev.lomio.R.string.dl_size_unknown, "Qwen3-8B-Q4_K_M.gguf"),
+        dev.lomio.data.download.SizeMismatchException(5_030_000_000, 5_030_065_536).message!!,
+        dev.lomio.llama.GgufProblem.METADATA_TOO_LARGE.message,
+      )
+    val state =
+      ModelsUiState(
+        models =
+          errors.mapIndexed { i, error ->
+            ModelCardState(
+              id = "e$i", name = "Qwen3 8B", subtitle = "Qwen/Qwen3-8B-GGUF", quant = "Q4_K_M",
+              sizeBytes = 5_030_000_000, state = ModelState.ERROR, error = error,
+            )
+          }
+      )
+    themed(dark) { ModelsScreen(state, ModelsActions()) }
+    compose.waitForIdle()
+    auditAndCapture("models_download_errors", dark, *errors.toTypedArray())
+  }
+
+  @Test fun modelsDownloadErrorsLight() = shootDownloadErrors(dark = false)
+
+  @Test fun modelsDownloadErrorsDark() = shootDownloadErrors(dark = true)
+
+  private fun shootImportError(dark: Boolean) {
+    val message = string(dev.lomio.R.string.models_import_failed, dev.lomio.llama.GgufProblem.WRONG_VALUE_TYPE.message)
+    // The message is a snackbar, on screen for a few seconds only: the clock is held.
+    compose.mainClock.autoAdvance = false
+    themed(dark) { ModelsScreen(ModelsUiState(message = message), ModelsActions()) }
+    compose.mainClock.advanceTimeBy(600)
+    auditAndCapture("models_import_error", dark, message)
+  }
+
+  @Test fun modelsImportErrorLight() = shootImportError(dark = false)
+
+  @Test fun modelsImportErrorDark() = shootImportError(dark = true)
+
+  private fun shootListingError(dark: Boolean) {
+    val message = dev.lomio.data.hf.HfListingLimitException("unsloth/Qwen3-1.7B-GGUF").message!!
+    themed(dark) { HfSearchScreen(HfUiState(repo = "unsloth/Qwen3-1.7B-GGUF", repoError = message), HfActions()) }
+    compose.waitForIdle()
+    auditAndCapture("hf_listing_error", dark, message)
+  }
+
+  @Test fun hfListingErrorLight() = shootListingError(dark = false)
+
+  @Test fun hfListingErrorDark() = shootListingError(dark = true)
 }

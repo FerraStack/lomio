@@ -1,18 +1,23 @@
 package dev.lomio.data.hf
 
+import dev.lomio.domain.JsonDepth
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.decodeToSequence
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 enum class HfSort(val apiValue: String, val label: String) {
   TRENDING("trendingScore", "Trending"),
@@ -60,7 +65,7 @@ data class HfFile(
     get() = GgufNames.quant(fileName)
 
   val isProjector: Boolean
-    get() = fileName.startsWith("mmproj", ignoreCase = true)
+    get() = GgufNames.isProjector(fileName)
 
   val splitPart: Pair<Int, Int>?
     get() = GgufNames.splitPart(fileName)
@@ -117,9 +122,15 @@ object Shards {
 object GgufNames {
   private val QUANT =
     Regex(
-      "(?i)(?:^|[-_.])((?:IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_K(?:_[SMLX]{1,2})?|Q[4-8]_[01]|F16|BF16|F32|MXFP4|TQ[12]_0))(?=[-_.]|$)"
+      "(?i)(?:^|[-_.])((?:IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_K(?:_[SMLX]{1,2})?|Q2_0|Q[4-8]_[01]|F16|BF16|F32|MXFP4|TQ[12]_0))(?=[-_.]|$)"
     )
   private val SPLIT = Regex("-(\\d{5})-of-(\\d{5})\\.gguf$", RegexOption.IGNORE_CASE)
+
+  /** `mmproj` as a whole name part: "mmproj-m-f16.gguf" and "Model-mmproj-Q8_0.gguf" both count. */
+  private val PROJECTOR = Regex("(?:^|[-_.])mmproj[-_.]", RegexOption.IGNORE_CASE)
+
+  /** True for a vision projector file; the one definition shared by repo listings and the starter catalog. */
+  fun isProjector(fileName: String): Boolean = PROJECTOR.containsMatchIn(fileName.substringAfterLast('/'))
 
   fun quant(fileName: String): String? = QUANT.find(fileName)?.groupValues?.get(1)?.uppercase()
 
@@ -135,6 +146,58 @@ object GgufNames {
     quant(fileName)?.let { q -> base = base.replace(Regex("[-_.]$q$", RegexOption.IGNORE_CASE), "") }
     return base.replace('_', ' ').replace('-', ' ').trim()
   }
+}
+
+/** A reply from the Hub that Lomio refuses: too large, not the expected JSON, or carrying unsafe values. */
+open class HfApiException(message: String) : IOException(message)
+
+/** A repository lists more than Lomio shows: refused as a whole, so no part of a model is silently left out. */
+class HfListingLimitException(repo: String) :
+  HfApiException("$repo lists more than ${HfLimits.MAX_FILES} GGUF files (or ${HfLimits.MAX_TREE_ENTRIES} entries): too many to show")
+
+/**
+ * What a Hub reply may contain before Lomio refuses it. The Hub is trusted to be the Hub, but its
+ * replies are parsed as untrusted data: a mirror, a proxy or a bug can send anything, and none of it
+ * may crash the app, hang it, or allocate without bound.
+ */
+object HfLimits {
+  /** Largest reply body read into memory (a 20,000-file listing is about 4 MB). */
+  const val MAX_BODY_BYTES = 8L * 1024 * 1024
+
+  /** Models kept from one search reply, however many it holds. */
+  const val MAX_MODELS = 200
+
+  /**
+   * GGUF files one repository listing may hold (weights, split parts and projectors together). A
+   * listing over it is refused with a message, not cut off: a cut would drop whatever came last
+   * (the projector, the rest of a split model) without telling anyone.
+   */
+  const val MAX_FILES = 2_000
+
+  /** Entries of one tree reply looked at, of any kind; a listing past it is not a model repository. */
+  const val MAX_TREE_ENTRIES = 100_000
+
+  const val MAX_PATH_CHARS = 512
+  const val MAX_FIELD_CHARS = 128
+
+  /** Largest single file believed (2 TB); anything above is a corrupt size, not a model. */
+  const val MAX_FILE_BYTES = 1L shl 41
+
+  private val REPO_ID = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+  private val COMMIT = Regex("[0-9a-fA-F]{6,64}")
+
+  /** `owner/name` as the Hub spells it; blocks `..`, `?`, `#`, `%` and extra segments in a URL path. */
+  fun isRepoId(id: String): Boolean = REPO_ID.matches(id)
+
+  fun isCommitSha(sha: String): Boolean = COMMIT.matches(sha)
+
+  /** A relative path inside a repo: no `..`, no empty segment, no backslash, no control characters. */
+  fun isSafeRepoPath(path: String): Boolean =
+    path.isNotEmpty() &&
+      path.length <= MAX_PATH_CHARS &&
+      !path.startsWith('/') &&
+      path.none { it < ' ' || it == '\u007F' || it == '\\' } &&
+      path.split('/').none { it.isEmpty() || it == "." || it == ".." }
 }
 
 /**
@@ -158,6 +221,7 @@ class HfClient(
 ) {
   private val json = Json { ignoreUnknownKeys = true }
 
+  @OptIn(ExperimentalSerializationApi::class)
   suspend fun search(
     query: String,
     sort: HfSort = HfSort.TRENDING,
@@ -175,24 +239,44 @@ class HfClient(
         .addQueryParameter("direction", "-1")
         .addQueryParameter("limit", limit.toString())
         .build()
-    val items = json.decodeFromString<List<ApiModel>>(get(url))
-    return items.map {
-      HfModel(
-        id = it.id,
-        author = it.author ?: it.id.substringBefore('/'),
-        downloads = it.downloads ?: 0,
-        likes = it.likes ?: 0,
-        lastModified = it.lastModified,
-        gated = it.gated?.let { g -> (g as? JsonPrimitive)?.booleanOrNull ?: true } ?: false,
-      )
+    val text = get(url)
+    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a search reply that is nested too deeply")
+    // Decoded one entry at a time and stopped at the cap: what follows it is never built.
+    return try {
+      json
+        .decodeToSequence(text.byteInputStream(), ApiModel.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)
+        .searchResults()
+    } catch (e: IllegalArgumentException) { // SerializationException is one
+      throw HfApiException("Hugging Face sent a search reply Lomio can't read")
     }
   }
 
+  private fun Sequence<ApiModel>.searchResults(): List<HfModel> =
+    this
+      // An id that is not `owner/name` would be opened as a URL path later: dropped, not repaired.
+      .filter { HfLimits.isRepoId(it.id) }
+      .take(HfLimits.MAX_MODELS)
+      .map {
+        HfModel(
+          id = it.id,
+          author = it.author?.takeIf { a -> a.isNotBlank() && a.length <= HfLimits.MAX_FIELD_CHARS } ?: it.id.substringBefore('/'),
+          downloads = (it.downloads ?: 0L).coerceAtLeast(0L),
+          likes = (it.likes ?: 0L).coerceAtLeast(0L),
+          lastModified = it.lastModified?.takeIf { d -> d.length <= HfLimits.MAX_FIELD_CHARS },
+          gated = it.gated?.let { g -> (g as? JsonPrimitive)?.booleanOrNull ?: true } ?: false,
+        )
+      }
+      .toList()
+
   /** Commit sha that [revision] (a branch or tag) currently points to. */
   suspend fun commitSha(repo: String, revision: String = "main"): String {
+    requireRepo(repo)
     val url =
       base().newBuilder().addPathSegments("api/models").addPathSegments(repo).addPathSegment("revision").addPathSegment(revision).build()
-    return json.decodeFromString<ApiRevision>(get(url)).sha
+    val sha = decode<ApiRevision>(get(url), "revision").sha
+    // The sha goes into later URLs and is stored with the model: only a real commit id is accepted.
+    if (!HfLimits.isCommitSha(sha)) throw HfApiException("Hugging Face sent an invalid commit id")
+    return sha
   }
 
   /**
@@ -200,6 +284,7 @@ class HfClient(
    * currently resolves to (so a later download fetches exactly these bytes).
    */
   suspend fun ggufFiles(repo: String, revision: String = "main"): List<HfFile> {
+    requireRepo(repo)
     val sha = runCatching { commitSha(repo, revision) }.getOrNull()
     val url =
       base()
@@ -210,11 +295,56 @@ class HfClient(
         .addPathSegment(sha ?: revision)
         .addQueryParameter("recursive", "true")
         .build()
-    val entries = json.decodeFromString<List<ApiTreeEntry>>(get(url))
-    return entries
-      .filter { it.type == "file" && it.path.endsWith(".gguf", ignoreCase = true) }
-      .map { HfFile(repo, it.path, it.lfs?.size ?: it.size ?: 0, it.lfs?.oid, sha) }
-      .sortedBy { it.sizeBytes }
+    return ggufFilesIn(repo, sha, get(url))
+  }
+
+  /**
+   * The GGUF files of a tree reply, smallest first. The reply is decoded one entry at a time, so
+   * what is held is the GGUF files found, never the whole listing; looking at more than
+   * [HfLimits.MAX_TREE_ENTRIES] entries or keeping more than [HfLimits.MAX_FILES] files is an
+   * [HfListingLimitException], not a silent cut.
+   */
+  @OptIn(ExperimentalSerializationApi::class)
+  private fun ggufFilesIn(repo: String, sha: String?, text: String): List<HfFile> {
+    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a file list reply that is nested too deeply")
+    val found = ArrayList<HfFile>()
+    var seen = 0
+    try {
+      for (e in json.decodeToSequence(text.byteInputStream(), ApiTreeEntry.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)) {
+        if (++seen > HfLimits.MAX_TREE_ENTRIES) throw HfListingLimitException(repo)
+        if (e.type != "file" || !e.path.endsWith(".gguf", ignoreCase = true)) continue
+        // The path becomes a file name and a URL: a path that escapes the repo is dropped, not cleaned.
+        if (!HfLimits.isSafeRepoPath(e.path)) continue
+        // A size that is missing, zero, negative or absurd is a corrupt entry: without the true size the
+        // download can't tell the file from a stream that never ends, so the file isn't offered at all.
+        val size = e.lfs?.size ?: e.size ?: 0L
+        if (size !in 1..HfLimits.MAX_FILE_BYTES) continue
+        // A hash that is not a short printable token is a corrupt entry too.
+        val oid = e.lfs?.oid
+        if (oid != null && (oid.length > HfLimits.MAX_FIELD_CHARS || oid.any { it <= ' ' || it == '\u007F' })) continue
+        if (found.size >= HfLimits.MAX_FILES) throw HfListingLimitException(repo)
+        found += HfFile(repo, e.path, size, oid, sha)
+      }
+    } catch (e: HfApiException) {
+      throw e
+    } catch (e: IllegalArgumentException) { // SerializationException is one
+      throw HfApiException("Hugging Face sent a file list reply Lomio can't read")
+    }
+    return found.sortedBy { it.sizeBytes }
+  }
+
+  private fun requireRepo(repo: String) {
+    if (!HfLimits.isRepoId(repo)) throw HfApiException("Not a Hugging Face repository id: ${repo.take(80)}")
+  }
+
+  /** Parses [text] as [T]; any JSON that doesn't fit becomes one [HfApiException], not a crash. */
+  private inline fun <reified T> decode(text: String, what: String): T {
+    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a $what reply that is nested too deeply")
+    return try {
+      json.decodeFromString<T>(text)
+    } catch (e: IllegalArgumentException) { // SerializationException is one
+      throw HfApiException("Hugging Face sent a $what reply Lomio can't read")
+    }
   }
 
   fun downloadUrl(repo: String, path: String, revision: String = "main"): String =
@@ -237,13 +367,13 @@ class HfClient(
           when {
             resp.code == 401 || resp.code == 403 -> TokenCheck.Rejected(resp.code)
             !resp.isSuccessful -> TokenCheck.Unreachable("HTTP ${resp.code}")
-            else -> TokenCheck.Valid(json.decodeFromString<ApiWhoAmI>(resp.body.string()).name)
+            else -> TokenCheck.Valid(decode<ApiWhoAmI>(readBounded(resp), "account").name.take(HfLimits.MAX_FIELD_CHARS))
           }
         }
+      } catch (e: HfApiException) {
+        TokenCheck.Unreachable("unexpected reply")
       } catch (e: IOException) {
         TokenCheck.Unreachable(e.message ?: e.javaClass.simpleName)
-      } catch (e: kotlinx.serialization.SerializationException) {
-        TokenCheck.Unreachable("unexpected reply")
       }
     }
 
@@ -264,9 +394,20 @@ class HfClient(
       }.build()
       http.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) throw IOException("Hugging Face returned HTTP ${resp.code}")
-        resp.body.string()
+        readBounded(resp)
       }
     }
+
+  /** The body as text, refusing more than [HfLimits.MAX_BODY_BYTES] without buffering past that. */
+  private fun readBounded(resp: Response): String {
+    val body = resp.body
+    if (body.contentLength() > HfLimits.MAX_BODY_BYTES) throw HfApiException("Hugging Face sent a reply that is too large")
+    val source = body.source()
+    // A chunked reply has no length up front: ask for one byte more than allowed and see if it exists.
+    source.request(HfLimits.MAX_BODY_BYTES + 1)
+    if (source.buffer.size > HfLimits.MAX_BODY_BYTES) throw HfApiException("Hugging Face sent a reply that is too large")
+    return source.readUtf8()
+  }
 
   @Serializable
   private data class ApiModel(

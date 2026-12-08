@@ -92,18 +92,21 @@ internal val DarkScheme =
     surfaceBright = Color(0xFF343A3A),
   )
 
+/** Whether the app draws dark: the user's choice, or the system's when set to follow it. */
+fun resolveDarkTheme(themeMode: ThemeMode, systemDark: Boolean): Boolean =
+  when (themeMode) {
+    ThemeMode.SYSTEM -> systemDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+  }
+
 @Composable
 fun LomioTheme(
   themeMode: ThemeMode = ThemeMode.SYSTEM,
   dynamicColor: Boolean = true,
   content: @Composable () -> Unit,
 ) {
-  val dark =
-    when (themeMode) {
-      ThemeMode.SYSTEM -> isSystemInDarkTheme()
-      ThemeMode.LIGHT -> false
-      ThemeMode.DARK -> true
-    }
+  val dark = resolveDarkTheme(themeMode, isSystemInDarkTheme())
   val colors =
     when {
       dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {

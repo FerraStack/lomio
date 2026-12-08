@@ -9,23 +9,30 @@ import dev.lomio.api.ApiServerSettingsRepository
 import dev.lomio.api.EngineApiBackend
 import dev.lomio.data.ChatRepository
 import dev.lomio.data.transfer.ChatArchive
+import dev.lomio.data.AndroidExitInfoSource
 import dev.lomio.data.GgufReader
 import dev.lomio.data.ModelRepository
 import dev.lomio.data.StorageRepository
 import dev.lomio.data.db.LomioDatabase
+import dev.lomio.data.download.DownloadDeps
 import dev.lomio.data.download.DownloadGate
 import dev.lomio.data.download.DownloadScheduler
 import dev.lomio.data.download.ResumableDownloader
 import dev.lomio.data.hf.HfClient
 import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.domain.CrashGuard
+import dev.lomio.domain.ExitNoticeController
 import dev.lomio.engine.AndroidMemoryProvider
 import dev.lomio.engine.ChatService
+import dev.lomio.engine.LoadOutcome
 import dev.lomio.engine.ModelManager
 import dev.lomio.llama.Gguf
 import dev.lomio.llama.InferenceEngine
 import dev.lomio.llama.LlamaEngine
 import dev.lomio.llama.PromptCache
+import dev.lomio.ui.models.ModelsDeps
+import dev.lomio.ui.models.RecommendedCatalog
+import dev.lomio.ui.models.RecommendedModel
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -39,11 +46,11 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 private val Context.apiServerStore by preferencesDataStore(name = "api_server")
 
 /** Manual DI: one instance per process, created by [LomioApp]. */
-class AppContainer(context: Context) {
+class AppContainer(context: Context) : DownloadDeps {
   val appContext: Context = context.applicationContext
 
   /** Strings for code outside Compose (view models, workers, services), in the app's language. */
-  val text: Resources
+  override val text: Resources
     get() = appContext.resources
 
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -54,16 +61,19 @@ class AppContainer(context: Context) {
       .readTimeout(60, TimeUnit.SECONDS)
       .build()
 
-  val db: LomioDatabase = LomioDatabase.create(appContext)
-  val settings = SettingsRepository(appContext.dataStore)
+  override val db: LomioDatabase = LomioDatabase.create(appContext)
+  override val settings = SettingsRepository(appContext.dataStore)
 
   @Volatile private var hfToken: String? = null
-  val hfClient = HfClient(http, token = { hfToken })
-  val downloader = ResumableDownloader(http)
+  override val hfClient = HfClient(http, token = { hfToken })
+  override val downloader = ResumableDownloader(http)
   val downloads = DownloadScheduler(appContext)
-  val downloadGate = DownloadGate()
+  override val downloadGate = DownloadGate()
 
-  val models = ModelRepository(appContext, db, downloads, GgufReader { Gguf.read(it) })
+  /** The starter models (assets/recommended_models.json), read once at startup. */
+  val recommended: List<RecommendedModel> = RecommendedCatalog.load(appContext)
+
+  override val models = ModelRepository(appContext, db, downloads, GgufReader { Gguf.read(it) })
   val storage =
     StorageRepository(
       modelsDir = { models.modelsDir },
@@ -85,6 +95,10 @@ class AppContainer(context: Context) {
     )
   val crashGuard = CrashGuard(appContext.getSharedPreferences("crash_guard", Context.MODE_PRIVATE))
   val memory = AndroidMemoryProvider(appContext)
+
+  /** Why the previous process ended (low memory, native crash, ANR); read on the first foreground. */
+  val exitNotices =
+    ExitNoticeController(appContext.getSharedPreferences("exit_notices", Context.MODE_PRIVATE), AndroidExitInfoSource(appContext))
   private val engineText =
     EngineText(
       loadModelFirst = text.getString(R.string.err_load_first),
@@ -92,6 +106,7 @@ class AppContainer(context: Context) {
       generationFailed = text.getString(R.string.message_failed),
       modelNotFound = text.getString(R.string.err_model_not_found),
       notDownloaded = { name -> text.getString(R.string.err_not_downloaded, name) },
+      projectorMissing = { name -> text.getString(R.string.err_projector_missing, name) },
       loadFailed = text.getString(R.string.err_load_failed),
       gpuCrashNotice = text.getString(R.string.gpu_crash_notice),
       gpuFallbackNotice = { reason -> text.getString(R.string.gpu_fallback_notice, reason) },
@@ -106,6 +121,24 @@ class AppContainer(context: Context) {
       ApiServerSettingsRepository(appContext.apiServerStore),
       scope,
     )
+
+  /** The Models screen's view of the app: the repository, the Hub client, the starter list and the engine's state. */
+  val modelsDeps: ModelsDeps =
+    object : ModelsDeps {
+      override val models get() = this@AppContainer.models
+      override val hfClient get() = this@AppContainer.hfClient
+      override val recommended get() = this@AppContainer.recommended
+      override val memory get() = this@AppContainer.memory
+      override val text get() = this@AppContainer.text
+      override val activeModelId get() = modelManager.activeModelId
+      override val engineState get() = modelManager.engineState
+
+      override suspend fun load(modelId: String): LoadOutcome = modelManager.load(modelId)
+
+      override suspend fun unload() {
+        modelManager.unload()
+      }
+    }
 
   fun setHfToken(token: String?) {
     hfToken = token

@@ -1,5 +1,7 @@
 package dev.lomio.ui.search
 
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.navigationBarSpaceItem
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,6 +103,7 @@ fun SearchScreen(state: SearchUiState, actions: SearchActions, modifier: Modifie
   LaunchedEffect(Unit) { if (!inspection) runCatching { focus.requestFocus() } }
   Scaffold(
     modifier = modifier,
+    contentWindowInsets = listScreenInsets,
     topBar = {
       TopAppBar(
         navigationIcon = { IconButton(onClick = actions.onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.action_back)) } },
@@ -132,7 +135,9 @@ fun SearchScreen(state: SearchUiState, actions: SearchActions, modifier: Modifie
     Box(Modifier.fillMaxSize().padding(padding)) {
       when {
         state.query.isBlank() -> Empty(stringResource(R.string.search_empty_title), stringResource(R.string.search_empty_body))
-        state.searched && state.results.isEmpty() -> Empty(stringResource(R.string.search_no_match_title, state.query.trim()), stringResource(R.string.search_no_match_body))
+        // Typed, not answered yet: an empty page instead of a flash of "0 messages".
+        !state.searched -> Unit
+        state.results.isEmpty() -> Empty(stringResource(R.string.search_no_match_title, state.query.trim()), stringResource(R.string.search_no_match_body))
         else ->
           LazyColumn(contentPadding = PaddingValues(vertical = 8.dp), modifier = Modifier.fillMaxSize()) {
             item(key = "count") {
@@ -147,6 +152,7 @@ fun SearchScreen(state: SearchUiState, actions: SearchActions, modifier: Modifie
               ResultRow(r, onClick = { actions.onOpen(r) })
               HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             }
+            navigationBarSpaceItem()
           }
       }
     }
@@ -178,7 +184,8 @@ private fun ResultRow(r: SearchResult, onClick: () -> Unit) {
     val rolePrefix = stringResource(if (r.role == MessageRole.USER) R.string.search_you else R.string.search_reply)
     Text(
       buildAnnotatedString {
-        withRole(rolePrefix)
+        // aapt trims the trailing space of "You: " in the resource file, so it is added here.
+        withRole(rolePrefix.trimEnd() + " ")
         append(highlightSnippet(r.snippet, hit))
       },
       style = MaterialTheme.typography.bodyMedium,
