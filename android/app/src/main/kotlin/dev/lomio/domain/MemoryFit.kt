@@ -151,7 +151,7 @@ object MemoryFit {
    * it, ggml-alloc.c:42), and the attention mask becomes f32 instead of f16 (llama-graph.cpp:44).
    * Layers run one after another, so one matrix is alive at a time, and the compute buffer is
    * reused: after the last layer the same space holds the output logits, f32 [n_vocab, n_ubatch]
-   * (llama-context.cpp reserves one output per micro-batch token). So the buffer grows by the wider
+   * (it reserves one output per micro-batch token, llama-context.cpp:323 and :831). So the buffer grows by the wider
    * mask plus what the matrix needs beyond the logits. Without a vocabulary size the whole matrix is
    * counted. With auto or on no matrix is built.
    */
