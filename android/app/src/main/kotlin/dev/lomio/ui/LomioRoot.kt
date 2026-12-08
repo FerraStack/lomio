@@ -80,6 +80,7 @@ import dev.lomio.ui.onboarding.OnboardingViewModel
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import dev.lomio.R
+import dev.lomio.ui.components.ExportErrorDialog
 
 /** Test tag of the area every screen is laid out in (inside the keyboard padding). */
 const val ROUTE_VIEWPORT_TAG = "route_viewport"
@@ -156,7 +157,7 @@ fun LomioRoot(
   val drawerVm: DrawerViewModel = viewModel { DrawerViewModel(container) }
   val benchVm: BenchViewModel = viewModel { BenchViewModel(container) }
   val searchVm: SearchViewModel = viewModel { SearchViewModel(container) }
-  val transferVm: TransferViewModel = viewModel { TransferViewModel(container) }
+  val transferVm: TransferViewModel = viewModel { TransferViewModel(container.archive) { container.text } }
 
   // Saved: a rotation or a font-size change must not throw the user back to the chat.
   val backStack = rememberSaveable(saver = BackStackSaver) { mutableStateListOf(Screen.CHAT) }
@@ -256,9 +257,11 @@ fun LomioRoot(
     }
   }
   LaunchedEffect(transferVm) {
-    // Long: a refused backup says what to do instead, which takes more than a glance to read.
+    // Long: an import result can be a whole sentence.
     transferVm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
   }
+  val exportError by transferVm.exportError.collectAsStateWithLifecycle()
+  exportError?.let { ExportErrorDialog(it, onDismiss = transferVm::dismissExportError) }
 
   val notificationPermission =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}

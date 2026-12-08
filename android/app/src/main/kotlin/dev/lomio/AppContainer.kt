@@ -41,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import android.content.res.Resources
 import dev.lomio.engine.EngineText
+import dev.lomio.engine.localized
 
 private val Context.dataStore by preferencesDataStore(name = "settings")
 private val Context.apiServerStore by preferencesDataStore(name = "api_server")
@@ -108,6 +109,7 @@ class AppContainer(context: Context) : DownloadDeps {
       notDownloaded = { name -> text.getString(R.string.err_not_downloaded, name) },
       projectorMissing = { name -> text.getString(R.string.err_projector_missing, name) },
       loadFailed = text.getString(R.string.err_load_failed),
+      invalidModel = { problem -> problem.localized(text) },
       gpuCrashNotice = text.getString(R.string.gpu_crash_notice),
       gpuFallbackNotice = { reason -> text.getString(R.string.gpu_fallback_notice, reason) },
       defaultSystemPrompt = text.getString(R.string.default_system_prompt),

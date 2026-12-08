@@ -62,7 +62,7 @@ class LlamaEngine(
           // A failed load never leaves the previous model behind: like every other failure it
           // releases it, so the engine, the manager's active id and the native handle agree.
           freeCurrent()
-          _state.value = EngineState.Failed(path, e.message.orEmpty())
+          _state.value = EngineState.Failed(path, e.message.orEmpty(), e.problem)
           throw e
         }
       try {
@@ -96,7 +96,7 @@ class LlamaEngine(
         } catch (e: Throwable) {
           if (loaded != 0L) runCatching { native.free(loaded) }
           handle = 0L
-          _state.value = EngineState.Failed(path, e.message ?: e.toString())
+          _state.value = EngineState.Failed(path, e.message ?: e.toString(), (e as? InvalidModelFileException)?.problem)
           throw e
         }
       } finally {

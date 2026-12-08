@@ -1,6 +1,7 @@
 package dev.lomio.engine
 
 import dev.lomio.data.settings.AppSettings
+import dev.lomio.llama.GgufProblem
 
 /**
  * User-facing messages from the engine layer, which has no Android resources. The app fills
@@ -14,6 +15,8 @@ data class EngineText(
   /** Takes the model's name. */
   val notDownloaded: (String) -> String = { "$it is not downloaded" },
   val loadFailed: String = "Failed to load model",
+  /** Why a model file was refused before native code opened it. */
+  val invalidModel: (GgufProblem) -> String = { it.message },
   /** Takes the model's name. Its vision projector was downloaded with it and is gone now. */
   val projectorMissing: (String) -> String = { "$it: its image (vision) file is missing. Delete the model and download it again." },
   /** The global system prompt while the user has never edited it (localized default). */
