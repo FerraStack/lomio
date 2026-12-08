@@ -57,7 +57,7 @@ class TokenTestRowLayoutTest {
   private fun results(): List<Pair<TokenCheckState, String>> =
     listOf(
       unreachable to ctx.getString(R.string.token_unreachable, ctx.getString(R.string.net_no_connection)),
-      TokenCheckState.Done(TokenCheck.Rejected) to ctx.getString(R.string.token_rejected),
+      TokenCheckState.Done(TokenCheck.Rejected(401)) to ctx.getString(R.string.token_rejected),
       TokenCheckState.Done(TokenCheck.Valid("example-user")) to ctx.getString(R.string.token_valid, "example-user"),
       TokenCheckState.Checking to ctx.getString(R.string.token_checking),
     )
