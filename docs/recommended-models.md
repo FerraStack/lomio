@@ -149,14 +149,15 @@ Notes:
 
 ## Deferred
 
-- **Apertus v1.5 8B** ([model](https://huggingface.co/swiss-ai/Apertus-v1.5-8B)): the pinned
-  llama.cpp has the `apertus` architecture, but the licence question is open. Besides Apache-2.0,
-  the publisher's [Acceptable Use Policy](https://github.com/swiss-ai/apertus-legal/blob/main/apertus_1.5/USAGE_POLICY.pdf)
+- **Apertus v1.5 8B** ([model](https://huggingface.co/swiss-ai/Apertus-v1.5-8B)): decided on
+  2026-12-08 not to add it. It waits for a GGUF that is distributed with the recipient's consent.
+  The pinned llama.cpp has the `apertus` architecture; the obstacle is the terms. Besides
+  Apache-2.0, the publisher's
+  [Acceptable Use Policy](https://github.com/swiss-ai/apertus-legal/blob/main/apertus_1.5/USAGE_POLICY.pdf)
   (v1.5, 2026-07-14) asks the user to indemnify ETH Zurich and EPFL, and requires anyone who
   redistributes the model to hand over the policy and get the recipient's express assent. The
   publisher publishes no GGUF, and the community GGUF files checked on 2026-12-08 download without
-  that step. Lomio has no screen that shows a policy or records assent. Not added until that is
-  decided.
+  that step.
 - **Microsoft Aion-1.0-Instruct 2.3B** ([model](https://huggingface.co/microsoft/Aion-1.0-Instruct-2.3B),
   MIT, 2026-11-18): newest small instruct model found on 2026-12-02, but the architecture
   (`aion_instruct`) does not exist in `src/llama-arch.cpp` at the pinned llama.cpp revision
