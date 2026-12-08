@@ -77,7 +77,9 @@ class TokenTestRowLayoutTest {
         found += "a line breaks inside a word: \"${shown.substring(layout.getLineStart(line), end)}\" | \"${shown.substring(end).take(12)}\""
       }
     }
-    if (layout.hasVisualOverflow || results.single().hasVisualOverflow) found += "visual overflow"
+    // The drawn layout, not the one the semantics action rebuilds: that one is not sized like the node
+    // and reports overflow for a short label that shows whole.
+    if (layout.hasVisualOverflow || layout.size.height > node.fetchSemanticsNode().size.height) found += "visual overflow"
     runCatching { node.assertWhollyVisible(shown) }.onFailure { found += it.message.orEmpty() }
     // The first break says enough; a column of single letters has dozens.
     return found.take(2).map { "$it (${layout.lineCount} lines, ${layout.size.width}px wide)" }
