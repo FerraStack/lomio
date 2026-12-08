@@ -179,7 +179,7 @@ fun SettingsScreen(
       SliderRow(stringResource(R.string.settings_unload_after), settings.unloadAfterMinutes.toFloat(), 0f..60f, 11, "%.0f") { v ->
         onChange { it.copy(unloadAfterMinutes = (v / 5).roundToInt() * 5) }
       }
-      LoadControls(settings.load) { l -> onChange { it.copy(load = l) } }
+      LoadControls(settings.load, settings.gpuEnabled) { l -> onChange { it.copy(load = l) } }
       GpuControls(settings, gpu, onChange)
 
       Section(stringResource(R.string.settings_data))
@@ -248,7 +248,7 @@ fun GenerationControls(g: GenerationSettings, onChange: (GenerationSettings) -> 
 }
 
 @Composable
-private fun LoadControls(l: LoadSettings, onChange: (LoadSettings) -> Unit) {
+private fun LoadControls(l: LoadSettings, gpuOn: Boolean, onChange: (LoadSettings) -> Unit) {
   SliderRow(stringResource(R.string.load_ctx), (l.nCtx ?: 4096).toFloat(), 512f..32768f, 62, "%.0f") {
     onChange(l.copy(nCtx = (it / 512).roundToInt().coerceAtLeast(1) * 512))
   }
@@ -258,6 +258,7 @@ private fun LoadControls(l: LoadSettings, onChange: (LoadSettings) -> Unit) {
   SwitchRow(stringResource(R.string.load_mmap), stringResource(R.string.load_mmap_sub), l.useMmap ?: true) {
     onChange(l.copy(useMmap = it))
   }
+  ContextCacheControls(LoadSettings(), l, inheritedFrom = null, gpuOn = gpuOn, modelAllowsQuantized = true, onChange = onChange)
   Text(
     stringResource(R.string.load_apply_note),
     style = MaterialTheme.typography.bodySmall,

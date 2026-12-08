@@ -38,6 +38,7 @@
 #include "common.h"
 #include "ggml-backend.h"
 #include "gguf.h"
+#include "llama-ext.h"  // llama_get_memory_breakdown
 #include "llama.h"
 #include "mtmd-helper.h"
 #include "mtmd.h"
@@ -49,6 +50,10 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 namespace {
+
+// Must match dev.lomio.llama.FlashAttention and KvCacheType ordinals.
+enum FlashAttention { FLASH_AUTO = 0, FLASH_ON = 1, FLASH_OFF = 2 };
+enum KvCacheType { KV_F16 = 0, KV_Q8_0 = 1 };
 
 // Must match dev.lomio.llama.StopReason ordinals.
 enum StopReason { STOP_EOS = 0, STOP_STRING = 1, STOP_MAX_TOKENS = 2, STOP_CONTEXT_FULL = 3, STOP_CANCELLED = 4, STOP_ERROR = 5 };
@@ -100,6 +105,10 @@ struct Session {
     // and why the GPU wasn't used when it was asked for (empty otherwise).
     std::string backend = "CPU";
     std::string gpu_note;
+
+    // What the context was really created with (FlashAttention / KvCacheType).
+    int flash_attn = FLASH_AUTO;
+    int kv_type = KV_F16;
 
     // Identity of what the KV cache contents depend on (model file, template, llama.cpp
     // build); a saved prompt cache with another fingerprint is stale.
@@ -552,6 +561,8 @@ struct LoadSpec {
     int  n_batch;
     bool use_mmap;
     bool vision;
+    int  flash_attn;  // FlashAttention
+    int  kv_type;     // KvCacheType
 };
 
 // Loads weights + context and runs the warm-up decode. gpu == null: CPU only (no device is
@@ -582,7 +593,28 @@ void open_model(Session * s, const LoadSpec & spec, ggml_backend_dev_t gpu, int 
     // Lets stop() interrupt a long prompt batch instead of waiting for it to finish.
     cp.abort_callback = [](void *) -> bool { return is_cancelled(); };
     cp.abort_callback_data = nullptr;
+
+    // Flash attention and the K/V cache type apply to CPU loads only: the OpenCL backend's support
+    // for them differs between Adreno generations, so GPU loads keep llama.cpp's defaults (auto,
+    // f16). Mirrors dev.lomio.llama.CacheRules; llama.cpp refuses a quantized V cache with flash
+    // attention off (llama-context.cpp:4586-4596).
+    s->flash_attn = gpu != nullptr ? FLASH_AUTO : spec.flash_attn;
+    s->kv_type = gpu != nullptr || s->flash_attn == FLASH_OFF ? KV_F16 : spec.kv_type;
+    cp.flash_attn_type = s->flash_attn == FLASH_ON    ? LLAMA_FLASH_ATTN_TYPE_ENABLED
+                         : s->flash_attn == FLASH_OFF ? LLAMA_FLASH_ATTN_TYPE_DISABLED
+                                                      : LLAMA_FLASH_ATTN_TYPE_AUTO;
+    cp.type_k = cp.type_v = s->kv_type == KV_Q8_0 ? GGML_TYPE_Q8_0 : GGML_TYPE_F16;
+
     s->ctx = llama_init_from_model(s->model, cp);
+    if (s->ctx == nullptr && s->kv_type != KV_F16) {
+        // llama.cpp checks the model itself (head size not a multiple of the block size,
+        // llama-context.cpp:4597-4616; architectures that force flash attention off). A saved
+        // setting must not make such a model unloadable: use f16 and report it.
+        LOGW("no q8_0 context for this model, using f16");
+        s->kv_type = KV_F16;
+        cp.type_k = cp.type_v = GGML_TYPE_F16;
+        s->ctx = llama_init_from_model(s->model, cp);
+    }
     if (s->ctx == nullptr) throw JniError("failed to create context (n_ctx=" + std::to_string(cp.n_ctx) + "); try a smaller context");
 
     // Warm-up decode of one token: allocates compute buffers (and, on the GPU, builds the
@@ -646,6 +678,10 @@ uint64_t compute_fingerprint(Session * s, const std::string & path) {
         h = fnv1a(h, common_chat_templates_source(s->tmpls.get()));
     } catch (...) {}
     h = fnv1a(h, std::string(llama_commit()));
+    // The saved cells depend on the cache's data type, and V is stored transposed when flash
+    // attention is off. Hashed only when not the default, so caches saved before stay valid.
+    if (s->kv_type != KV_F16) h = fnv1a(h, std::string("kv=q8_0"));
+    if (s->flash_attn == FLASH_OFF) h = fnv1a(h, std::string("fa=off"));
     return h;
 }
 
@@ -750,12 +786,16 @@ JNI_FN(jbyteArray, nativeSystemInfo)(JNIEnv * env, jobject) {
 // jtemplate: optional Jinja chat template overriding the GGUF's (null = use the GGUF's).
 // jmmproj: path of the vision projector GGUF, or null for a text-only load.
 JNI_FN(jlong, nativeLoad)(JNIEnv * env, jobject, jbyteArray jpath, jint n_ctx, jint n_threads, jint n_batch,
-                         jint n_gpu_layers, jboolean use_mmap, jbyteArray jtemplate, jbyteArray jmmproj) {
+                         jint n_gpu_layers, jboolean use_mmap, jbyteArray jtemplate, jbyteArray jmmproj,
+                         jint flash_attn, jint kv_type) {
     return guarded<jlong>(env, 0, [&]() -> jlong {
         const std::string path = bytes_to_string(env, jpath);
         const std::string mmproj = bytes_to_string(env, jmmproj);
         const int threads = n_threads > 0 ? n_threads : default_threads();
-        const LoadSpec spec{path, n_ctx, threads, n_batch, use_mmap == JNI_TRUE, !mmproj.empty()};
+        // Anything but a known value is llama.cpp's default.
+        const int flash = flash_attn == FLASH_ON || flash_attn == FLASH_OFF ? flash_attn : FLASH_AUTO;
+        const int kv = kv_type == KV_Q8_0 ? KV_Q8_0 : KV_F16;
+        const LoadSpec spec{path, n_ctx, threads, n_batch, use_mmap == JNI_TRUE, !mmproj.empty(), flash, kv};
         auto s = std::make_unique<Session>();
 
         // GPU only when asked for; any failure falls back to the CPU (a crash inside the driver
@@ -813,8 +853,8 @@ JNI_FN(jlong, nativeLoad)(JNIEnv * env, jobject, jbyteArray jpath, jint n_ctx, j
                 LOGI("vision projector loaded in %lld ms", static_cast<long long>((now_us() - t0) / 1000));
             }
         }
-        LOGI("model loaded: n_ctx=%u threads=%d vision=%d backend=%s", llama_n_ctx(s->ctx), threads, s->mtmd ? 1 : 0,
-             s->backend.c_str());
+        LOGI("model loaded: n_ctx=%u threads=%d vision=%d backend=%s flash_attn=%d kv_type=%d", llama_n_ctx(s->ctx),
+             threads, s->mtmd ? 1 : 0, s->backend.c_str(), s->flash_attn, s->kv_type);
         return reinterpret_cast<jlong>(s.release());
     });
 }
@@ -857,7 +897,8 @@ JNI_FN(void, nativeFree)(JNIEnv * env, jobject, jlong handle) {
     });
 }
 
-// longs: [nParams, sizeBytes, nCtxTrain, nCtx, nLayer, supportsThinking(0/1), supportsVision(0/1)]
+// longs: [nParams, sizeBytes, nCtxTrain, nCtx, nLayer, supportsThinking(0/1), supportsVision(0/1),
+//         flashAttention, kvCacheType, kvCacheBytes, computeBytes]
 // strings: [description, architecture, chatTemplate, backend, gpuNote]
 JNI_FN(void, nativeModelInfo)(JNIEnv * env, jobject, jlong handle, jlongArray jlongs, jobjectArray jstrings) {
     guarded<int>(env, 0, [&] {
@@ -866,7 +907,12 @@ JNI_FN(void, nativeModelInfo)(JNIEnv * env, jobject, jlong handle, jlongArray jl
         try {
             thinking = s->tmpls && common_chat_templates_support_enable_thinking(s->tmpls.get());
         } catch (...) {}
-        jlong vals[7] = {
+        size_t kv_bytes = 0, compute_bytes = 0;
+        for (const auto & [buft, mb] : llama_get_memory_breakdown(s->ctx)) {
+            kv_bytes += mb.context;
+            compute_bytes += mb.compute;
+        }
+        jlong vals[11] = {
             static_cast<jlong>(llama_model_n_params(s->model)),
             static_cast<jlong>(llama_model_size(s->model)),
             llama_model_n_ctx_train(s->model),
@@ -874,8 +920,12 @@ JNI_FN(void, nativeModelInfo)(JNIEnv * env, jobject, jlong handle, jlongArray jl
             llama_model_n_layer(s->model),
             thinking ? 1 : 0,
             s->mtmd ? 1 : 0,
+            s->flash_attn,
+            s->kv_type,
+            static_cast<jlong>(kv_bytes),
+            static_cast<jlong>(compute_bytes),
         };
-        env->SetLongArrayRegion(jlongs, 0, 7, vals);
+        env->SetLongArrayRegion(jlongs, 0, 11, vals);
 
         char desc[256];
         llama_model_desc(s->model, desc, sizeof(desc));
@@ -890,7 +940,8 @@ JNI_FN(void, nativeModelInfo)(JNIEnv * env, jobject, jlong handle, jlongArray jl
     });
 }
 
-// longs (-1 = missing): [fileType, nCtxTrain, nLayer, nEmbd, nHead, nHeadKv, keyLength, valueLength, nTensors, nParams]
+// longs (-1 = missing): [fileType, nCtxTrain, nLayer, nEmbd, nHead, nHeadKv, keyLength, valueLength, nTensors, nParams,
+//                        nVocab]
 // strings: [architecture, name, sizeLabel, chatTemplate]
 JNI_FN(jboolean, nativeReadGguf)(JNIEnv * env, jobject, jbyteArray jpath, jlongArray jlongs, jobjectArray jstrings) {
     return guarded<jboolean>(env, JNI_FALSE, [&]() -> jboolean {
@@ -905,7 +956,7 @@ JNI_FN(jboolean, nativeReadGguf)(JNIEnv * env, jobject, jbyteArray jpath, jlongA
             const int64_t id = gguf_find_key(g, "general.architecture");
             if (id >= 0 && gguf_get_kv_type(g, id) == GGUF_TYPE_STRING) arch = gguf_get_val_str(g, id);
         }
-        jlong v[10];
+        jlong v[11];
         std::fill(std::begin(v), std::end(v), -1);
         read_gguf_int(g, "general.file_type", v[0]);
         if (!arch.empty()) {
@@ -934,7 +985,10 @@ JNI_FN(jboolean, nativeReadGguf)(JNIEnv * env, jobject, jbyteArray jpath, jlongA
         }
         v[8] = n_tensors;
         v[9] = n_params;
-        env->SetLongArrayRegion(jlongs, 0, 10, v);
+        // The accessor asserts on a non-array, so the type is checked first (see read_gguf_int).
+        const int64_t tokens = gguf_find_key(g, "tokenizer.ggml.tokens");
+        if (tokens >= 0 && gguf_get_kv_type(g, tokens) == GGUF_TYPE_ARRAY) v[10] = static_cast<jlong>(gguf_get_arr_n(g, tokens));
+        env->SetLongArrayRegion(jlongs, 0, 11, v);
 
         if (!arch.empty()) env->SetObjectArrayElement(jstrings, 0, string_to_bytes(env, arch));
         env->SetObjectArrayElement(jstrings, 1, read_gguf_str(env, g, "general.name"));

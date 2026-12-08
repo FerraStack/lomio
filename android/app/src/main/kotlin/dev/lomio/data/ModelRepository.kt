@@ -15,10 +15,12 @@ import dev.lomio.data.download.InsufficientStorageException
 import dev.lomio.data.hf.GgufNames
 import dev.lomio.data.hf.HfFile
 import dev.lomio.domain.GenerationSettings
+import dev.lomio.domain.ContextConfig
 import dev.lomio.domain.LoadSettings
 import dev.lomio.domain.ModelShape
 import dev.lomio.domain.SettingsJson
 import dev.lomio.llama.GgufHeader
+import dev.lomio.llama.FlashAttention
 import dev.lomio.llama.GgufMetadata
 import dev.lomio.llama.InvalidModelFileException
 import java.io.File
@@ -43,6 +45,26 @@ class ModelRepository(
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
   private val dao = db.models()
+
+  /** The last vocabulary size read from a header, keyed by path and modification time. */
+  @Volatile private var lastVocab: Pair<Pair<String, Long>, Int>? = null
+
+  /**
+   * [shapeOf] plus what only the file's header knows and only [config] needs: with flash attention
+   * off, the vocabulary size. An unreadable header leaves it unknown (the larger estimate).
+   */
+  suspend fun shapeFor(m: ModelEntity, config: ContextConfig): ModelShape {
+    val shape = shapeOf(m)
+    val path = m.filePath
+    if (config.flashAttention != FlashAttention.OFF || path == null) return shape
+    val vocab =
+      withContext(Dispatchers.IO) {
+        val key = path to File(path).lastModified()
+        lastVocab?.takeIf { it.first == key }?.second
+          ?: runCatching { gguf.read(path)?.nVocab }.getOrNull()?.also { lastVocab = key to it }
+      }
+    return shape.copy(nVocab = vocab)
+  }
 
   /**
    * In noBackupFilesDir: multi-GB models must never go into cloud backup or device-to-device
