@@ -4,11 +4,12 @@ package dev.lomio.domain
 object Onboarding {
   /**
    * Index of the option to preselect: the largest that [Fit.FITS]; else the smallest that is
-   * [Fit.TIGHT]; else the smallest overall. [sizes] and [fits] are parallel lists.
+   * [Fit.TIGHT]; else the smallest overall. [sizes], [fits] and [eligible] are parallel lists;
+   * only eligible options are picked, unless none is.
    */
-  fun recommend(sizes: List<Long>, fits: List<Fit?>): Int {
+  fun recommend(sizes: List<Long>, fits: List<Fit?>, eligible: List<Boolean> = List(sizes.size) { true }): Int {
     if (sizes.isEmpty()) return -1
-    val idx = sizes.indices
+    val idx = sizes.indices.filter { eligible[it] }.ifEmpty { sizes.indices.toList() }
     idx.filter { fits[it] == Fit.FITS }.maxByOrNull { sizes[it] }?.let { return it }
     idx.filter { fits[it] == Fit.TIGHT }.minByOrNull { sizes[it] }?.let { return it }
     return idx.minBy { sizes[it] }

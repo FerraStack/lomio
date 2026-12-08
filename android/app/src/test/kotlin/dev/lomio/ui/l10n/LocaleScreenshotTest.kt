@@ -210,14 +210,18 @@ class LocaleScreenshotTest {
 
   @Test @Config(qualifiers = "+uk") fun ukOnboardingPickDark() = shootPick("uk", dark = true)
 
-  // Overview: the same picker in a window tall enough for the whole list, all seven cards in one frame.
-  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickAll() = shootPickAll("ru", dark = false)
+  // Overview: the same picker in a window tall enough for the whole list, every card in one frame.
+  @Test @Config(qualifiers = "+en-rUS-h1500dp") fun enOnboardingPickAll() = shootPickAll("en", dark = false)
 
-  @Test @Config(qualifiers = "+ru-h1300dp") fun ruOnboardingPickAllDark() = shootPickAll("ru", dark = true)
+  @Test @Config(qualifiers = "+en-rUS-h1500dp") fun enOnboardingPickAllDark() = shootPickAll("en", dark = true)
 
-  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickAll() = shootPickAll("uk", dark = false)
+  @Test @Config(qualifiers = "+ru-h1500dp") fun ruOnboardingPickAll() = shootPickAll("ru", dark = false)
 
-  @Test @Config(qualifiers = "+uk-h1300dp") fun ukOnboardingPickAllDark() = shootPickAll("uk", dark = true)
+  @Test @Config(qualifiers = "+ru-h1500dp") fun ruOnboardingPickAllDark() = shootPickAll("ru", dark = true)
+
+  @Test @Config(qualifiers = "+uk-h1500dp") fun ukOnboardingPickAll() = shootPickAll("uk", dark = false)
+
+  @Test @Config(qualifiers = "+uk-h1500dp") fun ukOnboardingPickAllDark() = shootPickAll("uk", dark = true)
 
   @Test @Config(qualifiers = "+ru") fun ruOnboardingDownload() = shootDownload("ru", dark = false)
 
@@ -268,7 +272,7 @@ class LocaleScreenshotTest {
     }
   }
 
-  /** The whole picker in a window tall enough for it: all seven cards, the note and both buttons, none cut. */
+  /** The whole picker in a window tall enough for it: every card, the note and both buttons, none cut. */
   private fun shootPickAll(language: String, dark: Boolean) {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals(language, context.resources.configuration.locales[0].language)

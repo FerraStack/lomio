@@ -27,7 +27,7 @@ class OnboardingViewModel(private val c: AppContainer) : ViewModel() {
       )
     }
   private val step = MutableStateFlow(OnboardingStep.WELCOME)
-  private val selected = MutableStateFlow(Onboarding.recommend(options.map { it.model.totalBytes }, options.map { it.fit }))
+  private val selected = MutableStateFlow(options.recommendedIndex())
   private val modelId = MutableStateFlow<String?>(null)
 
   /** True once a download was started here: onboarding then stays up although a model exists. */
@@ -96,6 +96,10 @@ class OnboardingViewModel(private val c: AppContainer) : ViewModel() {
       onDone()
     }
 }
+
+/** The option first-run setup selects and tags "Recommended" (-1 for an empty list). */
+internal fun List<StarterOption>.recommendedIndex(): Int =
+  Onboarding.recommend(map { it.model.totalBytes }, map { it.fit }, map { it.model.preselect })
 
 internal fun ModelEntity.toStarterDownload(): StarterDownload =
   when (state) {
