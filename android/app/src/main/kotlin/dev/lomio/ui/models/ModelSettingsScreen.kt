@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.testTag
 import dev.lomio.R
 import androidx.annotation.StringRes
 import androidx.compose.ui.platform.LocalContext
+import dev.lomio.ui.settings.ContextCacheControls
 import dev.lomio.ui.settings.InheritedFrom
 import dev.lomio.ui.components.systemPromptText
 
@@ -97,6 +98,10 @@ data class ModelSettingsUiState(
   val gen: GenerationSettings = GenerationSettings(),
   val loadBase: LoadSettings = LoadSettings(nCtx = 4096, nThreads = 0, nBatch = 512, useMmap = true),
   val load: LoadSettings = LoadSettings(),
+  /** GPU acceleration is on: loads keep llama.cpp's own flash attention and cache type. */
+  val gpuOn: Boolean = false,
+  /** False when this model can't have a quantized context cache. */
+  val modelAllowsQuantizedKv: Boolean = true,
   val trainedContext: Int? = null,
   val contextFit: Fit? = null,
   val templateMode: TemplateMode = TemplateMode.GGUF,
@@ -291,6 +296,7 @@ private fun LoadControls(state: ModelSettingsUiState, onLoad: (LoadSettings) -> 
   ) {
     onLoad(own.copy(useMmap = it))
   }
+  ContextCacheControls(base, own, InheritedFrom.GLOBAL, state.gpuOn, state.modelAllowsQuantizedKv, onLoad)
 }
 
 @Composable

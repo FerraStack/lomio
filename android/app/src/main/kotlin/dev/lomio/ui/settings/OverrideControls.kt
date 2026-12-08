@@ -46,7 +46,7 @@ enum class InheritedFrom(@StringRes val from: Int, @StringRes val reset: Int) {
  * inherited rows say where the value comes from.
  */
 @Composable
-private fun OverrideHeader(
+internal fun OverrideHeader(
   label: String,
   valueText: String,
   overridden: Boolean,

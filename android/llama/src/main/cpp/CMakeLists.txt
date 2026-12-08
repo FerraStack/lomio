@@ -118,6 +118,7 @@ add_library(lomio_jni SHARED lomio_jni.cpp)
 target_include_directories(lomio_jni PRIVATE
         ${LLAMA_SRC}/include
         ${LLAMA_SRC}/common
+        ${LLAMA_SRC}/src
         ${LLAMA_SRC}/ggml/include)
 
 if(TARGET ggml-opencl)

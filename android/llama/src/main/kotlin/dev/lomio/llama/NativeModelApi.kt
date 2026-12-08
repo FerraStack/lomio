@@ -30,6 +30,8 @@ interface NativeModelApi {
         params.useMmap,
         params.chatTemplate?.takeIf { it.isNotBlank() }?.toByteArray(),
         params.mmprojPath?.toByteArray(),
+        params.flashAttention.ordinal,
+        params.kvCacheType.ordinal,
       )
 
     override fun modelInfo(handle: Long, longs: LongArray, strings: Array<ByteArray?>) =
