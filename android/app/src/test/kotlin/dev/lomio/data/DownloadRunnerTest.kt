@@ -5,6 +5,7 @@ import android.content.res.Resources
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.lomio.R
 import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.ModelState
 import dev.lomio.data.download.DownloadDeps
@@ -17,6 +18,7 @@ import dev.lomio.data.hf.HfFile
 import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.llama.GgufBuilder
 import dev.lomio.llama.GgufProblem
+import dev.lomio.ui.components.Format
 import dev.lomio.ui.models.RecordingScheduler
 import java.io.File
 import java.security.MessageDigest
@@ -32,6 +34,7 @@ import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -39,6 +42,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
 /**
  * One real download attempt (the runner, the downloader, the repository and an in-memory database)
@@ -168,6 +172,36 @@ class DownloadRunnerTest {
     assertFalse(File(m.mmprojPath!!).exists())
   }
 
+  @Test
+  fun aProjectorWithAWrongValueTypeIsRefusedAtDownloadNotAtLoad() = runTest {
+    // Sound as a GGUF, but a flag the projector loader reads as a bool is stored as a number.
+    val weights = serve("w.gguf", GgufBuilder.file())
+    val proj = serve("mmproj-F16.gguf", GgufBuilder.withU32("clip.has_vision_encoder"))
+    val (outcome, m) = runDownload(deps(), weights, proj)
+    assertEquals(DownloadOutcome.FAILED, outcome)
+    assertEquals(ModelState.ERROR, m.state)
+    assertEquals(GgufProblem.WRONG_VALUE_TYPE.message, m.errorMessage)
+    assertFalse(File(m.mmprojPath!!).exists())
+    assertTrue("the sound weights are kept for the retry", File(m.filePath!!).exists())
+    assertEquals("not retried", 2, fileRequests().size)
+  }
+
+  @Test
+  fun theProjectorRulesAreNotAppliedToTheWeights() = runTest {
+    val weights = serve("w.gguf", GgufBuilder.withU32("clip.has_vision_encoder"))
+    val proj = serve("mmproj-F16.gguf", GgufBuilder.file())
+    val (outcome, m) = runDownload(deps(), weights, proj)
+    assertEquals(DownloadOutcome.DONE, outcome)
+    assertEquals(ModelState.READY, m.state)
+  }
+
+  @Test @Config(qualifiers = "uk")
+  fun aRefusedHeaderIsExplainedInTheAppsLanguage() = runTest {
+    val (_, m) = runDownload(deps(), serve("bad.gguf", GgufBuilder.file().copyOf(12)))
+    assertEquals(ctx.getString(R.string.gguf_too_small), m.errorMessage)
+    assertNotEquals(GgufProblem.TOO_SMALL.message, m.errorMessage)
+  }
+
   // --- sizes: the overrun guard needs the true one ---
 
   @Test
@@ -221,6 +255,9 @@ class DownloadRunnerTest {
     assertEquals(ModelState.ERROR, m.state)
     assertEquals(1, fileRequests().size)
     assertEquals(emptyList<String>(), leftovers())
+    // Said in sizes a person reads, not in byte counts.
+    assertEquals(ctx.getString(R.string.dl_size_over, Format.bytes(listed.sizeBytes)), m.errorMessage)
+    assertFalse(m.errorMessage!!, m.errorMessage!!.contains("bytes"))
   }
 
   @Test

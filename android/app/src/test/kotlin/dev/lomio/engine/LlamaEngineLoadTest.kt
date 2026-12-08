@@ -100,14 +100,14 @@ class LlamaEngineLoadTest {
     return m
   }
 
-  private fun TestScope.manager(): ModelManager {
+  private fun TestScope.manager(messages: EngineText = EngineText()): ModelManager {
     val settings =
       dev.lomio.data.settings.SettingsRepository(
         PreferenceDataStoreFactory.create(scope = backgroundScope) { File(tmp.root, "s.preferences_pb") }
       )
     val models = ModelRepository(ctx, db, DownloadScheduler(ctx), GgufReader { null })
     val prefs = ctx.getSharedPreferences("guard-load-test", 0).also { it.edit().clear().commit() }
-    return ModelManager(engine, models, settings, CrashGuard(prefs), FakeMemory(available = 64L shl 30, total = 64L shl 30))
+    return ModelManager(engine, models, settings, CrashGuard(prefs), FakeMemory(available = 64L shl 30, total = 64L shl 30), messages)
   }
 
   private suspend fun assertRefused(problem: GgufProblem, path: File, params: LoadParams = LoadParams()) {
@@ -144,6 +144,16 @@ class LlamaEngineLoadTest {
     // And the engine still works: the valid model loads again.
     assertTrue(mm.load("good") is LoadOutcome.Loaded)
     assertEquals(setOf(2L), native.live)
+  }
+
+  @Test
+  fun aRefusedHeaderReachesTheUserThroughTheAppsOwnWords() = runTest {
+    val mm = manager(EngineText(invalidModel = { "translated ${it.name}" }))
+    register("bad", write("bad.gguf", GgufBuilder.file().copyOf(10)))
+    val outcome = mm.load("bad")
+    assertEquals("translated TOO_SMALL", (outcome as LoadOutcome.Failed).message)
+    // The chat screen's banner reads the engine state, so the problem travels with it.
+    assertEquals(GgufProblem.TOO_SMALL, (engine.state.value as EngineState.Failed).problem)
   }
 
   // --- every file llama.cpp will open is checked ---

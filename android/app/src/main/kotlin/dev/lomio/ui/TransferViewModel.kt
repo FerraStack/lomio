@@ -1,17 +1,21 @@
 package dev.lomio.ui
 
 import android.content.ContentResolver
+import android.content.res.Resources
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.lomio.AppContainer
 import dev.lomio.data.transfer.ArchiveException
 import dev.lomio.data.transfer.ArchiveRowTooLargeException
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.lomio.R
@@ -35,31 +39,66 @@ data class ExportRequest(val ids: List<String>?, val format: ExportFormat, val t
 }
 
 /** Writes exports to, and reads imports from, files the user picked (SAF). */
-class TransferViewModel(private val c: AppContainer) : ViewModel() {
+class TransferViewModel(private val archive: ChatArchive, private val resources: () -> Resources) : ViewModel() {
   /** The export waiting for the file picker; kept here so it survives a rotation. */
   var pending: ExportRequest? = null
 
   private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+  /** Short results, shown as a toast. */
   val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+  private val _exportError = MutableStateFlow<String?>(null)
+
+  /**
+   * Why the last export was refused or failed, shown in a dialog until dismissed: it names a chat and
+   * says what to do instead, which a toast cuts off after two lines.
+   */
+  val exportError: StateFlow<String?> = _exportError.asStateFlow()
+
+  fun dismissExportError() {
+    _exportError.value = null
+  }
 
   fun export(resolver: ContentResolver, uri: Uri, request: ExportRequest) =
     viewModelScope.launch {
       val result = runCatching {
         val text =
-          when (request.format) {
-            ExportFormat.JSON -> c.archive.exportJson(request.ids)
-            ExportFormat.MARKDOWN -> c.archive.exportMarkdown(request.ids)
+          try {
+            when (request.format) {
+              ExportFormat.JSON -> archive.exportJson(request.ids)
+              ExportFormat.MARKDOWN -> archive.exportMarkdown(request.ids)
+            }
+          } catch (e: Exception) {
+            // The picker has already created the file, and nothing will be written into it.
+            discardIfEmpty(resolver, uri)
+            throw e
           }
         withContext(Dispatchers.IO) {
           resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } ?: error("can't open the file")
         }
       }
-      val done = c.text.getString(if (request.ids?.size == 1) R.string.transfer_chat_exported else R.string.transfer_chats_exported)
-      _messages.emit(
-        result.fold({ done }) {
-          if (it is ArchiveException) archiveMessage(it) else c.text.getString(R.string.transfer_export_failed, it.message.orEmpty())
+      result
+        .onSuccess {
+          val done = if (request.ids?.size == 1) R.string.transfer_chat_exported else R.string.transfer_chats_exported
+          _messages.emit(resources().getString(done))
         }
-      )
+        .onFailure {
+          _exportError.value =
+            if (it is ArchiveException) archiveMessage(it) else resources().getString(R.string.transfer_export_failed, it.message.orEmpty())
+        }
+    }
+
+  /**
+   * Best-effort removal of the document at [uri] if it holds no bytes. The picker can also hand back
+   * an existing file the user chose to replace; that one has content (an earlier backup, say) and stays.
+   */
+  private suspend fun discardIfEmpty(resolver: ContentResolver, uri: Uri) =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val empty = resolver.openInputStream(uri)?.use { it.read() == -1 } == true
+        if (empty) DocumentsContract.deleteDocument(resolver, uri)
+      }
     }
 
   fun import(resolver: ContentResolver, uri: Uri) =
@@ -70,28 +109,39 @@ class TransferViewModel(private val c: AppContainer) : ViewModel() {
             withContext(Dispatchers.IO) {
               resolver.openInputStream(uri)?.use { ChatArchive.readLimited(it) } ?: error("can't open the file")
             }
-          val r = c.archive.importJson(text)
+          val r = archive.importJson(text)
           when {
-            r.imported == 0 && r.skipped > 0 -> c.text.getQuantityString(R.plurals.import_all_present, r.skipped, r.skipped)
-            r.skipped > 0 -> c.text.getQuantityString(R.plurals.import_result_skipped, r.imported, r.imported, r.skipped)
-            else -> c.text.getQuantityString(R.plurals.import_result, r.imported, r.imported)
+            r.imported == 0 && r.skipped > 0 -> resources().getQuantityString(R.plurals.import_all_present, r.skipped, r.skipped)
+            r.skipped > 0 -> resources().getQuantityString(R.plurals.import_result_skipped, r.imported, r.imported, r.skipped)
+            else -> resources().getQuantityString(R.plurals.import_result, r.imported, r.imported)
           }
         } catch (e: ArchiveException) {
           archiveMessage(e)
         } catch (e: Exception) {
-          c.text.getString(R.string.transfer_import_failed, e.message.orEmpty())
+          resources().getString(R.string.transfer_import_failed, e.message.orEmpty())
         }
       _messages.emit(message)
     }
 
+  /** A title of any length, cut to what a dialog reads well; never in the middle of a surrogate pair. */
+  private fun shortTitle(title: String): String {
+    if (title.length <= MAX_TITLE_CHARS) return title
+    val cut = if (Character.isHighSurrogate(title[MAX_TITLE_CHARS - 1])) MAX_TITLE_CHARS - 1 else MAX_TITLE_CHARS
+    return title.substring(0, cut).trimEnd() + "…"
+  }
+
   /** ChatArchive has no resources; its user-facing errors are mapped here. */
   private fun archiveMessage(e: ArchiveException): String =
-    if (e is ArchiveRowTooLargeException) c.text.getString(R.string.archive_export_message_too_long, e.chatTitle.take(30))
+    if (e is ArchiveRowTooLargeException) resources().getString(R.string.archive_export_message_too_long, shortTitle(e.chatTitle))
     else when (e.message) {
-      ChatArchive.EXPORT_TOO_LARGE -> c.text.getString(R.string.archive_export_too_large)
-      ChatArchive.NOT_LOMIO -> c.text.getString(R.string.archive_not_lomio)
-      ChatArchive.NEWER_VERSION -> c.text.getString(R.string.archive_newer)
-      ChatArchive.TOO_LARGE -> c.text.getString(R.string.archive_too_large)
+      ChatArchive.EXPORT_TOO_LARGE -> resources().getString(R.string.archive_export_too_large)
+      ChatArchive.NOT_LOMIO -> resources().getString(R.string.archive_not_lomio)
+      ChatArchive.NEWER_VERSION -> resources().getString(R.string.archive_newer)
+      ChatArchive.TOO_LARGE -> resources().getString(R.string.archive_too_large)
       else -> e.message.orEmpty()
     }
+
+  private companion object {
+    const val MAX_TITLE_CHARS = 120
+  }
 }

@@ -17,6 +17,7 @@ import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.ModelState
 import dev.lomio.data.hf.HfClient
 import dev.lomio.data.settings.SettingsRepository
+import dev.lomio.engine.localized
 import dev.lomio.llama.GgufHeader
 import dev.lomio.llama.InvalidModelFileException
 import java.io.File
@@ -103,7 +104,7 @@ class DownloadRunner(private val c: DownloadDeps) {
         if (shards.size > 1) shards.map { Piece(it.path, File(dest.parentFile, it.path.substringAfterLast('/')), it.size, it.sha256) }
         else listOf(Piece(path, dest, model.sizeBytes, model.sha256))
       val pieces =
-        weights + listOfNotNull(model.mmprojFile?.let { Piece(it, projectorDest!!, model.mmprojSize ?: 0, model.mmprojSha256) })
+        weights + listOfNotNull(model.mmprojFile?.let { Piece(it, projectorDest!!, model.mmprojSize ?: 0, model.mmprojSha256, isProjector = true) })
       // Every piece is announced with its real size, or nothing is started: no request, no .part file.
       pieces.firstOrNull { it.size <= 0 }?.let { throw UnusableSizeException(it.repoPath) }
       // Pin the download to a commit so a resume can never mix two versions of the file. Only now:
@@ -159,7 +160,8 @@ class DownloadRunner(private val c: DownloadDeps) {
       // whose header is corrupt, whose tensors are cut short or whose metadata would need too much
       // memory is refused now, with the reason, instead of being marked ready and failing at load.
       for (piece in pieces) {
-        val problem = GgufHeader.check(piece.dest) ?: continue
+        // The projector is held to the stricter rules it is loaded with (see PinnedFiles).
+        val problem = GgufHeader.inspect(piece.dest, piece.isProjector).problem ?: continue
         piece.dest.delete()
         throw InvalidModelFileException(problem)
       }
@@ -201,7 +203,13 @@ class DownloadRunner(private val c: DownloadDeps) {
   }
 
   /** One file of a model download: the weights or the vision projector. */
-  private class Piece(val repoPath: String, val dest: File, val size: Long, val sha256: String?)
+  private class Piece(
+    val repoPath: String,
+    val dest: File,
+    val size: Long,
+    val sha256: String?,
+    val isProjector: Boolean = false,
+  )
 
   private fun Piece.complete() = dest.exists() && (size <= 0 || dest.length() == size)
 
@@ -233,6 +241,11 @@ class DownloadRunner(private val c: DownloadDeps) {
       e is InsufficientStorageException -> c.text.getString(R.string.err_no_space, Format.bytes(e.needed), Format.bytes(e.free))
       e is ChecksumMismatchException -> c.text.getString(R.string.dl_corrupt)
       e is UnusableSizeException -> c.text.getString(R.string.dl_size_unknown, e.path.substringAfterLast('/'))
+      // A server that sends too much is cut off at the first extra bytes, so how much it had is unknown.
+      e is SizeMismatchException && e.actual > e.expected -> c.text.getString(R.string.dl_size_over, Format.bytes(e.expected))
+      // The shortfall, not the size received: two close sizes would round to the same text.
+      e is SizeMismatchException -> c.text.getString(R.string.dl_size_short, Format.bytes(e.expected - e.actual), Format.bytes(e.expected))
+      e is InvalidModelFileException -> e.problem.localized(c.text)
       else -> e.message ?: e.javaClass.simpleName
     }
 

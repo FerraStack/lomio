@@ -23,6 +23,7 @@ import dev.lomio.domain.ChatReducer
 import dev.lomio.domain.ContextUsage
 import dev.lomio.domain.ExitNotice
 import dev.lomio.engine.LoadOutcome
+import dev.lomio.engine.localized
 import dev.lomio.llama.EngineState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -143,8 +144,9 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
             loadErr
               ?: (bits.engine as? EngineState.Failed)?.takeIf { it != dismissed }?.let { f ->
                 val name = bits.models.firstOrNull { it.filePath == f.path }?.displayName
-                if (name != null) c.text.getString(R.string.err_couldnt_load_named, name, f.message)
-                else c.text.getString(R.string.err_couldnt_load, f.message)
+                val reason = f.problem?.localized(c.text) ?: f.message
+                if (name != null) c.text.getString(R.string.err_couldnt_load_named, name, reason)
+                else c.text.getString(R.string.err_couldnt_load, reason)
               },
           error = err ?: gen.error,
           genBase = SettingsResolver.chatBase(settings.generation, if (active != null) bits.modelGen else null),
