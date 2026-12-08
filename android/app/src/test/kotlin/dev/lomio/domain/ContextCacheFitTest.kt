@@ -52,9 +52,9 @@ class ContextCacheFitTest {
 
   @Test
   fun cellsArePaddedTo256() {
-    assertEquals(256, MemoryFit.cells(1))
-    assertEquals(1024, MemoryFit.cells(1000))
-    assertEquals(1024, MemoryFit.cells(1024))
+    assertEquals(256L, MemoryFit.cells(1))
+    assertEquals(1024L, MemoryFit.cells(1000))
+    assertEquals(1024L, MemoryFit.cells(1024))
     assertEquals(MemoryFit.kvCacheBytes(llama3b, 1024), MemoryFit.kvCacheBytes(llama3b, 1000))
   }
 
