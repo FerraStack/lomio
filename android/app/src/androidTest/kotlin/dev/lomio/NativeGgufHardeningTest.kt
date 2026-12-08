@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.lomio.data.db.ModelState
 import dev.lomio.llama.Gguf
+import dev.lomio.llama.GgufHeader
 import dev.lomio.llama.GgufProblem
 import dev.lomio.llama.InvalidModelFileException
 import java.io.ByteArrayOutputStream
@@ -178,7 +179,42 @@ class NativeGgufHardeningTest {
     val head = Out().raw("GGUF".toByteArray()).u32(3).u64(0).u64(1).str("tokenizer.ggml.token_type").u32(9).u32(0).u64(512L shl 20).b.toByteArray()
     val f = File(dir, "huge.gguf")
     RandomAccessFile(f, "rw").use { it.write(head); it.setLength(head.size + (512L shl 20)) }
-    assertEquals(GgufProblem.METADATA_TOO_LARGE, dev.lomio.llama.GgufHeader.check(f))
+    assertEquals(GgufProblem.METADATA_TOO_LARGE, GgufHeader.check(f))
+    assertNull(Gguf.read(f.absolutePath))
+  }
+
+  @Test
+  fun metadataNearTheBudgetWithEveryCopiedStringAtItsLimitIsReadAndTheProcessLives() {
+    // The most the check lets through: each string the JNI layer copies at its limit, and an array
+    // that ggml holds twice while reading (2 x 120 MiB of the 256 MiB budget).
+    val architecture = "a".repeat(GgufHeader.MAX_ARCHITECTURE_BYTES.toInt())
+    val name = "n".repeat(GgufHeader.MAX_NAME_BYTES.toInt())
+    val template = "t".repeat(GgufHeader.MAX_CHAT_TEMPLATE_BYTES.toInt())
+    val array = 120L shl 20
+    val head =
+      Out()
+        .raw("GGUF".toByteArray()).u32(3).u64(0).u64(5)
+        .raw(kvStr("general.architecture", architecture))
+        .raw(kvStr("general.name", name))
+        .raw(kvStr("general.size_label", name))
+        .raw(kvStr("tokenizer.chat_template", template))
+        .str("tokenizer.ggml.token_type").u32(9).u32(0).u64(array)
+        .b.toByteArray()
+    val f = File(dir, "near-budget.gguf")
+    // The array's zeros, then padding up to the (empty) data section.
+    RandomAccessFile(f, "rw").use { it.write(head); it.setLength((head.size + array + 31) / 32 * 32) }
+    assertNull(GgufHeader.check(f))
+    val m = Gguf.read(f.absolutePath)!!
+    assertEquals(architecture, m.architecture)
+    assertEquals(name, m.name)
+    assertEquals(name, m.sizeLabel)
+    assertEquals(template, m.chatTemplate)
+  }
+
+  @Test
+  fun anArchitectureOverItsLimitNeverReachesTheNativeReader() {
+    val f = gguf(kvStr("general.architecture", "a".repeat(GgufHeader.MAX_ARCHITECTURE_BYTES.toInt() + 1)))
+    assertEquals(GgufProblem.METADATA_TOO_LARGE, GgufHeader.check(f))
     assertNull(Gguf.read(f.absolutePath))
   }
 

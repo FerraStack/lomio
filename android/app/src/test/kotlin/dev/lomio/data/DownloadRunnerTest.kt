@@ -188,6 +188,31 @@ class DownloadRunnerTest {
   }
 
   @Test
+  fun anUnpinnedRowWithoutASizeNeverTouchesTheNetwork() = runTest {
+    val body = GgufBuilder.file()
+    val d = deps()
+    for (revision in listOf(null, "main")) {
+      val file = serve("nosize.gguf", body, listedSize = 0).copy(revision = revision, sha256 = null)
+      val (outcome, m) = runDownload(d, file)
+      assertEquals("revision $revision", DownloadOutcome.FAILED, outcome)
+      assertEquals(ModelState.ERROR, m.state)
+      assertTrue(m.errorMessage!!.contains("nosize.gguf"))
+      assertEquals("not even the commit was looked up", emptyList<String>(), paths.toList())
+      models.delete(m.id)
+    }
+  }
+
+  @Test
+  fun anUnpinnedRowWithASizeIsPinnedAndDownloaded() = runTest {
+    served["/api/models/o/r/revision/main"] = """{"sha":"$rev"}""".toByteArray()
+    val file = serve("good.gguf", GgufBuilder.file()).copy(revision = null)
+    val (outcome, m) = runDownload(deps(), file)
+    assertEquals(DownloadOutcome.DONE, outcome)
+    assertEquals(rev, m.hfRevision)
+    assertEquals("/api/models/o/r/revision/main", paths.first())
+  }
+
+  @Test
   fun aSizeThatTheServerOverrunsIsRefusedOnceWithNoRetryAndNoPartFiles() = runTest {
     val body = GgufBuilder.file() + ByteArray(4096) // the server sends more than the listing announced
     val listed = serve("big.gguf", body, listedSize = GgufBuilder.file().size.toLong())

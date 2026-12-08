@@ -187,7 +187,71 @@ class LlamaEngineLoadTest {
     assertEquals(emptyList<String>(), native.opened)
   }
 
+  @Test
+  fun aProjectorOrSplitPartWithAWrongValueTypeIsRefusedBeforeNativeCode() = runTest {
+    val good = write("good.gguf", GgufBuilder.file())
+    val proj = write("proj.gguf", GgufBuilder.withU32("clip.has_vision_encoder"))
+    assertRefused(GgufProblem.WRONG_VALUE_TYPE, good, LoadParams(mmprojPath = proj.absolutePath))
+    val first = write(GgufBuilder.partName("m", 1, 2), GgufBuilder.file(2, 0))
+    write(GgufBuilder.partName("m", 2, 2), GgufBuilder.withU32("split.no"))
+    assertRefused(GgufProblem.WRONG_VALUE_TYPE, first)
+    assertEquals(emptyList<String>(), native.opened)
+    val state = engine.state.value
+    assertTrue("state was $state", state is EngineState.Failed && state.message == GgufProblem.WRONG_VALUE_TYPE.message)
+  }
+
+  // --- a projector the model was set up with must be there ---
+
+  @Test
+  fun aMissingRegisteredProjectorIsAnErrorNotATextOnlyLoad() = runTest {
+    val mm = manager()
+    val m = register("vision", write("v.gguf", GgufBuilder.file()))
+    db.models().upsert(m.copy(mmprojPath = File(tmp.root, "gone.gguf").absolutePath))
+    val outcome = mm.load("vision")
+    assertTrue("outcome was $outcome", outcome is LoadOutcome.Failed && outcome.message.contains("vision) file is missing"))
+    assertNull(mm.activeModelId.value)
+    assertEquals(emptyList<String>(), native.opened)
+  }
+
+  @Test
+  fun aProjectorThatVanishesAfterTheManagersCheckIsReportedAsMissing() = runTest {
+    val mm = manager()
+    val m = register("vision", write("v.gguf", GgufBuilder.file()))
+    val proj = write("proj.gguf", GgufBuilder.file())
+    db.models().upsert(m.copy(mmprojPath = proj.absolutePath))
+    native.beforeLoad = { check(proj.delete()) }
+    val outcome = mm.load("vision")
+    assertTrue("outcome was $outcome", outcome is LoadOutcome.Failed && outcome.message.contains("vision) file is missing"))
+    assertEquals(emptyList<String>(), native.opened)
+    assertEquals(emptySet<Long>(), native.live)
+  }
+
   // --- the files checked are the files used ---
+
+  @Test
+  fun aNativeFailureAfterAFileVanishedIsReportedAsAChangedFile() = runTest {
+    val model = write("m.gguf", GgufBuilder.file())
+    val proj = write("proj.gguf", GgufBuilder.file())
+    // Native code opens the projector by name, finds nothing and throws its own error.
+    native.afterLoad = {
+      check(proj.delete())
+      error("failed to load the vision projector")
+    }
+    assertRefused(GgufProblem.CHANGED, model, LoadParams(mmprojPath = proj.absolutePath))
+    assertTrue(engine.state.value is EngineState.Failed)
+  }
+
+  @Test
+  fun aNativeFailureWithUnchangedFilesKeepsItsOwnError() = runTest {
+    val model = write("m.gguf", GgufBuilder.file())
+    native.afterLoad = { error("out of memory") }
+    try {
+      engine.load(model.absolutePath, LoadParams())
+      fail("loaded")
+    } catch (e: IllegalStateException) {
+      assertEquals("out of memory", e.message)
+    }
+  }
 
   @Test
   fun aFileReplacedAfterTheCheckButBeforeNativeCodeOpensItIsRefused() = runTest {

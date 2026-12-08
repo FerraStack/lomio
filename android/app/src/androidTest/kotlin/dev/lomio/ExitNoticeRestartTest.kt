@@ -80,6 +80,7 @@ class ExitNoticeRestartTest {
     val c = ExitNoticeController(prefs, rolledBackSource(dyingPid))
     c.checkOnce()
     assertEquals(ExitNotice.NATIVE_CRASH, c.notice.value)
+    c.markShown() // what the chat screen does when it draws the banner
     probe.edit().putBoolean("shownInB", true).commit()
   }
 

@@ -77,7 +77,15 @@ class LlamaEngine(
           // opens them and again once it has: a download moving a new file into place in between
           // is refused, never loaded.
           pinned.requireUnchanged()
-          loaded = native.load(path, params)
+          loaded =
+            try {
+              native.load(path, params)
+            } catch (e: Throwable) {
+              // Native code opens the files by name again: if one went missing or was replaced since
+              // the check, say that instead of passing on llama.cpp's own error.
+              pinned.requireUnchanged()
+              throw e
+            }
           pinned.requireUnchanged()
           val info = readInfo(loaded)
           handle = loaded

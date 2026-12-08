@@ -82,7 +82,8 @@ object Http {
     return buf
   }
 
-  private val CHUNK_SIZE = Regex("[0-9a-fA-F]{1,8}")
+  /** Hex digits, leading zeros allowed in any number (RFC 9112 §7.1); at most eight that count. */
+  private val CHUNK_SIZE = Regex("0*[0-9a-fA-F]{1,8}")
 
   /**
    * A chunked body in full framing: `size[;ext] CRLF data CRLF` per chunk, then `0 CRLF`, optional

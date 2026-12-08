@@ -15,6 +15,7 @@ enum class GgufProblem(val message: String) {
   BAD_COUNT("The header declares an impossible number of entries."),
   BAD_LENGTH("The header declares an impossible length."),
   BAD_TYPE("The header uses an unknown value type."),
+  WRONG_VALUE_TYPE("A setting in the model's header has the wrong value type."),
   BAD_ALIGNMENT("The header declares an invalid alignment."),
   BAD_TENSOR("A tensor entry is invalid."),
   METADATA_TOO_LARGE("The model's metadata is too large to read safely on this device."),
@@ -62,6 +63,24 @@ object GgufHeader {
   /** One std::string in a vector: the object, a heap block for long ones and allocator slack. */
   private const val STRING_OVERHEAD = 64L
 
+  /**
+   * Longest value of the strings the JNI layer copies out of the file. ggml's own copy is charged to
+   * [MAX_METADATA_BYTES] like any string, but these are copied again (a C++ string, a Java byte
+   * array, a Java string), so each is capped to keep those extra copies to a few MiB. Real
+   * architecture names are under 32 bytes and real chat templates under 100 KiB.
+   */
+  const val MAX_ARCHITECTURE_BYTES = 256L
+  const val MAX_NAME_BYTES = 64L shl 10
+  const val MAX_CHAT_TEMPLATE_BYTES = 1L shl 20
+
+  private val JNI_STRING_LIMITS =
+    mapOf(
+      "general.architecture" to MAX_ARCHITECTURE_BYTES,
+      "general.name" to MAX_NAME_BYTES,
+      "general.size_label" to MAX_NAME_BYTES,
+      "tokenizer.chat_template" to MAX_CHAT_TEMPLATE_BYTES,
+    )
+
   /** Array of arrays is not something ggml reads; a value of nesting this deep is hostile. */
   private const val MAX_ARRAY_NESTING = 1
 
@@ -83,6 +102,54 @@ object GgufHeader {
   private const val T_INT64 = 11
   private const val T_FLOAT64 = 12
 
+  /**
+   * The scalar keys of a vision projector that the pinned llama.cpp (tools/mtmd/clip.cpp) reads with
+   * a `gguf_get_val_*` call for one type without looking at the stored type first. ggml asserts on a
+   * mismatch, which ends the process, so a projector that stores one of them as anything else is
+   * refused here. Array keys are not listed: clip.cpp checks their types itself and reports an error.
+   */
+  private val PROJECTOR_KEY_TYPES: Map<String, Int> = buildMap {
+    fun typed(type: Int, vararg keys: String) {
+      for (key in keys) put(key, type)
+    }
+    typed(
+      T_BOOL,
+      "clip.has_vision_encoder", "clip.has_audio_encoder", "clip.has_gen_audio_encoder", "clip.use_gelu", "clip.use_silu",
+    )
+    typed(
+      T_STRING,
+      "general.name", "general.description", "clip.projector_type", "clip.vision.projector_type", "clip.audio.projector_type",
+      "clip.gen.audio.projector_type", "clip.gen.audio.model_variant", "clip.vision.mm_patch_merge_type",
+      "clip.vision.image_resize_algo",
+    )
+    typed(T_INT32, "clip.minicpmv_version", "clip.gen.audio.sampling.top_k", "clip.gen.audio.sampling.penalty_last_n")
+    typed(
+      T_FLOAT32,
+      "clip.vision.preproc_max_pixels_tolerance", "clip.vision.swiglu_clamp", "clip.gen.audio.sampling.temp",
+      "clip.gen.audio.sampling.penalty_repeat",
+    )
+    typed(
+      T_UINT32,
+      "clip.minicpmv_query_num", "clip.vision.image_size", "clip.vision.image_min_pixels", "clip.vision.image_max_pixels",
+      "clip.vision.preproc_min_tiles", "clip.vision.preproc_max_tiles", "clip.vision.preproc_image_size",
+      "clip.vision.preproc_tile_size", "clip.vision.patch_size", "clip.vision.projector.scale_factor",
+      "clip.vision.projector.query_side", "clip.vision.projector.window_side", "clip.vision.spatial_merge_size",
+      "clip.vision.max_slice_nums", "clip.vision.n_wa_pattern", "clip.vision.window_size", "clip.vision.sam.head_count",
+      "clip.vision.sam.block_count", "clip.vision.sam.embedding_length", "clip.vision.expert_used_count",
+      "clip.audio.num_mel_bins", "clip.audio.projector.stack_factor", "clip.audio.chunk_size", "clip.audio.conv_kernel_size",
+      "clip.audio.max_pos_emb", "clip.audio.projector.window_size", "clip.audio.projector.downsample_rate",
+      "clip.audio.projector.head_count", "clip.audio.rvq.num_quantizers", "clip.audio.window_size",
+      "clip.audio.local_block_count", "clip.audio.local_group_size", "clip.audio.subsampling_factor", "clip.audio.rope_dims",
+      "clip.audio.spk.block_count", "clip.audio.spk.head_count",
+    )
+    for (modality in listOf("vision", "audio", "gen.audio")) {
+      for (name in listOf("embedding_length", "feed_forward_length", "block_count", "projection_dim", "attention.head_count", "attention.head_count_kv", "attention.head_dim")) {
+        put("clip.$modality.$name", T_UINT32)
+      }
+      put("clip.$modality.attention.layer_norm_epsilon", T_FLOAT32)
+    }
+  }
+
   /** What the check learned: the first [problem] (null if the header is sound) and how many files the model is split into. */
   class Inspection(val problem: GgufProblem?, val splitCount: Int = 1)
 
@@ -92,20 +159,21 @@ object GgufHeader {
   /** [check] on a stream of [totalSize] bytes (the whole file's length; the stream may be positioned at 0 only). */
   fun check(input: InputStream, totalSize: Long): GgufProblem? = inspect(input, totalSize).problem
 
-  fun inspect(file: File): Inspection =
+  fun inspect(file: File, projector: Boolean = false): Inspection =
     try {
-      file.inputStream().buffered(64 * 1024).use { inspect(it, file.length()) }
+      file.inputStream().buffered(64 * 1024).use { inspect(it, file.length(), projector) }
     } catch (e: IOException) {
       Inspection(GgufProblem.UNREADABLE)
     }
 
   /**
    * [check] that also reports `split.count`, the number of files llama.cpp will open for this model
-   * (it derives their names from the first file's name and this key, not from the folder).
+   * (it derives their names from the first file's name and this key, not from the folder). With
+   * [projector] the file is also checked as one llama.cpp will open as a vision projector.
    */
-  fun inspect(input: InputStream, totalSize: Long): Inspection =
+  fun inspect(input: InputStream, totalSize: Long, projector: Boolean = false): Inspection =
     try {
-      Inspection(null, validate(Reader(input, totalSize)))
+      Inspection(null, validate(Reader(input, totalSize), projector))
     } catch (e: Invalid) {
       Inspection(e.problem)
     } catch (e: EOFException) {
@@ -199,7 +267,7 @@ object GgufHeader {
     }
 
   /** Walks the whole header; returns the model's `split.count` (1 when absent or invalid). */
-  private fun validate(r: Reader): Int {
+  private fun validate(r: Reader, projector: Boolean): Int {
     if (r.size < 24) fail(GgufProblem.TOO_SMALL)
     if (r.u32() != MAGIC) fail(GgufProblem.BAD_MAGIC)
     val version = r.u32()
@@ -223,17 +291,23 @@ object GgufHeader {
       val type = r.u32()
       if (type !in 0..T_FLOAT64.toLong()) fail(GgufProblem.BAD_TYPE)
       r.charge(KV_OVERHEAD + 2 * keyLen)
-      if (key.contentEquals(ALIGNMENT_KEY)) {
+      // ggml finds keys with strcmp, so for it a stored key ends at its first NUL byte.
+      val nul = key.indexOf(0)
+      val name = String(key, 0, if (nul < 0) key.size else nul, Charsets.UTF_8)
+      // llama.cpp reads the index of each further part of a split model with gguf_get_val_u16.
+      if (name == SPLIT_NO_KEY && type.toInt() != T_UINT16) fail(GgufProblem.WRONG_VALUE_TYPE)
+      if (projector) PROJECTOR_KEY_TYPES[name]?.let { if (type.toInt() != it) fail(GgufProblem.WRONG_VALUE_TYPE) }
+      if (name == ALIGNMENT_KEY) {
         // ggml refuses any other type for this key; say so here instead of at the native reader.
         if (type.toInt() != T_UINT32) fail(GgufProblem.BAD_ALIGNMENT)
         alignment = r.u32()
         if (alignment < 1 || alignment > MAX_ALIGNMENT || alignment and (alignment - 1) != 0L) {
           fail(GgufProblem.BAD_ALIGNMENT)
         }
-      } else if (type.toInt() == T_UINT16 && key.contentEquals(SPLIT_COUNT_KEY)) {
+      } else if (type.toInt() == T_UINT16 && name == SPLIT_COUNT_KEY) {
         splitCount = r.u16().toInt().coerceAtLeast(1)
       } else {
-        skipValue(r, type.toInt(), nesting = 0)
+        skipValue(r, type.toInt(), nesting = 0, maxString = JNI_STRING_LIMITS[name] ?: Long.MAX_VALUE)
       }
     }
 
@@ -292,11 +366,12 @@ object GgufHeader {
     }
   }
 
-  private fun skipValue(r: Reader, type: Int, nesting: Int) {
+  private fun skipValue(r: Reader, type: Int, nesting: Int, maxString: Long = Long.MAX_VALUE) {
     when (type) {
       T_STRING -> {
         val len = r.u64()
         if (len < 0 || len > r.remaining) fail(GgufProblem.BAD_LENGTH)
+        if (len > maxString) fail(GgufProblem.METADATA_TOO_LARGE)
         r.charge(2 * (len + STRING_OVERHEAD))
         r.skip(len)
       }
@@ -332,8 +407,9 @@ object GgufHeader {
 
   /** `general.alignment`; ggml accepts any power of two, real files use 32. A cap stops absurd values. */
   private const val MAX_ALIGNMENT = 1L shl 20
-  private val ALIGNMENT_KEY = "general.alignment".toByteArray(Charsets.US_ASCII)
-  private val SPLIT_COUNT_KEY = "split.count".toByteArray(Charsets.US_ASCII)
+  private const val ALIGNMENT_KEY = "general.alignment"
+  private const val SPLIT_COUNT_KEY = "split.count"
+  private const val SPLIT_NO_KEY = "split.no"
 
   // ggml_type ids 0..43 of the pinned llama.cpp (ggml/include/ggml.h, GGML_TYPE_COUNT = 44) and
   // their elements per block and bytes per block (ggml/src/ggml.c type_traits, ggml-common.h with

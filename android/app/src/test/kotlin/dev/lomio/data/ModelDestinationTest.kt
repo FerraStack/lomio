@@ -73,6 +73,51 @@ class ModelDestinationTest {
     assertEquals("parts of one model stay together, as llama.cpp needs", 1, q4Files.map { File(it).parent }.toSet().size)
   }
 
+  private fun nameBytes(f: File) = f.name.toByteArray().size
+
+  @Test
+  fun aDeepFolderStillGivesNamesTheFileSystemTakes() = runTest {
+    // Escaped, this folder is "sub_" + 125 + "%2F" + 125 = 257 bytes: over the 255 a name may have.
+    val deep = "x".repeat(125) + "/" + "y".repeat(125)
+    val twin = "x".repeat(125) + "/" + "y".repeat(124) + "z"
+    val cyrillic = "модель".repeat(40) // 480 bytes of two-byte letters
+    val emoji = "😀".repeat(100) // surrogate pairs, four bytes each
+    val files = listOf(deep, twin, cyrillic, emoji).map { repo.hfDestination("o/r", "$it/model.gguf") }
+    assertEquals("each folder keeps its own directory", 4, files.map { it.parent }.toSet().size)
+    for (f in files) {
+      assertTrue("${nameBytes(f.parentFile!!)} bytes", nameBytes(f.parentFile!!) <= 240)
+      assertEquals("whole characters only", f.parentFile!!.name, String(f.parentFile!!.name.toByteArray()))
+      assertTrue(f.parentFile!!.mkdirs())
+      f.writeText("x") // ENAMETOOLONG would throw here
+    }
+    assertEquals(files[0], repo.hfDestination("o/r", "$deep/model.gguf"))
+  }
+
+  @Test
+  fun aFolderNameAtTheLimitIsKeptAndOneByteOverIsShortened() = runTest {
+    val atLimit = "x".repeat(240 - "sub_".length)
+    assertEquals("sub_$atLimit", repo.hfDestination("o/r", "$atLimit/m.gguf").parentFile!!.name)
+    val over = repo.hfDestination("o/r", "${atLimit}x/m.gguf").parentFile!!.name
+    assertEquals(240, over.length)
+    assertTrue(over, over.contains("%~"))
+  }
+
+  @Test
+  fun theSiblingOfAShortenedFolderIsStillAValidName() = runTest {
+    val deep = "x".repeat(300)
+    val taken = repo.hfDestination("o/r", "$deep/m.gguf")
+    db.models().upsert(
+      ModelEntity(
+        id = "owner", source = ModelSource.LOCAL, displayName = "owner",
+        filePath = taken.absolutePath, sizeBytes = 1, state = ModelState.READY, createdAt = 1,
+      )
+    )
+    val fresh = File(repo.download(hf("$deep/m.gguf")).filePath!!)
+    assertNotEquals(taken, fresh)
+    assertTrue(nameBytes(fresh.parentFile!!) <= 255)
+    assertTrue(fresh.parentFile!!.mkdirs())
+  }
+
   @Test
   fun foldersThatLookAlikeAreNotMerged() = runTest {
     val a = repo.download(hf("a/b/x.gguf"))

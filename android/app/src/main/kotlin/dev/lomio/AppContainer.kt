@@ -106,6 +106,7 @@ class AppContainer(context: Context) : DownloadDeps {
       generationFailed = text.getString(R.string.message_failed),
       modelNotFound = text.getString(R.string.err_model_not_found),
       notDownloaded = { name -> text.getString(R.string.err_not_downloaded, name) },
+      projectorMissing = { name -> text.getString(R.string.err_projector_missing, name) },
       loadFailed = text.getString(R.string.err_load_failed),
       gpuCrashNotice = text.getString(R.string.gpu_crash_notice),
       gpuFallbackNotice = { reason -> text.getString(R.string.gpu_fallback_notice, reason) },

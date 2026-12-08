@@ -194,6 +194,7 @@
     <string name="err_generation_stopped">Генерацію зупинено</string>
     <string name="err_model_not_found">Модель не знайдено</string>
     <string name="err_not_downloaded">%1$s ще не завантажено</string>
+    <string name="err_projector_missing">%1$s: бракує файлу для роботи із зображеннями. Видаліть модель і завантажте її знову.</string>
     <string name="err_load_failed">Не вдалося завантажити модель</string>
     <string name="err_couldnt_load_named">Не вдалося завантажити %1$s: %2$s</string>
     <string name="err_couldnt_load">Не вдалося завантажити модель: %1$s</string>
@@ -377,6 +378,8 @@
     <string name="archive_not_lomio">Це не експорт чатів Lomio.</string>
     <string name="archive_newer">Цей експорт із новішої версії Lomio — спершу оновіть застосунок.</string>
     <string name="archive_too_large">Цей файл завеликий для експорту чатів Lomio.</string>
+    <string name="archive_export_too_large">Не експортовано: забагато для однієї копії. Експортуйте чати по одному.</string>
+    <string name="archive_export_message_too_long">Не експортовано: повідомлення в «%1$s» задовге для копії.</string>
     <string name="vision_badge">Зображення</string>
     <string name="vision_badge_a11y">Розуміє зображення</string>
     <string name="chat_attach_image">Прикріпити зображення</string>
@@ -400,7 +403,7 @@
     <string name="api_key_local_off">Вимкнено: будь-який застосунок на цьому телефоні може користуватися сервером без ключа</string>
     <string name="api_no_key_note">Ключ не потрібен: сервером може користуватися будь-який застосунок на цьому телефоні.</string>
     <string name="exit_notice_low_memory">Минулого разу Android закрив Lomio через брак пам’яті. Спробуйте меншу модель або коротший контекст.</string>
-    <string name="exit_notice_native_crash">Минулого разу Lomio аварійно завершився всередині рушія мовної моделі. Якщо це повториться, спробуйте меншу модель або коротший контекст.</string>
+    <string name="exit_notice_native_crash">Lomio закрився через внутрішній збій.</string>
     <string name="exit_notice_anr">Минулого разу Lomio перестав відповідати й був закритий. Якщо це повториться, спробуйте меншу модель або коротший контекст.</string>
     <string name="gpu_crash_notice">Застосунок закрився під час завантаження моделі на GPU, тому прискорення на GPU вимкнено.</string>
     <string name="gpu_fallback_notice">Прискорення на GPU не працює (%1$s). Модель запущено на CPU.</string>

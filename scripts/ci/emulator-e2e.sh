@@ -85,9 +85,28 @@ exit_phase() { # phase letter, test method, output file
   adb shell am instrument -w -r -e class "dev.lomio.ExitNoticeRestartTest#$2" -e exitRestartPhase "$1" \
     dev.lomio.test/androidx.test.runner.AndroidJUnitRunner | tee "$3"
 }
+# Phase B needs the system's record of phase A's death, which is written a moment after the process is
+# gone (and may first say "signaled" before the crash report arrives). Waits until the exit history
+# holds a native crash (reason=5) for the pid phase A logged, for at most EXIT_RECORD_TRIES seconds.
+wait_for_exit_record() {
+  local pid="" i
+  for ((i = 0; i < ${EXIT_RECORD_TRIES:-60}; i++)); do
+    pid=$(adb logcat -d -s lomio-exit-restart:I | sed -n 's/.*A: dying now (pid \([0-9][0-9]*\)).*/\1/p' | tail -1)
+    # In `dumpsys activity exit-info` a record's pid line is followed by its process/reason line.
+    if [ -n "$pid" ] && adb shell dumpsys activity exit-info dev.lomio | tr -d '\r' \
+      | grep -A1 -E " pid=$pid " | grep -E " reason=5 " >/dev/null; then
+      echo "exit of pid $pid recorded as a native crash after ${i}s"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "::error::no native crash record for phase A (pid '${pid}') after ${EXIT_RECORD_TRIES:-60}s"
+  adb shell dumpsys activity exit-info dev.lomio | head -60
+  return 1
+}
 set +e
 exit_phase A phaseA_baselineThenDieOfSigabrt "$OUT/exit-restart-A.txt" >/dev/null 2>&1
-sleep 8 # the system records the exit a moment after the process is gone
+wait_for_exit_record || status=1
 exit_phase B phaseB_theNewExitIsShownEvenThoughItsTimeIsBeforeEveryKnownOne "$OUT/exit-restart-B.txt"
 exit_phase C phaseC_theSameExitIsNotShownAgainAfterAnotherRestart "$OUT/exit-restart-C.txt"
 set -e

@@ -172,6 +172,20 @@ class HfClientHardeningTest {
   }
 
   @Test
+  fun searchStopsDecodingAtItsCapSoNothingAfterItIsBuilt() = runTest {
+    // Entries a full decode would choke on, right after the last one that is kept.
+    val kept = (1..HfLimits.MAX_MODELS).joinToString(",") { """{"id":"o/m$it"}""" }
+    reply("""[$kept,{"id":5},null,"not an entry"""")
+    val models = client().search("q")
+    assertEquals(HfLimits.MAX_MODELS, models.size)
+    assertEquals("o/m${HfLimits.MAX_MODELS}", models.last().id)
+    // The same junk one entry earlier is inside the cap, and the reply is refused.
+    val one = (1 until HfLimits.MAX_MODELS).joinToString(",") { """{"id":"o/m$it"}""" }
+    reply("""[$one,{"id":5}]""")
+    assertHfError { client().search("q") }
+  }
+
+  @Test
   fun listingDropsPathsThatEscapeTheRepoOrThePhone() = runTest {
     val paths =
       listOf(

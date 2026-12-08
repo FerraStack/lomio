@@ -195,6 +195,7 @@
     <string name="err_generation_stopped">Generation stopped</string>
     <string name="err_model_not_found">Model not found</string>
     <string name="err_not_downloaded">%1$s is not downloaded</string>
+    <string name="err_projector_missing">%1$s: its image (vision) file is missing. Delete the model and download it again.</string>
     <string name="err_load_failed">Failed to load model</string>
     <string name="err_couldnt_load_named">Couldn\'t load %1$s: %2$s</string>
     <string name="err_couldnt_load">Couldn\'t load the model: %1$s</string>
@@ -378,6 +379,8 @@
     <string name="archive_not_lomio">This isn\'t a Lomio chat export.</string>
     <string name="archive_newer">This export is from a newer Lomio; update the app first.</string>
     <string name="archive_too_large">This file is too large to be a Lomio chat export.</string>
+    <string name="archive_export_too_large">Not exported: too large for one backup. Export chats one at a time.</string>
+    <string name="archive_export_message_too_long">Not exported: a message in “%1$s” is too long for a backup.</string>
     <string name="vision_badge">Vision</string>
     <string name="vision_badge_a11y">Vision: reads images</string>
     <string name="chat_attach_image">Attach image</string>
@@ -401,7 +404,7 @@
     <string name="api_key_local_off">Off: any app on this phone can use the server without a key</string>
     <string name="api_no_key_note">No key needed: any app on this phone can use the server.</string>
     <string name="exit_notice_low_memory">Android closed Lomio last time because the device ran low on memory. Try a smaller model or a shorter context.</string>
-    <string name="exit_notice_native_crash">Lomio crashed last time inside the language model engine. If it happens again, try a smaller model or a shorter context.</string>
+    <string name="exit_notice_native_crash">Lomio closed because of an internal error.</string>
     <string name="exit_notice_anr">Lomio stopped responding last time and was closed. If it happens again, try a smaller model or a shorter context.</string>
     <string name="gpu_crash_notice">The app closed while loading a model on the GPU, so GPU acceleration was turned off.</string>
     <string name="gpu_fallback_notice">GPU acceleration isn\'t working (%1$s). Running on the CPU.</string>

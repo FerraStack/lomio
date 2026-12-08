@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class ExitNotice {
   /** The system killed the app because the device ran low on memory. */
   LOW_MEMORY,
-  /** A native crash, which in this app almost always means inside llama.cpp. */
+  /** A crash in native code. The system doesn't say which part of the app, so neither does the notice. */
   NATIVE_CRASH,
   /** The app stopped responding and the system closed it. */
   ANR,
@@ -55,8 +55,11 @@ object ExitReasons {
       else -> null
     }
 
-  /** What to show now and the exits to remember as handled so none is ever shown twice. */
-  data class Evaluation(val notice: ExitNotice?, val seen: List<String>)
+  /**
+   * What to show now and the exits to remember as handled so none is ever shown twice. [noticeId]
+   * is the exit [notice] is about, which counts as handled only once the notice has been on screen.
+   */
+  data class Evaluation(val notice: ExitNotice?, val seen: List<String>, val noticeId: String? = null)
 
   /** How many handled exits are remembered; the system itself keeps only a few dozen. */
   const val MAX_REMEMBERED = 64
@@ -77,17 +80,18 @@ object ExitReasons {
     val fresh = records.filter { it.id !in known }
     // The latest notable new exit wins; the others are marked handled and dropped. Ties and a
     // rolled-back clock keep the system's own order (newest first) as the tie-break.
-    val notice = fresh.withIndex().sortedWith(compareByDescending<IndexedValue<ExitRecord>> { it.value.timestampMs }.thenBy { it.index })
-      .firstNotNullOfOrNull { noticeFor(it.value.reason) }
+    val winner = fresh.withIndex().sortedWith(compareByDescending<IndexedValue<ExitRecord>> { it.value.timestampMs }.thenBy { it.index })
+      .firstOrNull { noticeFor(it.value.reason) != null }?.value
     val remembered = (current + seen.filter { it !in current.toHashSet() }).distinct().take(MAX_REMEMBERED)
-    return Evaluation(notice, remembered)
+    return Evaluation(winner?.let { noticeFor(it.reason) }, remembered, winner?.id)
   }
 }
 
 /**
- * Looks at the exit history once per process (on the first foreground, when someone can read the
- * notice), remembers the newest exit it has seen and exposes the notice until it is dismissed.
- * Everything stays on the device: no network, no telemetry.
+ * Looks at the exit history once per process (on the first foreground), exposes the notice until it
+ * is dismissed and remembers the exits it has handled. The exit behind a notice is remembered only
+ * once [markShown] says the notice was drawn: a run that ends before that (still in onboarding, say)
+ * shows it next time. Everything stays on the device: no network, no telemetry.
  */
 class ExitNoticeController(
   private val prefs: SharedPreferences,
@@ -98,6 +102,9 @@ class ExitNoticeController(
 
   private var checked = false
 
+  /** What to store once the notice is on screen; null when nothing waits for that. */
+  private var seenOnceShown: List<String>? = null
+
   /** Reads the history the first time it is called in this process; later calls do nothing. */
   @Synchronized
   fun checkOnce() {
@@ -107,11 +114,21 @@ class ExitNoticeController(
     val records = runCatching { source.recent(MAX_RECORDS) }.getOrNull() ?: return
     val stored = prefs.getString(KEY_SEEN, null)?.split(',')?.filter { it.isNotEmpty() }
     val result = ExitReasons.evaluate(records, stored)
-    // Persisted before the notice is shown, so a notice appears at most once even if the app is
-    // killed again right away.
-    if (result.seen != stored) prefs.edit(commit = true) { putString(KEY_SEEN, result.seen.joinToString(",")) }
+    // Everything with nothing left to show is handled now; the noticed exit waits for markShown().
+    val handled = result.noticeId?.let { result.seen - it } ?: result.seen
+    if (handled != stored) store(handled)
+    seenOnceShown = result.seen.takeIf { result.noticeId != null }
     _notice.value = result.notice
   }
+
+  /** The notice is on screen: from now on its exit is handled, even if the app is killed right away. */
+  @Synchronized
+  fun markShown() {
+    seenOnceShown?.let(::store)
+    seenOnceShown = null
+  }
+
+  private fun store(seen: List<String>) = prefs.edit(commit = true) { putString(KEY_SEEN, seen.joinToString(",")) }
 
   fun dismiss() {
     _notice.value = null

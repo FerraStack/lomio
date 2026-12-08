@@ -209,6 +209,7 @@ class ChatActions(
   val onDismissCrash: () -> Unit = {},
   val onDismissGpuNotice: () -> Unit = {},
   val onDismissExitNotice: () -> Unit = {},
+  val onExitNoticeShown: () -> Unit = {},
   val onDismissLoadError: () -> Unit = {},
   val onErrorShown: () -> Unit = {},
   val onScrolledToMessage: () -> Unit = {},
@@ -400,7 +401,11 @@ fun ChatScreen(
         WarningBanner(it, actions.onDismissLoadError, actionLabel = stringResource(R.string.chat_choose_model), onAction = { showPicker = true })
       }
       state.gpuNotice?.let { WarningBanner(it, actions.onDismissGpuNotice) }
-      state.exitNotice?.let { WarningBanner(stringResource(it.messageRes()), actions.onDismissExitNotice, informational = true) }
+      state.exitNotice?.let {
+        // Only a notice that was drawn counts as seen; see ExitNoticeController.markShown.
+        LaunchedEffect(it) { actions.onExitNoticeShown() }
+        WarningBanner(stringResource(it.messageRes()), actions.onDismissExitNotice, informational = true)
+      }
       Box(Modifier.weight(1f).fillMaxWidth()) {
         when {
           state.messages.isEmpty() && state.modelStatus == ModelStatus.LOADING ->

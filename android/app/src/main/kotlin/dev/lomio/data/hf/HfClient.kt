@@ -221,6 +221,7 @@ class HfClient(
 ) {
   private val json = Json { ignoreUnknownKeys = true }
 
+  @OptIn(ExperimentalSerializationApi::class)
   suspend fun search(
     query: String,
     sort: HfSort = HfSort.TRENDING,
@@ -238,9 +239,20 @@ class HfClient(
         .addQueryParameter("direction", "-1")
         .addQueryParameter("limit", limit.toString())
         .build()
-    val items = decode<List<ApiModel>>(get(url), "search")
-    return items
-      .asSequence()
+    val text = get(url)
+    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a search reply that is nested too deeply")
+    // Decoded one entry at a time and stopped at the cap: what follows it is never built.
+    return try {
+      json
+        .decodeToSequence(text.byteInputStream(), ApiModel.serializer(), DecodeSequenceMode.ARRAY_WRAPPED)
+        .searchResults()
+    } catch (e: IllegalArgumentException) { // SerializationException is one
+      throw HfApiException("Hugging Face sent a search reply Lomio can't read")
+    }
+  }
+
+  private fun Sequence<ApiModel>.searchResults(): List<HfModel> =
+    this
       // An id that is not `owner/name` would be opened as a URL path later: dropped, not repaired.
       .filter { HfLimits.isRepoId(it.id) }
       .take(HfLimits.MAX_MODELS)
@@ -255,7 +267,6 @@ class HfClient(
         )
       }
       .toList()
-  }
 
   /** Commit sha that [revision] (a branch or tag) currently points to. */
   suspend fun commitSha(repo: String, revision: String = "main"): String {

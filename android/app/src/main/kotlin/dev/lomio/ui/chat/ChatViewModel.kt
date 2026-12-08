@@ -302,6 +302,11 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
 
   fun dismissExitNotice() = c.exitNotices.dismiss()
 
+  /** Off the main thread: the controller commits to disk. */
+  fun exitNoticeShown() {
+    c.scope.launch { c.exitNotices.markShown() }
+  }
+
   fun dismissLoadError() {
     loadError.value = null
     dismissedFailure.value = c.modelManager.engineState.value as? EngineState.Failed

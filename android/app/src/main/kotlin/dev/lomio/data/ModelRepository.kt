@@ -23,6 +23,7 @@ import dev.lomio.llama.GgufMetadata
 import dev.lomio.llama.InvalidModelFileException
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -69,7 +70,7 @@ class ModelRepository(
     val folder = path.substringBeforeLast('/', "")
     val name = path.substringAfterLast('/')
     if (folder.isEmpty()) return File(repoDir, name)
-    return File(File(repoDir, "sub_" + folder.replace("%", "%25").replace("/", "%2F")), name)
+    return File(File(repoDir, folderDirName(folder)), name)
   }
 
   /**
@@ -298,6 +299,33 @@ class ModelRepository(
   }
 
   companion object {
+    /** A file system takes 255 bytes per name; this leaves room for the `~N` of a sibling folder. */
+    private const val MAX_FOLDER_NAME_BYTES = 240
+
+    /**
+     * One directory name for a repository [folder] of any depth. Escaping makes it longer than the
+     * folder itself, so a name over the limit is cut and ends in a hash of the whole folder; `%~`
+     * never occurs in an escaped name, so a cut name can't equal an uncut one.
+     */
+    internal fun folderDirName(folder: String): String {
+      val escaped = "sub_" + folder.replace("%", "%25").replace("/", "%2F")
+      if (escaped.toByteArray().size <= MAX_FOLDER_NAME_BYTES) return escaped
+      val hash = MessageDigest.getInstance("SHA-256").digest(folder.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+      val suffix = "%~$hash"
+      val kept = StringBuilder()
+      var bytes = suffix.length
+      var i = 0
+      while (i < escaped.length) {
+        // Whole code points only: half a surrogate pair is not a name.
+        val next = String(Character.toChars(escaped.codePointAt(i)))
+        bytes += next.toByteArray().size
+        if (bytes > MAX_FOLDER_NAME_BYTES) break
+        kept.append(next)
+        i += next.length
+      }
+      return kept.toString() + suffix
+    }
+
     fun shapeOf(m: ModelEntity) =
       ModelShape(
         fileSizeBytes = m.sizeBytes,

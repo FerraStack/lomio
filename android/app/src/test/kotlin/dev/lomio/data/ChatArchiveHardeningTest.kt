@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.transfer.ArchiveException
+import dev.lomio.data.transfer.ArchiveRowTooLargeException
 import dev.lomio.data.transfer.ChatArchive
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -257,6 +258,82 @@ class ChatArchiveHardeningTest {
     } finally {
       other.close()
     }
+  }
+
+  // --- whatever is exported can be restored ---
+
+  private suspend fun seed(vararg contents: String, title: String = "t"): String {
+    val chats = ChatRepository(db)
+    val c = chats.create(null, title)
+    contents.forEach { chats.addMessage(c.id, MessageRole.USER, it) }
+    return c.id
+  }
+
+  private suspend fun withOtherDatabase(block: suspend (LomioDatabase) -> Unit) {
+    val other = LomioDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    try {
+      block(other)
+    } finally {
+      other.close()
+    }
+  }
+
+  @Test
+  fun anExportExactlyAtTheSizeLimitRestoresAndOneByteMoreIsRefusedBeforeWriting() = runTest {
+    // Two- and one-byte characters and characters JSON escapes: the limit is on the finished file.
+    val id = seed("ї".repeat(2_000), "line\n\"quoted\"\\".repeat(100))
+    val size = ChatArchive(db, clock = { 1 }).exportJson().toByteArray().size.toLong()
+
+    val atLimit = ChatArchive(db, clock = { 1 }, maxFileBytes = size).exportJson()
+    assertEquals(size, atLimit.toByteArray().size.toLong())
+    withOtherDatabase { other ->
+      val read = ChatArchive.readLimited(ByteArrayInputStream(atLimit.toByteArray()), max = size)
+      assertEquals(1, ChatArchive(other, maxFileBytes = size).importJson(read).imported)
+      assertEquals(db.messages().list(id).map { it.content }, other.messages().list(id).map { it.content })
+    }
+
+    try {
+      ChatArchive(db, clock = { 1 }, maxFileBytes = size - 1).exportJson()
+      fail("exported a file that the same limit would refuse")
+    } catch (e: ArchiveException) {
+      assertEquals(ChatArchive.EXPORT_TOO_LARGE, e.message)
+    }
+  }
+
+  @Test
+  fun sixtyFiveRowsOfOneMebibyteAreRefusedAtExportNotAtRestore() = runTest {
+    val row = "x".repeat(1 shl 20)
+    val id = seed()
+    val chats = ChatRepository(db)
+    repeat(65) { chats.addMessage(id, MessageRole.USER, row) }
+    try {
+      ChatArchive(db).exportJson()
+      fail("wrote a backup over the import limit")
+    } catch (e: ArchiveException) {
+      assertEquals(ChatArchive.EXPORT_TOO_LARGE, e.message)
+    }
+  }
+
+  @Test
+  fun aRowAtTheBudgetRoundTripsAndOneByteOverRefusesTheExportNamingTheChat() = runTest {
+    val chats = ChatRepository(db)
+    val id = seed("", title = "Long paste")
+    val stored = db.messages().list(id).single()
+    val fixed = bytesOf(stored.id, id, stored.parentId, "user", "", null, "COMPLETE", null, null)
+    db.messages().upsert(stored.copy(content = "x".repeat((ChatArchive.MAX_ROW_BYTES - fixed).toInt())))
+    val text = ChatArchive(db).exportJson()
+    withOtherDatabase { other -> assertEquals(1, ChatArchive(other).importJson(text).imported) }
+
+    db.messages().upsert(chats.message(stored.id)!!.let { it.copy(content = it.content + "x") })
+    try {
+      ChatArchive(db).exportJson()
+      fail("exported a message that no import accepts")
+    } catch (e: ArchiveRowTooLargeException) {
+      assertEquals("Long paste", e.chatTitle)
+    }
+    // Another chat on its own still exports.
+    val small = seed("hi", title = "Small")
+    assertTrue(ChatArchive(db).exportJson(listOf(small)).contains("Small"))
   }
 
   // --- fuzzing with fixed seeds ---

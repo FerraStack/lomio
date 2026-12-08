@@ -41,9 +41,20 @@ class HttpHardeningTest {
 
   @Test
   fun chunkSizesThatAreNotNumbersOrDontFitAreBadRequests() {
-    for (size in listOf("", "zz", "ffffffff", "100000000", "0x10", "1 2", "+", "-")) {
+    for (size in listOf("", "zz", "ffffffff", "100000000", "000100000000", "00000000ffffffff", "0x10", "00x1", "1 2", "+", "-")) {
       assertEquals("size <$size>", 400, statusOf(chunked("$size\r\nxx\r\n0\r\n\r\n")))
     }
+  }
+
+  @Test
+  fun chunkSizesWithLeadingZerosAreValidHoweverManyDigitsThatMakes() {
+    val zeros = "0".repeat(500)
+    for (size in listOf("000000005", "0000000000000005", "${zeros}5", "000000005;ext=1")) {
+      val req = parse(chunked("$size\r\nhello\r\n000000000\r\n\r\n"))!!
+      assertEquals("size <${size.take(20)}>", "hello", req.body.decodeToString())
+    }
+    // Zeros don't widen the bound on what the size may be.
+    assertEquals(413, statusOf(chunked("00000000007fffffff\r\n")))
   }
 
   @Test

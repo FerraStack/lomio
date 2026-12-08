@@ -32,6 +32,16 @@ object GgufBuilder {
     return header + ByteArray((32 - header.size % 32) % 32 + 32)
   }
 
+  /** A sound header with one u32 [key]: the wrong type for `split.no` and for a projector's flags. */
+  fun withU32(key: String, value: Long = 1): ByteArray {
+    val o = Out()
+    o.b.write("GGUF".toByteArray())
+    o.u32(3).u64(0).u64(1)
+    o.str(key).u32(4).u32(value)
+    val header = o.b.toByteArray()
+    return header + ByteArray((32 - header.size % 32) % 32 + 32)
+  }
+
   /** The name of part [n] (1-based) of [count] parts of [prefix], as llama.cpp spells it. */
   fun partName(prefix: String, n: Int, count: Int) = "%s-%05d-of-%05d.gguf".format(prefix, n, count)
 

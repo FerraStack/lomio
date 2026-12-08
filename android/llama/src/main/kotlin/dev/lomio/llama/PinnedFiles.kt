@@ -75,7 +75,7 @@ internal class PinnedFiles private constructor(private val pinned: List<Triple<F
           val inspected = openOne(part, opened)
           if (inspected.problem == null && inspected.splitCount != head.splitCount) throw InvalidModelFileException(GgufProblem.BAD_SPLIT)
         }
-        if (projector != null) openOne(projector, opened)
+        if (projector != null) openOne(projector, opened, isProjector = true)
         return PinnedFiles(opened)
       } catch (t: Throwable) {
         opened.forEach { runCatching { it.second.close() } }
@@ -83,7 +83,11 @@ internal class PinnedFiles private constructor(private val pinned: List<Triple<F
       }
     }
 
-    private fun openOne(file: File, into: MutableList<Triple<File, FileInputStream, FileIdentity>>): GgufHeader.Inspection {
+    private fun openOne(
+      file: File,
+      into: MutableList<Triple<File, FileInputStream, FileIdentity>>,
+      isProjector: Boolean = false,
+    ): GgufHeader.Inspection {
       val before =
         try {
           FileIdentity.of(file)
@@ -102,7 +106,7 @@ internal class PinnedFiles private constructor(private val pinned: List<Triple<F
       if (after != before) throw InvalidModelFileException(GgufProblem.CHANGED)
       val inspected =
         try {
-          GgufHeader.inspect(BufferedInputStream(stream, 64 * 1024), before.size)
+          GgufHeader.inspect(BufferedInputStream(stream, 64 * 1024), before.size, isProjector)
         } catch (e: IOException) {
           GgufHeader.Inspection(GgufProblem.UNREADABLE)
         }

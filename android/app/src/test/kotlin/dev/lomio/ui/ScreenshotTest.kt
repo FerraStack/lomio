@@ -1023,4 +1023,75 @@ class ScreenshotTest {
   @Test
   fun drawerDark() =
     shoot("drawer", dark = true) { DrawerContent(Destination.CHAT, "c1", "", history, DrawerActions()) }
+
+  // ---- Refused downloads, imports and listings: the reason is on screen in full ----
+
+  private fun string(id: Int, vararg args: Any) =
+    androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().getString(id, *args)
+
+  /** Every [texts] entry is on screen and whole, as is every other line; then the frame is written. */
+  private fun auditAndCapture(name: String, dark: Boolean, vararg texts: String) {
+    for (text in texts) compose.onNodeWithText(text, useUnmergedTree = true).assertWhollyVisible(text)
+    val frame = "${name}_${if (dark) "dark" else "light"}"
+    compose.assertFrameIsClean(frame)
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/$frame.png")
+  }
+
+  private fun themed(dark: Boolean, content: @Composable () -> Unit) =
+    compose.setContent {
+      CompositionLocalProvider(LocalInspectionMode provides true) {
+        LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) { content() }
+      }
+    }
+
+  private fun shootDownloadErrors(dark: Boolean) {
+    // The texts a refused download stores on its card, from the code that produces them.
+    val errors =
+      listOf(
+        string(dev.lomio.R.string.dl_size_unknown, "Qwen3-8B-Q4_K_M.gguf"),
+        dev.lomio.data.download.SizeMismatchException(5_030_000_000, 5_030_065_536).message!!,
+        dev.lomio.llama.GgufProblem.METADATA_TOO_LARGE.message,
+      )
+    val state =
+      ModelsUiState(
+        models =
+          errors.mapIndexed { i, error ->
+            ModelCardState(
+              id = "e$i", name = "Qwen3 8B", subtitle = "Qwen/Qwen3-8B-GGUF", quant = "Q4_K_M",
+              sizeBytes = 5_030_000_000, state = ModelState.ERROR, error = error,
+            )
+          }
+      )
+    themed(dark) { ModelsScreen(state, ModelsActions()) }
+    compose.waitForIdle()
+    auditAndCapture("models_download_errors", dark, *errors.toTypedArray())
+  }
+
+  @Test fun modelsDownloadErrorsLight() = shootDownloadErrors(dark = false)
+
+  @Test fun modelsDownloadErrorsDark() = shootDownloadErrors(dark = true)
+
+  private fun shootImportError(dark: Boolean) {
+    val message = string(dev.lomio.R.string.models_import_failed, dev.lomio.llama.GgufProblem.WRONG_VALUE_TYPE.message)
+    // The message is a snackbar, on screen for a few seconds only: the clock is held.
+    compose.mainClock.autoAdvance = false
+    themed(dark) { ModelsScreen(ModelsUiState(message = message), ModelsActions()) }
+    compose.mainClock.advanceTimeBy(600)
+    auditAndCapture("models_import_error", dark, message)
+  }
+
+  @Test fun modelsImportErrorLight() = shootImportError(dark = false)
+
+  @Test fun modelsImportErrorDark() = shootImportError(dark = true)
+
+  private fun shootListingError(dark: Boolean) {
+    val message = dev.lomio.data.hf.HfListingLimitException("unsloth/Qwen3-1.7B-GGUF").message!!
+    themed(dark) { HfSearchScreen(HfUiState(repo = "unsloth/Qwen3-1.7B-GGUF", repoError = message), HfActions()) }
+    compose.waitForIdle()
+    auditAndCapture("hf_listing_error", dark, message)
+  }
+
+  @Test fun hfListingErrorLight() = shootListingError(dark = false)
+
+  @Test fun hfListingErrorDark() = shootListingError(dark = true)
 }

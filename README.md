@@ -184,16 +184,19 @@ How the parts work:
   the background.
 - **Why the last run ended.** On Android 11+ the first foreground after a kill reads the system's
   own exit history (`ApplicationExitInfo`) and shows one dismissible notice for a low-memory kill,
-  a native crash (in llama.cpp) or an ANR. A swipe-away, force stop or normal exit says nothing.
+  a native crash or an ANR. A swipe-away, force stop or normal exit says nothing.
   Handled exits are remembered by identity (process, time and reason, never by comparing times), so
-  each is shown once and a device clock set back can't hide a new one. Nothing leaves the device.
+  a device clock set back can't hide a new one. The exit behind a notice counts as handled only once
+  the notice has been drawn: a run that ends in onboarding shows it next time. Nothing leaves the
+  device.
 - **Untrusted input.** GGUF files (every part of a split model and the projector are opened and
   checked in Kotlin as one set before llama.cpp opens them: counts and lengths bounded by the
   file's size, the metadata llama.cpp would allocate bounded to 256 MiB at its peak, every tensor
   entirely inside the file by ggml's own type sizes; the files llama.cpp then loads must still be
   those very files, or the load is refused and released), Hugging Face replies (decoded one entry
   at a time; a listing over 2,000 GGUF files is refused, never cut), chat exports (every database
-  row measured whole against the cursor window, id collisions), downloads (a size is required and
+  row measured whole against the cursor window, id collisions; the same limits apply when writing
+  one, so a backup Lomio writes is one it can restore), downloads (a size is required and
   never exceeded; the finished file must pass the GGUF check too) and local API requests (strict
   chunked framing) are parsed as hostile; a bad one is refused with a message. Lomio has no
   archive extraction.

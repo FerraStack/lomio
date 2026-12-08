@@ -14,6 +14,8 @@ data class EngineText(
   /** Takes the model's name. */
   val notDownloaded: (String) -> String = { "$it is not downloaded" },
   val loadFailed: String = "Failed to load model",
+  /** Takes the model's name. Its vision projector was downloaded with it and is gone now. */
+  val projectorMissing: (String) -> String = { "$it: its image (vision) file is missing. Delete the model and download it again." },
   /** The global system prompt while the user has never edited it (localized default). */
   val defaultSystemPrompt: String = AppSettings.DEFAULT_SYSTEM_PROMPT,
   val gpuCrashNotice: String = "The app closed while loading a model on the GPU, so GPU acceleration was turned off.",

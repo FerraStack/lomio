@@ -23,6 +23,17 @@ import org.junit.rules.TemporaryFolder
 class GgufHeaderTest {
   @get:Rule val tmp = TemporaryFolder()
 
+  private companion object {
+    // Value type ids of gguf.md.
+    const val T_UINT16 = 2
+    const val T_UINT32 = 4
+    const val T_INT32 = 5
+    const val T_FLOAT32 = 6
+    const val T_BOOL = 7
+    const val T_STRING = 8
+    const val T_UINT64 = 10
+  }
+
   // --- a tiny GGUF writer (little endian), just enough to build valid and broken headers ---
 
   private class Out {
@@ -308,6 +319,99 @@ class GgufHeaderTest {
     assertRejected(GgufProblem.BAD_ALIGNMENT, file(listOf(asString), emptyList()))
     val asArray = kvArray("general.alignment", 4, 1, ByteArray(4))
     assertRejected(GgufProblem.BAD_ALIGNMENT, file(listOf(asArray), emptyList()))
+  }
+
+  // --- keys llama.cpp reads with a typed accessor: another stored type would end the process ---
+
+  /** A key/value of scalar [type] (gguf.md's ids) with a well-formed value of that type. */
+  private fun kvOfType(key: String, type: Int): ByteArray {
+    val o = Out().str(key).u32(type.toLong())
+    return when (type) {
+      T_STRING -> o.str("x").bytes()
+      T_BOOL -> o.raw(byteArrayOf(1)).bytes()
+      T_UINT16 -> o.raw(byteArrayOf(1, 0)).bytes()
+      T_UINT64 -> o.u64(1).bytes()
+      else -> o.u32(1).bytes()
+    }
+  }
+
+  private fun inspect(bytes: ByteArray, projector: Boolean) =
+    GgufHeader.inspect(ByteArrayInputStream(bytes), bytes.size.toLong(), projector).problem
+
+  @Test
+  fun aSplitIndexStoredAsAnythingButU16IsRefused() {
+    assertNull(check(file(listOf(kvOfType("split.no", T_UINT16)), emptyList())))
+    for (type in listOf(T_UINT32, T_INT32, T_UINT64, T_BOOL, T_STRING, T_FLOAT32)) {
+      assertRejected(GgufProblem.WRONG_VALUE_TYPE, file(listOf(kvOfType("split.no", type)), emptyList()))
+    }
+    val asArray = kvArray("split.no", T_UINT16.toLong(), 1, byteArrayOf(0, 0))
+    assertRejected(GgufProblem.WRONG_VALUE_TYPE, file(listOf(asArray), emptyList()))
+    // ggml compares keys up to the first NUL, so this is `split.no` to it as well.
+    assertRejected(GgufProblem.WRONG_VALUE_TYPE, file(listOf(kvOfType("split.no\u0000tail", T_UINT32)), emptyList()))
+  }
+
+  @Test
+  fun aProjectorKeyStoredAsAnotherTypeIsRefusedForAProjector() {
+    val keys =
+      mapOf(
+        "clip.has_vision_encoder" to T_BOOL,
+        "clip.has_audio_encoder" to T_BOOL,
+        "clip.use_gelu" to T_BOOL,
+        "general.name" to T_STRING,
+        "general.description" to T_STRING,
+        "clip.projector_type" to T_STRING,
+        "clip.vision.projector_type" to T_STRING,
+        "clip.minicpmv_version" to T_INT32,
+        "clip.vision.image_size" to T_UINT32,
+        "clip.vision.patch_size" to T_UINT32,
+        "clip.vision.embedding_length" to T_UINT32,
+        "clip.vision.attention.head_count" to T_UINT32,
+        "clip.audio.block_count" to T_UINT32,
+        "clip.vision.projector.scale_factor" to T_UINT32,
+        "clip.vision.attention.layer_norm_epsilon" to T_FLOAT32,
+        "clip.vision.swiglu_clamp" to T_FLOAT32,
+      )
+    for ((key, right) in keys) {
+      assertNull(key, inspect(file(listOf(kvOfType(key, right)), emptyList()), projector = true))
+      for (wrong in listOf(T_UINT32, T_INT32, T_FLOAT32, T_BOOL, T_STRING, T_UINT64).filter { it != right }) {
+        val bytes = file(listOf(kvOfType(key, wrong)), emptyList())
+        assertEquals("$key as $wrong", GgufProblem.WRONG_VALUE_TYPE, inspect(bytes, projector = true))
+        // A language model's keys are read through checked accessors: the same file is not refused as one.
+        assertNull("$key as $wrong", inspect(bytes, projector = false))
+      }
+    }
+  }
+
+  // --- the strings the JNI layer copies out again are capped on their own ---
+
+  /** A header with one string [key] of [length] zero bytes, produced on demand. */
+  private fun bigStringFile(key: String, length: Long): Synthetic {
+    val head = Out().raw("GGUF".toByteArray()).u32(3).u64(0).u64(1).str(key).u32(T_STRING.toLong()).u64(length).bytes()
+    return Synthetic(head, length + 32)
+  }
+
+  private fun checkString(key: String, length: Long) = bigStringFile(key, length).let { GgufHeader.check(it, it.size) }
+
+  @Test
+  fun eachStringTheJniLayerCopiesPassesAtItsLimitAndIsRefusedOneByteOver() {
+    val limits =
+      mapOf(
+        "general.architecture" to GgufHeader.MAX_ARCHITECTURE_BYTES,
+        "general.name" to GgufHeader.MAX_NAME_BYTES,
+        "general.size_label" to GgufHeader.MAX_NAME_BYTES,
+        "tokenizer.chat_template" to GgufHeader.MAX_CHAT_TEMPLATE_BYTES,
+      )
+    for ((key, limit) in limits) {
+      assertNull(key, checkString(key, limit))
+      assertEquals(key, GgufProblem.METADATA_TOO_LARGE, checkString(key, limit + 1))
+    }
+  }
+
+  @Test
+  fun anArchitectureThatFitsTheBudgetTwiceButNotItsFurtherCopiesIsRefused() {
+    // 100 MiB: two copies are inside the 256 MiB budget, so only the field's own limit refuses it.
+    assertNull(checkString("general.license.text", 100L shl 20))
+    assertEquals(GgufProblem.METADATA_TOO_LARGE, checkString("general.architecture", 100L shl 20))
   }
 
   // --- the memory the native metadata reader would need, bounded before it runs ---

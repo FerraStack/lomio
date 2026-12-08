@@ -94,11 +94,6 @@ class DownloadRunner(private val c: DownloadDeps) {
     val token = c.settings.current().hfToken
 
     return try {
-      // Pin the download to a commit so a resume can never mix two versions of the file.
-      if (model.hfRevision.isNullOrBlank() || model.hfRevision == "main") {
-        model = model.copy(hfRevision = hf.commitSha(repo))
-        dao.upsert(model)
-      }
       // The weights (one file, or each part of a split model, each resumable on its own), then
       // the vision projector if the repo has one, all from the same commit. A piece whose file
       // is already complete (e.g. a retry after a later part failed) is skipped.
@@ -111,6 +106,12 @@ class DownloadRunner(private val c: DownloadDeps) {
         weights + listOfNotNull(model.mmprojFile?.let { Piece(it, projectorDest!!, model.mmprojSize ?: 0, model.mmprojSha256) })
       // Every piece is announced with its real size, or nothing is started: no request, no .part file.
       pieces.firstOrNull { it.size <= 0 }?.let { throw UnusableSizeException(it.repoPath) }
+      // Pin the download to a commit so a resume can never mix two versions of the file. Only now:
+      // a row refused above must not touch the network.
+      if (model.hfRevision.isNullOrBlank() || model.hfRevision == "main") {
+        model = model.copy(hfRevision = hf.commitSha(repo))
+        dao.upsert(model)
+      }
       val total = pieces.sumOf { it.size }
       val alreadyDone = pieces.sumOf { it.onDisk() }
       val remaining = (total - alreadyDone).coerceAtLeast(0)
