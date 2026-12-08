@@ -20,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -447,6 +448,25 @@ Prompt tokenize_prompt(Session * s, const common_chat_prompt & rendered, const s
     return out;
 }
 
+// The integer types read_gguf_int understands. Every other type (string, float, bool, array of
+// arrays) has no integer reading.
+bool gguf_is_integer(gguf_type t) {
+    switch (t) {
+        case GGUF_TYPE_UINT8: case GGUF_TYPE_INT8:
+        case GGUF_TYPE_UINT16: case GGUF_TYPE_INT16:
+        case GGUF_TYPE_UINT32: case GGUF_TYPE_INT32:
+        case GGUF_TYPE_UINT64: case GGUF_TYPE_INT64:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Reads an integer (or the maximum of an integer array) into `out`; leaves `out` alone, never
+// aborts, when the key is missing or holds anything else. ggml's gguf_get_* accessors GGML_ASSERT
+// on a type mismatch, and an assert is abort(): a hostile file must never reach one, so the type
+// is checked BEFORE any accessor that asserts on it is called (gguf_get_arr_data asserts the
+// element type is not a string; gguf_get_val_data asserts the value is not a string).
 void read_gguf_int(const gguf_context * g, const std::string & key, jlong & out) {
     const int64_t id = gguf_find_key(g, key.c_str());
     if (id < 0) return;
@@ -467,12 +487,15 @@ void read_gguf_int(const gguf_context * g, const std::string & key, jlong & out)
     if (type == GGUF_TYPE_ARRAY) {
         // e.g. per-layer head_count_kv: report the maximum
         const gguf_type at = gguf_get_arr_type(g, id);
+        if (!gguf_is_integer(at)) return; // strings, floats, bools: no integer reading
         const size_t n = gguf_get_arr_n(g, id);
+        if (n == 0) return;
         const void * data = gguf_get_arr_data(g, id);
+        if (data == nullptr) return;
         int64_t best = -1;
         for (size_t i = 0; i < n; ++i) best = std::max(best, scalar(at, data, i));
         out = best;
-    } else {
+    } else if (gguf_is_integer(type)) {
         out = scalar(type, gguf_get_val_data(g, id), 0);
     }
 }
@@ -887,9 +910,16 @@ JNI_FN(jboolean, nativeReadGguf)(JNIEnv * env, jobject, jbyteArray jpath, jlongA
         int64_t n_params = 0;
         for (int64_t i = 0; i < n_tensors; ++i) {
             const int64_t * ne = gguf_get_tensor_ne(g, i);
+            // A hostile header can make the product, or the sum, overflow int64 (undefined behaviour);
+            // saturate instead. The Kotlin header check rejects such files before they get here.
             int64_t n = 1;
-            for (int d = 0; d < GGML_MAX_DIMS; ++d) n *= ne[d];
-            n_params += n;
+            for (int d = 0; d < GGML_MAX_DIMS; ++d) {
+                const int64_t e = ne[d];
+                if (e <= 0) { n = 0; break; }
+                if (n > INT64_MAX / e) { n = INT64_MAX; break; }
+                n *= e;
+            }
+            n_params = (n > INT64_MAX - n_params) ? INT64_MAX : n_params + n;
         }
         v[8] = n_tensors;
         v[9] = n_params;

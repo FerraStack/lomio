@@ -8,7 +8,10 @@ import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.MessageEntity
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.MessageStatus
+import dev.lomio.domain.JsonDepth
 import dev.lomio.domain.MessageTree
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -63,14 +66,104 @@ data class ArchiveMessage(
 
 data class ImportResult(val imported: Int, val skipped: Int)
 
-class ArchiveException(message: String) : Exception(message)
+open class ArchiveException(message: String) : Exception(message)
+
+/** An export refused because a message (or the chat's own settings) in [chatTitle] is over what an import accepts. */
+class ArchiveRowTooLargeException(val chatTitle: String) :
+  ArchiveException("A message in \"$chatTitle\" is too long to back up.")
 
 /** Export and import of chats (RESEARCH.md §9.3 "Data"). */
-class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long = System::currentTimeMillis) {
+class ChatArchive(
+  private val db: LomioDatabase,
+  private val clock: () -> Long = System::currentTimeMillis,
+  /** Largest backup written or read; one number for both, so what is exported can be restored. */
+  private val maxFileBytes: Long = MAX_IMPORT_BYTES,
+) {
   companion object {
     /** User-facing errors; the UI shows them translated (see TransferViewModel). */
     const val NOT_LOMIO = "This isn't a Lomio chat export."
     const val NEWER_VERSION = "This export is from a newer Lomio; update the app first."
+    const val TOO_LARGE = "This file is too large to be a Lomio chat export."
+    const val EXPORT_TOO_LARGE = "These chats are too large for one backup file."
+
+    /** Largest export read into memory (64 MB is years of chat; the app's own exports are a few MB). */
+    const val MAX_IMPORT_BYTES = 64L * 1024 * 1024
+
+    /**
+     * Most bytes of text one database row may hold. Android reads a row through a 2 MiB cursor
+     * window, and a row that doesn't fit throws when read: the chat would never open again. The whole
+     * row counts (ids, parent, text, reasoning, stats), not one field, so an id of 2 MiB over a one-word
+     * message is as unreadable as a 2 MiB message. The limit sits under the window and above what
+     * Lomio itself writes: a prompt of any length a chat can usefully send (a 200,001-character one
+     * is 600 KB at most) is exported and imports again.
+     */
+    const val MAX_ROW_BYTES = 1_572_864
+
+    /** Longest id (the app's own are 36-character UUIDs). */
+    const val MAX_ID_CHARS = 256
+
+    /** What each column costs beside its text in a cursor window (type tag, offset, terminator). */
+    private const val COLUMN_OVERHEAD = 16
+
+    /** Bytes [s] takes in UTF-8, counted without encoding it (a lone surrogate counts as 3, the worst case). */
+    internal fun utf8Size(s: String?): Long {
+      if (s == null) return 0
+      var n = 0L
+      var i = 0
+      while (i < s.length) {
+        val c = s[i]
+        when {
+          c.code < 0x80 -> n += 1
+          c.code < 0x800 -> n += 2
+          Character.isHighSurrogate(c) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1]) -> {
+            n += 4
+            i++
+          }
+          else -> n += 3
+        }
+        i++
+      }
+      return n
+    }
+
+    /** Bytes the columns [texts] take in a cursor window. */
+    private fun rowBytes(vararg texts: String?): Long = texts.sumOf { utf8Size(it) + COLUMN_OVERHEAD }
+
+    /**
+     * Whether every row [c] would be stored as (ids and links included) can be read back. Import and
+     * export both ask this, so an export never holds a chat that an import would refuse.
+     */
+    private fun rowsFit(c: ArchiveConversation): Boolean {
+      if (rowBytes(c.id, c.title, c.systemPrompt, c.generationJson, c.leafId) > MAX_ROW_BYTES) return false
+      if (listOfNotNull(c.id, c.leafId).any { it.length > MAX_ID_CHARS }) return false
+      return c.messages.all { m ->
+        listOfNotNull(m.id, m.parentId).none { it.length > MAX_ID_CHARS } &&
+          rowBytes(m.id, c.id, m.parentId, m.role, m.content, m.reasoning, m.status, m.model, m.statsJson) <= MAX_ROW_BYTES
+      }
+    }
+
+    /** The text of [c], in bytes: a lower bound of what it adds to a backup file. */
+    private fun textBytes(c: ArchiveConversation): Long =
+      utf8Size(c.title) + utf8Size(c.systemPrompt) + utf8Size(c.generationJson) +
+        c.messages.sumOf { utf8Size(it.content) + utf8Size(it.reasoning) + utf8Size(it.statsJson) }
+
+    /**
+     * Reads an export from [input], refusing more than [max] bytes. The size is checked as the bytes
+     * arrive, so a file that lies about its length (or a stream with none) is cut off, not buffered.
+     */
+    fun readLimited(input: InputStream, max: Long = MAX_IMPORT_BYTES): String {
+      val out = ByteArrayOutputStream()
+      val buf = ByteArray(64 * 1024)
+      var total = 0L
+      while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        total += n
+        if (total > max) throw ArchiveException(TOO_LARGE)
+        out.write(buf, 0, n)
+      }
+      return out.toString(Charsets.UTF_8)
+    }
   }
 
   private val json = Json {
@@ -85,7 +178,14 @@ class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long =
     return if (ids == null) all else all.filter { it.id in ids }
   }
 
+  /**
+   * The chats [ids] (all if null) as a backup file. Refuses, before the caller writes anything, a
+   * backup [importJson] would refuse: [ArchiveRowTooLargeException] for a message over the row limit,
+   * [ArchiveException] with [EXPORT_TOO_LARGE] for a file over the size limit.
+   */
   suspend fun exportJson(ids: Collection<String>? = null): String {
+    // Counted while collecting, so a history far over the limit is refused without being encoded.
+    var text = 0L
     val convs = conversations(ids).map { c ->
       val msgs = db.messages().list(c.id)
       ArchiveConversation(
@@ -101,9 +201,16 @@ class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long =
           msgs.map {
             ArchiveMessage(it.id, it.parentId, it.role.wire, it.content, it.reasoning, it.status.name, it.modelId, it.statsJson, it.createdAt)
           },
-      )
+      ).also { chat ->
+        if (!rowsFit(chat)) throw ArchiveRowTooLargeException(chat.title)
+        text += textBytes(chat)
+        if (text > maxFileBytes) throw ArchiveException(EXPORT_TOO_LARGE)
+      }
     }
-    return json.encodeToString(ArchiveFile.serializer(), ArchiveFile(exportedAt = clock(), conversations = convs))
+    val file = json.encodeToString(ArchiveFile.serializer(), ArchiveFile(exportedAt = clock(), conversations = convs))
+    // Escapes, ids and layout come on top of the text: the finished file is what must fit.
+    if (utf8Size(file) > maxFileBytes) throw ArchiveException(EXPORT_TOO_LARGE)
+    return file
   }
 
   /** Readable Markdown of the shown branch of each chat. Not importable (use JSON for that). */
@@ -141,11 +248,18 @@ class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long =
    * file twice is harmless. Model links are dropped when that model isn't on this device.
    */
   suspend fun importJson(text: String): ImportResult {
+    // Deep nesting is refused before parsing: it can only be an attack or a different file.
+    if (text.length > maxFileBytes) throw ArchiveException(TOO_LARGE)
+    if (JsonDepth.exceeds(text)) throw ArchiveException(NOT_LOMIO)
     val file =
       runCatching { json.decodeFromString(ArchiveFile.serializer(), text) }
         .getOrElse { throw ArchiveException(NOT_LOMIO) }
     if (file.format != ArchiveFile.FORMAT) throw ArchiveException(NOT_LOMIO)
     if (file.version > 1) throw ArchiveException(NEWER_VERSION)
+    if (file.version < 1) throw ArchiveException(NOT_LOMIO)
+    // Every row that would be written is measured first, as it would be stored (ids and links
+    // included): one that couldn't be read back refuses the whole file before anything is written.
+    if (!file.conversations.all { rowsFit(it) }) throw ArchiveException(TOO_LARGE)
     var imported = 0
     var skipped = 0
     db.withTransaction {
@@ -169,6 +283,9 @@ class ChatArchive(private val db: LomioDatabase, private val clock: () -> Long =
           )
         )
         c.messages.forEach { m ->
+          // A message id is the primary key: one that already exists (in another chat, or earlier in
+          // this file) is skipped, so a crafted export can't move or overwrite someone else's message.
+          if (db.messages().get(m.id) != null) return@forEach
           db.messages().upsert(
             MessageEntity(
               id = m.id,

@@ -127,6 +127,9 @@ class ModelManager(
       if (model.state != ModelState.READY || path == null || ModelFiles.weights(model).any { !it.exists() }) {
         return LoadOutcome.Failed(messages.notDownloaded(model.displayName))
       }
+      // A registered projector must be there: loading without it would silently drop image input.
+      val mmproj = model.mmprojPath
+      if (mmproj != null && !File(mmproj).isFile) return LoadOutcome.Failed(messages.projectorMissing(model.displayName))
       val load = loadSettingsFor(modelId)
       val (fit, estimate, mem) = fit(model, load.toLoadParams().nCtx)
       if (fit != Fit.FITS && !force) {
@@ -137,7 +140,6 @@ class ModelManager(
       _pending.value = null
 
       // The vision projector loads (and runs its warm-up encode) inside the guarded load too.
-      val mmproj = model.mmprojPath?.takeIf { File(it).exists() }
       // GPU (experimental, opt-in): the OpenCL driver initialises inside the guarded load, so a
       // crash there turns GPU acceleration off on the next start (handleGpuCrash).
       val app = settings.current()
@@ -159,7 +161,9 @@ class ModelManager(
         // Includes UnsatisfiedLinkError if the native library is missing for this ABI.
         _activeModelId.value = null
         activeLoad = null
-        LoadOutcome.Failed(e.message ?: messages.loadFailed)
+        // The projector can also vanish between the check above and the engine opening it.
+        if (mmproj != null && !File(mmproj).isFile) LoadOutcome.Failed(messages.projectorMissing(model.displayName))
+        else LoadOutcome.Failed(e.message ?: messages.loadFailed)
       } finally {
         // Reached only if the process survived the load including its warm-up decode.
         crashGuard.endLoad()

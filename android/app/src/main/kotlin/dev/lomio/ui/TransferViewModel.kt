@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.lomio.AppContainer
 import dev.lomio.data.transfer.ArchiveException
+import dev.lomio.data.transfer.ArchiveRowTooLargeException
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -54,7 +55,11 @@ class TransferViewModel(private val c: AppContainer) : ViewModel() {
         }
       }
       val done = c.text.getString(if (request.ids?.size == 1) R.string.transfer_chat_exported else R.string.transfer_chats_exported)
-      _messages.emit(result.fold({ done }, { c.text.getString(R.string.transfer_export_failed, it.message.orEmpty()) }))
+      _messages.emit(
+        result.fold({ done }) {
+          if (it is ArchiveException) archiveMessage(it) else c.text.getString(R.string.transfer_export_failed, it.message.orEmpty())
+        }
+      )
     }
 
   fun import(resolver: ContentResolver, uri: Uri) =
@@ -63,7 +68,7 @@ class TransferViewModel(private val c: AppContainer) : ViewModel() {
         try {
           val text =
             withContext(Dispatchers.IO) {
-              resolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } ?: error("can't open the file")
+              resolver.openInputStream(uri)?.use { ChatArchive.readLimited(it) } ?: error("can't open the file")
             }
           val r = c.archive.importJson(text)
           when {
@@ -79,11 +84,14 @@ class TransferViewModel(private val c: AppContainer) : ViewModel() {
       _messages.emit(message)
     }
 
-  /** ChatArchive has no resources; its two user-facing errors are mapped here. */
+  /** ChatArchive has no resources; its user-facing errors are mapped here. */
   private fun archiveMessage(e: ArchiveException): String =
-    when (e.message) {
+    if (e is ArchiveRowTooLargeException) c.text.getString(R.string.archive_export_message_too_long, e.chatTitle.take(30))
+    else when (e.message) {
+      ChatArchive.EXPORT_TOO_LARGE -> c.text.getString(R.string.archive_export_too_large)
       ChatArchive.NOT_LOMIO -> c.text.getString(R.string.archive_not_lomio)
       ChatArchive.NEWER_VERSION -> c.text.getString(R.string.archive_newer)
+      ChatArchive.TOO_LARGE -> c.text.getString(R.string.archive_too_large)
       else -> e.message.orEmpty()
     }
 }

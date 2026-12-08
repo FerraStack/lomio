@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.QuestionAnswer
@@ -105,6 +106,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.lomio.data.db.MessageRole
 import dev.lomio.domain.ContextUsage
+import dev.lomio.domain.ExitNotice
 import dev.lomio.domain.UiMessage
 import dev.lomio.ui.ExportFormat
 import dev.lomio.ui.components.ExportFormatDialog
@@ -121,6 +123,7 @@ import dev.lomio.domain.GenerationSettings
 import dev.lomio.ui.components.Format
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
+import androidx.annotation.StringRes
 import dev.lomio.R
 import dev.lomio.ui.components.chatTitle
 import dev.lomio.ui.settings.InheritedFrom
@@ -161,6 +164,8 @@ data class ChatUiState(
   val crashedModelName: String? = null,
   /** GPU acceleration fell back to the CPU, or was turned off after a crash. */
   val gpuNotice: String? = null,
+  /** Why the app's previous run ended (killed for memory, native crash, ANR), until dismissed. */
+  val exitNotice: ExitNotice? = null,
   /** Why the last model load failed (shown as a banner until dismissed). */
   val loadError: String? = null,
   val error: String? = null,
@@ -203,6 +208,8 @@ class ChatActions(
   val onDelete: (conversationId: String) -> Unit = {},
   val onDismissCrash: () -> Unit = {},
   val onDismissGpuNotice: () -> Unit = {},
+  val onDismissExitNotice: () -> Unit = {},
+  val onExitNoticeShown: () -> Unit = {},
   val onDismissLoadError: () -> Unit = {},
   val onErrorShown: () -> Unit = {},
   val onScrolledToMessage: () -> Unit = {},
@@ -396,6 +403,11 @@ fun ChatScreen(
         WarningBanner(it, actions.onDismissLoadError, actionLabel = stringResource(R.string.chat_choose_model), onAction = { showPicker = true })
       }
       state.gpuNotice?.let { WarningBanner(it, actions.onDismissGpuNotice) }
+      state.exitNotice?.let {
+        // Only a notice that was drawn counts as seen; see ExitNoticeController.markShown.
+        LaunchedEffect(it) { actions.onExitNoticeShown() }
+        WarningBanner(stringResource(it.messageRes()), actions.onDismissExitNotice, informational = true)
+      }
       Box(Modifier.weight(1f).fillMaxWidth()) {
         when {
           state.messages.isEmpty() && state.modelStatus == ModelStatus.LOADING ->
@@ -873,21 +885,25 @@ private fun WarningBanner(
   onDismiss: () -> Unit,
   actionLabel: String? = null,
   onAction: () -> Unit = {},
+  /** A note about the past rather than a problem now: the neutral container, an info icon. */
+  informational: Boolean = false,
 ) {
-  Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+  val container = if (informational) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer
+  val content = if (informational) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer
+  Surface(color = container, modifier = Modifier.fillMaxWidth()) {
     Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
       Row(verticalAlignment = Alignment.Top) {
-        Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.onErrorContainer)
+        Icon(if (informational) Icons.Outlined.Info else Icons.Outlined.WarningAmber, null, tint = content)
         Spacer(Modifier.size(12.dp))
         Text(
           text,
           style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onErrorContainer,
+          color = content,
           modifier = Modifier.weight(1f),
         )
       }
       // Buttons use the banner's own content color: primary (teal) on red fails contrast.
-      val buttonColors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)
+      val buttonColors = ButtonDefaults.textButtonColors(contentColor = content)
       Row(Modifier.align(Alignment.End)) {
         if (actionLabel != null) TextButton(onClick = onAction, colors = buttonColors) { Text(actionLabel) }
         TextButton(onClick = onDismiss, colors = buttonColors) { Text(stringResource(R.string.action_dismiss)) }
@@ -895,6 +911,14 @@ private fun WarningBanner(
     }
   }
 }
+
+@StringRes
+internal fun ExitNotice.messageRes(): Int =
+  when (this) {
+    ExitNotice.LOW_MEMORY -> R.string.exit_notice_low_memory
+    ExitNotice.NATIVE_CRASH -> R.string.exit_notice_native_crash
+    ExitNotice.ANR -> R.string.exit_notice_anr
+  }
 
 /** Under the "no model" prompts, once something shared is waiting in the message field. */
 @Composable

@@ -50,6 +50,7 @@ import dev.lomio.ui.about.AboutScreen
 import dev.lomio.ui.bench.BenchmarkScreen
 import dev.lomio.ui.chat.ChatActions
 import dev.lomio.ui.chat.ChatScreen
+import dev.lomio.ui.chat.ChatUiState
 import dev.lomio.ui.chat.ChatViewModel
 import dev.lomio.ui.drawer.Destination
 import dev.lomio.ui.drawer.DrawerActions
@@ -122,6 +123,25 @@ internal fun hfRestorePlan(
     savedRepo != null -> HfRestore.Repo(savedRepo, savedQuery, savedSort)
     else -> HfRestore.Search(savedQuery, savedSort)
   }
+
+/** What the root draws: [LOADING] while the stored settings and model list are still being read. */
+internal enum class RootPhase { LOADING, ONBOARDING, APP }
+
+/** First run (onboarding): no models yet and not finished; it stays up while its own download runs. */
+internal fun rootPhase(onboardingDone: Boolean?, hasModels: Boolean?, onboardingStarted: Boolean): RootPhase =
+  when {
+    onboardingDone == null -> RootPhase.LOADING
+    onboardingDone -> RootPhase.APP
+    hasModels == null -> RootPhase.LOADING
+    !hasModels || onboardingStarted -> RootPhase.ONBOARDING
+    else -> RootPhase.APP
+  }
+
+/**
+ * The chat state to draw in [phase]. The exit notice is held back until the app is known to stay on
+ * its screens: drawing it marks it handled, and the chat drawn while loading may give way to onboarding.
+ */
+internal fun ChatUiState.drawnIn(phase: RootPhase): ChatUiState = if (phase == RootPhase.APP) this else copy(exitNotice = null)
 
 @Composable
 fun LomioRoot(
@@ -236,7 +256,8 @@ fun LomioRoot(
     }
   }
   LaunchedEffect(transferVm) {
-    transferVm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    // Long: a refused backup says what to do instead, which takes more than a glance to read.
+    transferVm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
   }
 
   val notificationPermission =
@@ -255,11 +276,10 @@ fun LomioRoot(
     notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
 
-  // First run: no models yet and onboarding not finished (it stays up while its own download runs).
   val allModels by container.models.observeModels().collectAsStateWithLifecycle(initialValue = null)
   val onboardingStarted by onboardingVm.started.collectAsStateWithLifecycle()
-  val s0 = settings
-  if (s0 != null && !s0.onboardingDone && allModels != null && (allModels!!.isEmpty() || onboardingStarted)) {
+  val phase = rootPhase(settings?.onboardingDone, allModels?.isNotEmpty(), onboardingStarted)
+  if (phase == RootPhase.ONBOARDING) {
     val state by onboardingVm.state.collectAsStateWithLifecycle()
     // Onboarding ends on the chat as it is: a share that opened the app before it (its draft is in
     // the chat view model) must still be there, once, so this never opens another chat.
@@ -344,7 +364,7 @@ fun LomioRoot(
     when (screen) {
       Screen.CHAT ->
         ChatScreen(
-          state = chatState,
+          state = chatState.drawnIn(phase),
           focusComposer = focusComposer,
           actions =
             ChatActions(
@@ -375,6 +395,8 @@ fun LomioRoot(
               onDelete = chatVm::delete,
               onDismissCrash = chatVm::dismissCrash,
               onDismissGpuNotice = chatVm::dismissGpuNotice,
+              onDismissExitNotice = chatVm::dismissExitNotice,
+              onExitNoticeShown = chatVm::exitNoticeShown,
               onDismissLoadError = chatVm::dismissLoadError,
               onErrorShown = chatVm::errorShown,
               onScrolledToMessage = chatVm::scrolledToMessage,

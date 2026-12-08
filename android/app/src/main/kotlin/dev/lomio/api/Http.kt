@@ -82,20 +82,51 @@ object Http {
     return buf
   }
 
+  /** Hex digits, leading zeros allowed in any number (RFC 9112 §7.1); at most eight that count. */
+  private val CHUNK_SIZE = Regex("0*[0-9a-fA-F]{1,8}")
+
+  /**
+   * A chunked body in full framing: `size[;ext] CRLF data CRLF` per chunk, then `0 CRLF`, optional
+   * trailer lines and a final empty line. Anything else (a missing terminator, bytes where the CRLF
+   * belongs, a stream that ends inside the framing) is a 400: a body whose framing is incomplete may
+   * be a prefix of something else, so it never reaches a handler.
+   */
   private fun readChunked(input: InputStream): ByteArray {
     val out = ByteArrayOutputStream()
-    while (true) {
-      val sizeLine = readLine(input, 1024) ?: throw ApiError(400, "Truncated chunked body")
-      val size = sizeLine.substringBefore(';').trim().toIntOrNull(16) ?: throw ApiError(400, "Bad chunk size")
-      if (size == 0) {
-        // Trailers, then an empty line.
-        while (!readLine(input, 8192).isNullOrEmpty()) Unit
-        return out.toByteArray()
+    try {
+      while (true) {
+        val sizeLine = readLine(input, 1024) ?: throw ApiError(400, "Truncated chunked body")
+        val digits = sizeLine.substringBefore(';').trim()
+        if (!CHUNK_SIZE.matches(digits)) throw ApiError(400, "Bad chunk size")
+        // Eight digits can still overflow an Int ("ffffffff"): also a bad size.
+        val size = digits.toIntOrNull(16) ?: throw ApiError(400, "Bad chunk size")
+        if (size == 0) {
+          // Trailers, then an empty line. Bounded like the headers: endless trailers would hold the connection.
+          var budget = MAX_HEADER_BYTES
+          while (true) {
+            val trailer = readLine(input, budget) ?: throw ApiError(400, "Truncated chunked body")
+            if (trailer.isEmpty()) break
+            budget -= trailer.length + 2
+            if (budget < 0) throw ApiError(431, "Request trailers too large")
+          }
+          return out.toByteArray()
+        }
+        // Long arithmetic: a second chunk of 0x7fffffff bytes would overflow the Int sum and pass the check.
+        if (out.size().toLong() + size > MAX_BODY_BYTES) throw ApiError(413, "Request body too large")
+        out.write(readExactly(input, size))
+        endOfChunk(input)
       }
-      if (out.size() + size > MAX_BODY_BYTES) throw ApiError(413, "Request body too large")
-      out.write(readExactly(input, size))
-      readLine(input, 2) // CRLF after the chunk
+    } catch (e: EOFException) {
+      throw ApiError(400, "Truncated chunked body")
     }
+  }
+
+  /** The line break after a chunk's data: CRLF (a bare LF is tolerated), nothing else. */
+  private fun endOfChunk(input: InputStream) {
+    var b = input.read()
+    if (b == '\r'.code) b = input.read()
+    if (b == -1) throw ApiError(400, "Truncated chunked body")
+    if (b != '\n'.code) throw ApiError(400, "Bad chunk framing")
   }
 
   fun reason(status: Int): String =

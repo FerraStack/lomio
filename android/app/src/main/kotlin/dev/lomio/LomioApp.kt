@@ -51,6 +51,8 @@ class LomioApp : Application() {
     override fun onStart(owner: LifecycleOwner) {
       unloadJob?.cancel()
       unloadJob = null
+      // Only here, not in onCreate: a download can start the process with nobody to read the notice.
+      c.scope.launch { c.exitNotices.checkOnce() }
       c.scope.launch { c.modelManager.onFirstForeground() }
       // The API server's switch survives restarts; its service may only start from the foreground.
       c.scope.launch { c.apiServer.resumeIfEnabled() }
