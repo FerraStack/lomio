@@ -142,4 +142,15 @@ class TokenTestRowLayoutTest {
 
   @Test @Config(qualifiers = "uk-w411dp-h891dp-xhdpi")
   fun uk411() = checkRow("uk", 411, listOf(1.3f, 2f))
+
+  // A width and a scale between the ones above.
+
+  @Test @Config(qualifiers = "w385dp-h780dp-xhdpi")
+  fun en385() = checkRow("en", 385, listOf(1.3f, 1.5f, 2f))
+
+  @Test @Config(qualifiers = "ru-w385dp-h780dp-xhdpi")
+  fun ru385() = checkRow("ru", 385, listOf(1.3f, 1.5f, 2f))
+
+  @Test @Config(qualifiers = "uk-w385dp-h780dp-xhdpi")
+  fun uk385() = checkRow("uk", 385, listOf(1.3f, 1.5f, 2f), frameScale = 2f)
 }
