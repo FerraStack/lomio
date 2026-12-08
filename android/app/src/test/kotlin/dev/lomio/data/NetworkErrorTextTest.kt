@@ -9,7 +9,11 @@ import dev.lomio.data.download.ResumeRefusedException
 import dev.lomio.data.download.StreamEndedException
 import dev.lomio.data.hf.HfApiException
 import dev.lomio.data.hf.HfClient
+import dev.lomio.data.hf.HfCommitIdException
+import dev.lomio.data.hf.HfLimits
 import dev.lomio.data.hf.HfListingLimitException
+import dev.lomio.data.hf.HfReplyTooDeepException
+import dev.lomio.data.hf.HfReplyTooLargeException
 import dev.lomio.data.hf.TokenCheck
 import java.io.EOFException
 import java.io.File
@@ -57,7 +61,7 @@ class NetworkErrorTextTest {
       StreamEndedException(done = 1_000_000, expected = 3_000_000),
       ResumeRefusedException(),
       HfListingLimitException("o/r"),
-      HfApiException("Hugging Face sent a reply that is too large"),
+      HfApiException("Hugging Face sent a search reply Lomio can't read"),
       UnknownHostException("Unable to resolve host"),
       ConnectException("Failed to connect"),
       SocketTimeoutException("timeout"),
@@ -68,6 +72,9 @@ class NetworkErrorTextTest {
       ProtocolException("unexpected end of stream"),
       IOException("unexpected end of stream on host", EOFException()),
       IOException("stream was reset: CANCEL"),
+      HfReplyTooDeepException("revision"),
+      HfReplyTooLargeException(),
+      HfCommitIdException(),
     )
 
   private fun texts() = failures.map { checkNotNull(it.networkMessage(resources)) { "no text for $it" } }
@@ -82,6 +89,8 @@ class NetworkErrorTextTest {
     assertEquals("The server took too long to answer", t[8])
     assertEquals("Couldn't make a secure connection", t[9])
     assertEquals("The connection was lost", t[10])
+    assertEquals("o/r lists more than 2000 GGUF files (or 100000 entries): too many to show", t[3])
+    assertEquals("Hugging Face sent a reply Lomio can't read", t[4])
   }
 
   private fun assertTranslated(language: String) {
@@ -129,6 +138,24 @@ class NetworkErrorTextTest {
     server.enqueue(MockResponse.Builder().code(503).build())
     val check = client.checkToken("t") as TokenCheck.Unreachable
     assertEquals("Сервер відповів кодом HTTP 503", check.cause.networkMessage(resources))
+  }
+
+  @Test
+  fun aRefusedReplyFromTheClientSaysWhy() = runTest {
+    val client = HfClient(OkHttpClient(), server.url("/").toString().removeSuffix("/"))
+    suspend fun refusal(body: String): String? {
+      server.enqueue(MockResponse.Builder().body(body).build())
+      try {
+        client.commitSha("o/r")
+      } catch (e: IOException) {
+        return e.networkMessage(resources)
+      }
+      throw AssertionError("no error")
+    }
+    assertEquals("Hugging Face sent a reply that is nested too deeply", refusal("[".repeat(1_000)))
+    assertEquals("Hugging Face sent a reply that is too large", refusal(" ".repeat(HfLimits.MAX_BODY_BYTES.toInt() + 1)))
+    assertEquals("Hugging Face sent an invalid commit id", refusal("""{"sha":"../x"}"""))
+    assertEquals("Hugging Face sent a reply Lomio can't read", refusal("not json"))
   }
 
   @Test

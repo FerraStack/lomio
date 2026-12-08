@@ -6,7 +6,11 @@ import dev.lomio.data.download.HttpStatusException
 import dev.lomio.data.download.ResumeRefusedException
 import dev.lomio.data.download.StreamEndedException
 import dev.lomio.data.hf.HfApiException
+import dev.lomio.data.hf.HfCommitIdException
+import dev.lomio.data.hf.HfLimits
 import dev.lomio.data.hf.HfListingLimitException
+import dev.lomio.data.hf.HfReplyTooDeepException
+import dev.lomio.data.hf.HfReplyTooLargeException
 import dev.lomio.data.hf.HfRepoIdException
 import dev.lomio.data.hf.HubStatusException
 import dev.lomio.ui.components.Format
@@ -33,8 +37,12 @@ fun Throwable.networkMessage(resources: Resources): String? =
     // The shortfall, not the size received: two close sizes would round to the same text.
     is StreamEndedException -> resources.getString(R.string.net_stream_ended, Format.bytes(expected - done), Format.bytes(expected))
     is ResumeRefusedException -> resources.getString(R.string.net_resume_refused)
-    is HfListingLimitException -> resources.getString(R.string.net_too_many_files, repo)
+    is HfListingLimitException ->
+      resources.getString(R.string.net_too_many_files, repo, HfLimits.MAX_FILES, HfLimits.MAX_TREE_ENTRIES)
     is HfRepoIdException -> resources.getString(R.string.net_bad_repo_id, repo)
+    is HfReplyTooDeepException -> resources.getString(R.string.net_reply_too_deep)
+    is HfReplyTooLargeException -> resources.getString(R.string.net_reply_too_large)
+    is HfCommitIdException -> resources.getString(R.string.net_bad_commit)
     is HfApiException -> resources.getString(R.string.net_bad_reply)
     is UnknownHostException, is ConnectException, is NoRouteToHostException -> resources.getString(R.string.net_no_connection)
     is SocketTimeoutException -> resources.getString(R.string.net_timeout)
