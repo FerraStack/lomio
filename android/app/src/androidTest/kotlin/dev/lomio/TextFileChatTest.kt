@@ -25,6 +25,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.lomio.data.StatsCodec
 import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.MessageStatus
+import dev.lomio.data.settings.AppSettings
 import dev.lomio.domain.GenerationSettings
 import dev.lomio.domain.TextFiles
 import dev.lomio.engine.ChatService
@@ -74,10 +75,25 @@ class TextFileChatTest {
     return uri
   }
 
+  /** What this test created or changed, so the classes that run after it find the app as before. */
+  private var previousSettings: AppSettings? = null
+  private var modelId: String? = null
+  private var chatId: String? = null
+
   @After
   fun tearDown() {
     runCatching { Intents.release() }
     documents.forEach { instrumentation.targetContext.contentResolver.delete(it, null, null) }
+    val c = app.container
+    runBlocking {
+      chatId?.let { c.chats.delete(it) }
+      modelId?.let {
+        // The next class loads its own model and waits for one to be active: none must be left.
+        c.modelManager.unload()
+        c.models.delete(it)
+      }
+      previousSettings?.let { before -> c.settings.update { before } }
+    }
   }
 
   /** The next pick returns [uri]. */
@@ -104,7 +120,8 @@ class TextFileChatTest {
     }
     assertTrue("model was not pushed", dest.length() > 1_000_000)
     runBlocking {
-      c.models.registerLocalFile(dest, displayName = MODEL_NAME)
+      previousSettings = c.settings.current()
+      modelId = c.models.registerLocalFile(dest, displayName = MODEL_NAME).id
       c.settings.update {
         it.copy(
           onboardingDone = true,
@@ -116,9 +133,11 @@ class TextFileChatTest {
     }
 
     compose.onNodeWithContentDescription("Choose model").performClick()
-    compose.waitUntil(10_000) { compose.onAllNodesWithText(MODEL_NAME, substring = true).fetchSemanticsNodes().isNotEmpty() }
-    compose.onAllNodesWithText(MODEL_NAME, substring = true).onFirst().performClick()
-    compose.waitUntil(120_000) { c.modelManager.engineState.value is EngineState.Loaded && c.modelManager.activeModelId.value != null }
+    // The exact name is the picker's row; the empty chat's "Load <name>" button behind it only contains it.
+    compose.waitUntil(10_000) { compose.onAllNodesWithText(MODEL_NAME).fetchSemanticsNodes().isNotEmpty() }
+    compose.onAllNodesWithText(MODEL_NAME).onFirst().performClick()
+    compose.waitUntil(120_000) { c.modelManager.engineState.value is EngineState.Loaded && c.modelManager.activeModelId.value == modelId }
+    compose.waitUntil(60_000) { compose.onAllNodesWithText("Choose a model").fetchSemanticsNodes().isEmpty() }
     compose.waitUntil(30_000) { compose.onAllNodes(hasContentDescription("Attach file")).fetchSemanticsNodes().isNotEmpty() }
 
     Intents.init()
@@ -154,6 +173,7 @@ class TextFileChatTest {
     screenshot("e2e_files_4_answer")
 
     val conversationId = runBlocking { c.chats.observeHistory("").first() }.first().id
+    chatId = conversationId
     val messages = runBlocking { c.chats.messages(conversationId) }
     val user = messages.first { it.role == MessageRole.USER }
     assertEquals(QUESTION, user.content)
