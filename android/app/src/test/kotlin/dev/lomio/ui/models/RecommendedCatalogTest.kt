@@ -5,6 +5,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import android.content.Context
 import dev.lomio.domain.Fit
 import dev.lomio.domain.MemoryFit
+import dev.lomio.ui.onboarding.StarterOption
+import dev.lomio.ui.onboarding.recommendedIndex
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,6 +90,43 @@ class RecommendedCatalogTest {
       // Available RAM can still be lower than the nominal target.
       assertEquals(m.title, Fit.WONT_FIT, MemoryFit.verdict(estimate, estimate.totalBytes - 1, nominalRam))
     }
+  }
+
+  @Test
+  fun domynEdgeIsPinnedAsATextOnlySmallModel() {
+    val m = RecommendedCatalog.parse(bundled).single { it.title == "Domyn Edge 4B" }
+    assertEquals("prithivMLmods/Domyn-Edge-SFT-GGUF", m.repo)
+    assertEquals("85f795a5501b1c30e82dbccd4a59c4a4eb8bfdc2", m.revision)
+    assertEquals("Domyn-Edge-SFT.Q4_K_M.gguf", m.file)
+    assertEquals(2_423_095_616L, m.sizeBytes)
+    assertEquals("6355c85546e261c3fb093ce32b3b61bc3238b4f19e8be6837cd46ba6b621466c", m.sha256)
+    assertEquals("Q4_K_M", m.quant)
+    assertEquals(ModelTier.SMALL, m.tier)
+    assertEquals(6, m.minRamGb)
+    assertFalse(m.vision)
+    assertFalse(m.preselect)
+  }
+
+  /** First-run setup's pick on an idle phone of each size; an entry with `preselect: false` is never it. */
+  @Test
+  fun firstRunPickPerRamClassLeavesOutOptedOutModels() {
+    val models = RecommendedCatalog.parse(bundled)
+    fun pick(gib: Int): String {
+      val ram = gib * (1L shl 30)
+      val options = models.map { StarterOption(it, MemoryFit.verdict(it.memoryEstimate(ModelsViewModel.DEFAULT_CTX), ram, ram)) }
+      return options[options.recommendedIndex()].model.title
+    }
+    assertEquals(
+      listOf("Bonsai 2 2B", "LFM3 1.7B", "LFM3 1.7B", "Qwen3.5 2B", "Gemma 4 E2B", "Gemma 4 E4B", "Qwen3.5 9B"),
+      listOf(2, 3, 4, 6, 8, 12, 16).map(::pick),
+    )
+  }
+
+  @Test
+  fun preselectDefaultsToTrueAndMustBeABoolean() {
+    assertTrue(RecommendedCatalog.parse(catalog(entry())).single().preselect)
+    assertFalse(RecommendedCatalog.parse(catalog(entry(projector = ""","preselect":false"""))).single().preselect)
+    assertThrows(Exception::class.java) { RecommendedCatalog.parse(catalog(entry(projector = ""","preselect":"no""""))) }
   }
 
   @Test

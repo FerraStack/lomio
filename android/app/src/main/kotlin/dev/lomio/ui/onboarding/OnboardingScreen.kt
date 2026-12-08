@@ -230,7 +230,8 @@ private fun ColumnScope.Pick(state: OnboardingUiState, actions: OnboardingAction
       )
     }
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-      state.options.forEachIndexed { i, o -> OptionCard(o, selected = i == state.selected, recommended = i == state.recommendedIndex()) { actions.onSelect(i) } }
+      // The preselected recommendation keeps its "Recommended" tag after the user changes the pick.
+      state.options.forEachIndexed { i, o -> OptionCard(o, selected = i == state.selected, recommended = i == state.options.recommendedIndex()) { actions.onSelect(i) } }
     }
     Spacer(Modifier.height(16.dp))
   }
@@ -251,10 +252,6 @@ private fun ColumnScope.Pick(state: OnboardingUiState, actions: OnboardingAction
   }
   TextButton(onClick = actions.onSkip, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text(stringResource(R.string.onboarding_skip)) }
 }
-
-/** The preselected recommendation is shown with a "Recommended" tag even after the user changes the pick. */
-private fun OnboardingUiState.recommendedIndex(): Int =
-  dev.lomio.domain.Onboarding.recommend(options.map { it.model.totalBytes }, options.map { it.fit })
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
