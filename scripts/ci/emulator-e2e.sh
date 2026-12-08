@@ -99,11 +99,11 @@ adb install -r "$APK"
 adb install -r "$TEST_APK"
 
 # 1. Launch screenshot (fresh install, no models).
-adb shell am start -W -n dev.lomio/.MainActivity
+adb shell am start -W -n dev.lomio.debug/dev.lomio.MainActivity
 sleep 6
 dismiss_anr
 adb exec-out screencap -p > "$OUT/emulator_launch.png"
-adb shell am force-stop dev.lomio
+adb shell am force-stop dev.lomio.debug
 
 # 2. End-to-end chat with the real native engine, then the Storage screen on real files.
 adb push "$MODEL" /data/local/tmp/e2e-model.gguf
@@ -117,7 +117,7 @@ set +e
 # and engine-level checks.
 # (ExitNoticeRestartTest kills its own process on purpose: it runs on its own, below.)
 adb shell am instrument -w -r -e notClass dev.lomio.ExitNoticeRestartTest \
-  dev.lomio.test/androidx.test.runner.AndroidJUnitRunner | tee "$OUT/instrumentation.txt"
+  dev.lomio.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$OUT/instrumentation.txt"
 set -e
 
 # Every PNG the tests saved, so a new screenshot needs no change here.
@@ -130,8 +130,8 @@ grep -E "lomio|llama\.cpp|AndroidRuntime|DEBUG|libc|FATAL|Fatal signal|TestRunne
 
 status=0
 # Only crashes of our process count (the emulator's own system apps crash now and then).
-if grep -A3 "FATAL EXCEPTION" "$OUT/logcat-full.txt" | grep -q "Process: dev.lomio" \
-  || grep -qE "Fatal signal [0-9]+.*\(dev\.lomio" "$OUT/logcat-full.txt"; then
+if grep -A3 "FATAL EXCEPTION" "$OUT/logcat-full.txt" | grep -q "Process: dev.lomio.debug" \
+  || grep -qE "Fatal signal [0-9]+.*\(dev\.lomio\.debug" "$OUT/logcat-full.txt"; then
   echo "::error::crash found in logcat"
   grep -nE -A20 "FATAL EXCEPTION|Fatal signal [0-9]+" "$OUT/logcat-full.txt" | head -80
   status=1
@@ -152,7 +152,7 @@ fi
 # This is after the crash scan above on purpose: phase A's death is a crash of our process.
 exit_phase() { # phase letter, test method, output file
   adb shell am instrument -w -r -e class "dev.lomio.ExitNoticeRestartTest#$2" -e exitRestartPhase "$1" \
-    dev.lomio.test/androidx.test.runner.AndroidJUnitRunner | tee "$3"
+    dev.lomio.debug.test/androidx.test.runner.AndroidJUnitRunner | tee "$3"
 }
 # Phase B needs the system's record of phase A's death, which is written a moment after the process is
 # gone (and may first say "signaled" before the crash report arrives). Waits until the exit history
@@ -162,7 +162,7 @@ wait_for_exit_record() {
   for ((i = 0; i < ${EXIT_RECORD_TRIES:-60}; i++)); do
     pid=$(adb logcat -d -s lomio-exit-restart:I | sed -n 's/.*A: dying now (pid \([0-9][0-9]*\)).*/\1/p' | tail -1)
     # In `dumpsys activity exit-info` a record's pid line is followed by its process/reason line.
-    if [ -n "$pid" ] && adb shell dumpsys activity exit-info dev.lomio | tr -d '\r' \
+    if [ -n "$pid" ] && adb shell dumpsys activity exit-info dev.lomio.debug | tr -d '\r' \
       | grep -A1 -E " pid=$pid " | grep -E " reason=5 " >/dev/null; then
       echo "exit of pid $pid recorded as a native crash after ${i}s"
       return 0
@@ -170,7 +170,7 @@ wait_for_exit_record() {
     sleep 1
   done
   echo "::error::no native crash record for phase A (pid '${pid}') after ${EXIT_RECORD_TRIES:-60}s"
-  adb shell dumpsys activity exit-info dev.lomio | head -60
+  adb shell dumpsys activity exit-info dev.lomio.debug | head -60
   return 1
 }
 set +e

@@ -70,6 +70,19 @@ Keep the set small (6–8). Light theme reads best in store galleries.
      GitHub Release (`lomio-<version>-arm64-v8a.apk` and `SHA256SUMS`, marked as prerelease if
      the tag contains `-`).
 
+The release body opens with a **Which file do I download?** block (the APK for phones, what the
+other file is, and how to update), followed by GitHub's generated notes. The block lives in the
+publish job of `release.yml`; change it there when the published files change, and keep it at the
+top when you edit a release body by hand.
+
+## Debug builds
+
+The debug build is a separate app: applicationId `dev.lomio.debug`, version suffix `-debug`,
+launcher label "Lomio (debug)". It installs beside a release install and cannot take its place or
+block its next update; CI checks the uploaded APK's applicationId. The instrumentation package is
+`dev.lomio.debug.test`. Static launcher shortcuts name their package literally, so
+`android/app/src/debug/res/xml/shortcuts.xml` is the debug copy of the main file.
+
 ## Signing
 
 `android/app/build.gradle.kts` intentionally has no `signingConfigs` block so release builds come

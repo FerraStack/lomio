@@ -140,12 +140,12 @@ class ShareInEndToEndTest {
   @Test
   fun aFailedStartFailsTheTest() {
     // The helper itself: an activity that doesn't exist must not look like a delivered share.
-    assertThrows(AssertionError::class.java) { start("-n dev.lomio/.NoSuchActivity -a android.intent.action.SEND") }
+    assertThrows(AssertionError::class.java) { start("-n ${app.packageName}/dev.lomio.NoSuchActivity -a android.intent.action.SEND") }
   }
 
   @Test
   fun sharedTextLandsAsADraftWithChips() {
-    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$LINK_TEXT'")
+    start("-a android.intent.action.SEND -t text/plain -p ${app.packageName} --es android.intent.extra.TEXT '$LINK_TEXT'")
     compose.waitUntil(15_000) { draftShown(LINK_TEXT) }
     compose.waitUntil(5_000) { shown("Summarize") && shown("Translate") && shown("Explain") }
     Thread.sleep(500)
@@ -159,7 +159,7 @@ class ShareInEndToEndTest {
 
   @Test
   fun selectedTextFromAskLomioLandsAsADraft() {
-    start("-a android.intent.action.PROCESS_TEXT -t text/plain -p dev.lomio --es android.intent.extra.PROCESS_TEXT '$SELECTION'")
+    start("-a android.intent.action.PROCESS_TEXT -t text/plain -p ${app.packageName} --es android.intent.extra.PROCESS_TEXT '$SELECTION'")
     compose.waitUntil(15_000) { draftShown(SELECTION) }
     compose.waitUntil(5_000) { shown("Explain") }
     Thread.sleep(500)
@@ -170,7 +170,7 @@ class ShareInEndToEndTest {
   @Test
   fun oversizedTextIsCutWithAStatusOnTheFirstScreen() {
     val big = "lorem ipsum ".repeat(600) // 7,199 characters once trimmed
-    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$big'")
+    start("-a android.intent.action.SEND -t text/plain -p ${app.packageName} --es android.intent.extra.TEXT '$big'")
     compose.waitUntil(15_000) { draftShown("lorem ipsum", substring = true) }
     // The status is a line of its own above the draft, on the first screen: displayed, not just present.
     compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("share_truncated")).fetchSemanticsNodes().isNotEmpty() }
@@ -192,7 +192,7 @@ class ShareInEndToEndTest {
   @Test
   fun intentsThatBypassTheFiltersChangeNothing() {
     // A draft that hostile intents must not replace.
-    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$BASELINE'")
+    start("-a android.intent.action.SEND -t text/plain -p ${app.packageName} --es android.intent.extra.TEXT '$BASELINE'")
     compose.waitUntil(15_000) { draftShown(BASELINE) }
     val imagesBefore = storedImages()
 
@@ -209,7 +209,7 @@ class ShareInEndToEndTest {
       )
     var leaked = false
     for (args in hostile) {
-      start("-n dev.lomio/.MainActivity $args")
+      start("-n ${app.packageName}/dev.lomio.MainActivity $args")
       compose.waitForIdle()
       leaked = leaked || draftShown("wrong type") || attachedImages() > 0
       assertTrue("a hostile intent replaced the draft: $args", draftShown(BASELINE))
@@ -218,7 +218,7 @@ class ShareInEndToEndTest {
     // The observable end: intents reach the activity in the order they were sent, so once a valid
     // share that came after them is on screen, every hostile one has been handled. (The wait polls
     // for anything the hostile ones may have shown on the way.)
-    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$CANARY'")
+    start("-a android.intent.action.SEND -t text/plain -p ${app.packageName} --es android.intent.extra.TEXT '$CANARY'")
     compose.waitUntil(15_000) {
       leaked = leaked || draftShown("wrong type") || attachedImages() > 0
       draftShown(CANARY)
@@ -293,7 +293,7 @@ class ShareInEndToEndTest {
     runBlocking { app.container.settings.update { it.copy(onboardingDone = false) } }
     compose.waitUntil(15_000) { shown("Get started") }
 
-    start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$LINK_TEXT'")
+    start("-a android.intent.action.SEND -t text/plain -p ${app.packageName} --es android.intent.extra.TEXT '$LINK_TEXT'")
     // Still on the welcome screen: nothing of the share is shown, and nothing was lost.
     compose.waitForIdle()
     assertTrue(shown("Get started"))
@@ -316,13 +316,13 @@ class ShareInEndToEndTest {
   fun aShareThatOpenedTheAppBeforeOnboardingIsStillThereOnceAfterStartChat() {
     withoutModels()
     // The notification permission dialog would cover the screen when Download is tapped.
-    shell("pm grant dev.lomio android.permission.POST_NOTIFICATIONS")
+    shell("pm grant ${app.packageName} android.permission.POST_NOTIFICATIONS")
     val local = File(app.filesDir, "models/local/e2e-share-model.gguf")
     runBlocking { app.container.settings.update { it.copy(onboardingDone = false) } }
     compose.waitUntil(15_000) { shown("Get started") }
     var starterId: String? = null
     try {
-      start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$LINK_TEXT'")
+      start("-a android.intent.action.SEND -t text/plain -p ${app.packageName} --es android.intent.extra.TEXT '$LINK_TEXT'")
       compose.waitForIdle()
       assertTrue(shown("Get started"))
       compose.onNodeWithText("Get started").performClick()
@@ -463,7 +463,7 @@ class ShareInEndToEndTest {
       E2eShots.capture("e2e_share_7_restored")
 
       // A fresh share after the restoration is not suppressed: it replaces the restored draft.
-      start("-a android.intent.action.SEND -t text/plain -p dev.lomio --es android.intent.extra.TEXT '$CANARY'")
+      start("-a android.intent.action.SEND -t text/plain -p ${app.packageName} --es android.intent.extra.TEXT '$CANARY'")
       compose.waitUntil(15_000) { draftShown(CANARY) }
       assertEquals(CANARY, draftText())
       assertEquals("the image belonged to the first share", 0, attachedImages())
