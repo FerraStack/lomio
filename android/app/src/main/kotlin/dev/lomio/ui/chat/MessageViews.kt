@@ -106,7 +106,16 @@ fun UserMessage(message: UiMessage, actions: MessageActions, modifier: Modifier 
     Column(horizontalAlignment = Alignment.End) {
       Box {
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          // Attached images sit above the text bubble, right-aligned like it.
+          // Attached files and images sit above the text bubble, right-aligned like it.
+          message.files.forEach { file ->
+            MessageFileChip(
+              file,
+              modifier =
+                Modifier.widthIn(max = bubbleMaxWidth)
+                  .clip(FileChipShape)
+                  .combinedClickable(onClick = {}, onLongClick = { menu = true }, onLongClickLabel = stringResource(R.string.message_options)),
+            )
+          }
           message.images.forEachIndexed { i, path ->
             AttachmentImage(
               path,
@@ -118,7 +127,7 @@ fun UserMessage(message: UiMessage, actions: MessageActions, modifier: Modifier 
                   .combinedClickable(onClick = {}, onLongClick = { menu = true }, onLongClickLabel = stringResource(R.string.message_options)),
             )
           }
-          if (message.content.isNotEmpty() || message.images.isEmpty()) {
+          if (message.content.isNotEmpty() || (message.images.isEmpty() && message.files.isEmpty())) {
             Surface(
               color = MaterialTheme.colorScheme.secondaryContainer,
               shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),

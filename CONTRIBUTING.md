@@ -2,8 +2,10 @@
 
 Thanks for helping. A few ground rules keep the app small and trustworthy:
 
-- **Scope.** Lomio is a clean local-model chat app. Personas, marketplaces, accounts, analytics,
-  voice and remote servers are out of scope for v0.x (see `docs/RESEARCH.md` §7).
+- **Scope.** Lomio is a clean local-model chat app. Attaching text, Markdown, source-code and CSV
+  files to a chat message is a goal; searching local files (RAG), tools and model audio are for
+  later. Personas, marketplaces, accounts, analytics, voice and remote servers are out of scope for
+  v0.x (see `docs/RESEARCH.md` §7).
 - **No Google services or trackers.** We want F-Droid from day one.
 - **Open an issue first** for anything non-trivial.
 

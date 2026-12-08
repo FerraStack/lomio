@@ -839,6 +839,17 @@ JNI_FN(jbyteArray, nativeFormatChat)(JNIEnv * env, jobject, jbyteArray jtemplate
     });
 }
 
+// Tokens of a piece of user input (an attached file), counted as the prompt would tokenize it:
+// no special tokens added or parsed.
+JNI_FN(jint, nativeTokenCount)(JNIEnv * env, jobject, jlong handle, jbyteArray jtext) {
+    return guarded<jint>(env, -1, [&]() -> jint {
+        Session * s = as_session(handle);
+        const llama_vocab * vocab = llama_model_get_vocab(s->model);
+        return static_cast<jint>(common_tokenize(vocab, bytes_to_string(env, jtext), /*add_special=*/false,
+                                                 /*parse_special=*/false).size());
+    });
+}
+
 JNI_FN(void, nativeFree)(JNIEnv * env, jobject, jlong handle) {
     guarded<int>(env, 0, [&] {
         delete reinterpret_cast<Session *>(handle);

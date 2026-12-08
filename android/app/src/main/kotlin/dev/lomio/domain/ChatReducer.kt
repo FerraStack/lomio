@@ -20,7 +20,12 @@ data class UiMessage(
   val versionCount: Int = 1,
   /** Absolute paths of attached images (user messages). */
   val images: List<String> = emptyList(),
+  /** Attached text files (user messages): what their chips show. */
+  val files: List<UiTextFile> = emptyList(),
 )
+
+/** A text file attached to a message, as the chat shows it. */
+data class UiTextFile(val name: String, val sizeBytes: Long, val truncated: Boolean = false)
 
 /** State of the (at most one) running generation. */
 data class GenerationState(

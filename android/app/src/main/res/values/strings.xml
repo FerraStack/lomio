@@ -555,4 +555,20 @@
     <string name="onboarding_continue_background">Continue in the background</string>
     <string name="onboarding_ready_title_generic">Your model is ready</string>
     <string name="onboarding_downloading_title_generic">Downloading your model</string>
+    <!-- Text files attached to a message -->
+    <string name="chat_attach_file">Attach file</string>
+    <string name="chat_remove_file">Remove %1$s</string>
+    <string name="message_attached_file">Attached file</string>
+    <string name="file_chip_truncated">%1$s · shortened</string>
+    <string name="file_truncated_status">Shortened to fit the model: only the beginning of a file is attached.</string>
+    <string name="file_reading">Reading the file…</string>
+    <string name="files_too_long">These files are too long for the loaded model. Remove them and attach them again.</string>
+    <string name="err_file_type">%1$s isn\'t a text, Markdown, code or CSV file, so it wasn\'t attached</string>
+    <string name="err_file_not_text">%1$s wasn\'t attached: it isn\'t UTF-8 or UTF-16 text</string>
+    <string name="err_file_too_big">%1$s is too big to attach (over %2$d MB)</string>
+    <string name="err_file_empty">%1$s is empty, so it wasn\'t attached</string>
+    <string name="err_file_no_room">%1$s doesn\'t fit: no room is left in the model\'s context</string>
+    <string name="err_files_limit">Most files in one message: %1$d</string>
+    <string name="err_file_unreadable">Couldn\'t read %1$s</string>
+    <string name="err_attach_file">Couldn\'t attach the file</string>
 </resources>

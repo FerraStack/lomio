@@ -75,6 +75,12 @@ personas ("Pals"), the marketplace, voice and other extras.
   size, threads, batch size, mmap, and a chat template override from the GGUF / a preset / custom
   Jinja with a live preview), and per chat (sampler overrides, system prompt). The most specific
   level that sets a value wins.
+- Text files in chat: attach up to four text, Markdown, source-code or CSV files to a message with
+  the system file picker (no storage permission). The model reads their contents before your text.
+  Files share three quarters of the prompt's room in the context window, counted with the model's
+  tokenizer; a longer file is shortened and says so. Binary files and encodings other than UTF-8 and
+  UTF-16 (with a byte order mark) are refused. Contents are stored with the chat, are part of its
+  JSON and Markdown exports, and are not sent off the device.
 - Vision: models whose Hugging Face repo has an `mmproj` file get a "Vision" badge, and the
   projector downloads with the weights. In chat, attach up to four images with the system Photo
   Picker (no storage permission); llama.cpp's `libmtmd` encodes them. Images are kept in app

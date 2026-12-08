@@ -9,7 +9,10 @@ import dev.lomio.data.db.MessageStatus
 import dev.lomio.domain.GenerationSettings
 import dev.lomio.domain.HistoryGrouping
 import dev.lomio.domain.SettingsJson
+import dev.lomio.domain.TextFile
+import dev.lomio.domain.TextFiles
 import dev.lomio.domain.UiMessage
+import dev.lomio.domain.UiTextFile
 import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.StopReason
 import java.util.UUID
@@ -77,6 +80,7 @@ fun MessageEntity.toUi(versionIndex: Int = 0, versionCount: Int = 1, attachmentP
     versionIndex = versionIndex,
     versionCount = versionCount,
     images = Attachments.decode(attachments).map(attachmentPath),
+    files = TextFiles.decodeStored(files).map { UiTextFile(it.name, it.sizeBytes, it.truncated) },
   )
 
 /**
@@ -195,6 +199,7 @@ class ChatRepository(
     modelId: String? = null,
     parent: Parent = Parent.Leaf,
     attachments: List<String> = emptyList(),
+    files: List<TextFile> = emptyList(),
   ): MessageEntity = db.withTransaction {
     val parentId =
       when (parent) {
@@ -218,6 +223,7 @@ class ChatRepository(
         modelId = modelId,
         createdAt = now(),
         attachments = Attachments.encode(attachments),
+        files = TextFiles.encode(files),
       )
     messages.upsert(m)
     conversations.touch(conversationId, m.createdAt, modelId)

@@ -144,6 +144,8 @@ data class MessageEntity(
   @ColumnInfo(name = "created_at") val createdAt: Long,
   /** JSON array of image file names in the attachments directory (see AttachmentStore). */
   val attachments: String? = null,
+  /** Text files attached to the message, contents included: JSON list of [dev.lomio.domain.TextFile]. */
+  val files: String? = null,
 )
 
 /** Full-text index over message content for drawer search (external content table). */

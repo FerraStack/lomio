@@ -10,6 +10,8 @@ import dev.lomio.data.db.MessageRole
 import dev.lomio.data.db.MessageStatus
 import dev.lomio.domain.JsonDepth
 import dev.lomio.domain.MessageTree
+import dev.lomio.domain.TextFile
+import dev.lomio.domain.TextFiles
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.time.Instant
@@ -62,6 +64,8 @@ data class ArchiveMessage(
   val model: String? = null,
   @SerialName("stats") val statsJson: String? = null,
   val createdAt: Long,
+  /** Attached text files, contents included; null for none. */
+  val files: List<TextFile>? = null,
 )
 
 data class ImportResult(val imported: Int, val skipped: Int)
@@ -138,14 +142,20 @@ class ChatArchive(
       if (listOfNotNull(c.id, c.leafId).any { it.length > MAX_ID_CHARS }) return false
       return c.messages.all { m ->
         listOfNotNull(m.id, m.parentId).none { it.length > MAX_ID_CHARS } &&
-          rowBytes(m.id, c.id, m.parentId, m.role, m.content, m.reasoning, m.status, m.model, m.statsJson) <= MAX_ROW_BYTES
+          rowBytes(
+            m.id, c.id, m.parentId, m.role, m.content, m.reasoning, m.status, m.model, m.statsJson,
+            TextFiles.encode(m.files.orEmpty()),
+          ) <= MAX_ROW_BYTES
       }
     }
 
     /** The text of [c], in bytes: a lower bound of what it adds to a backup file. */
     private fun textBytes(c: ArchiveConversation): Long =
       utf8Size(c.title) + utf8Size(c.systemPrompt) + utf8Size(c.generationJson) +
-        c.messages.sumOf { utf8Size(it.content) + utf8Size(it.reasoning) + utf8Size(it.statsJson) }
+        c.messages.sumOf { m ->
+          utf8Size(m.content) + utf8Size(m.reasoning) + utf8Size(m.statsJson) +
+            m.files.orEmpty().sumOf { utf8Size(it.name) + utf8Size(it.text) }
+        }
 
     /**
      * Reads an export from [input], refusing more than [max] bytes. The size is checked as the bytes
@@ -199,7 +209,10 @@ class ChatArchive(
         leafId = c.leafId,
         messages =
           msgs.map {
-            ArchiveMessage(it.id, it.parentId, it.role.wire, it.content, it.reasoning, it.status.name, it.modelId, it.statsJson, it.createdAt)
+            ArchiveMessage(
+              it.id, it.parentId, it.role.wire, it.content, it.reasoning, it.status.name, it.modelId, it.statsJson, it.createdAt,
+              files = TextFiles.decodeStored(it.files).takeIf { f -> f.isNotEmpty() },
+            )
           },
       ).also { chat ->
         if (!rowsFit(chat)) throw ArchiveRowTooLargeException(chat.title)
@@ -234,6 +247,14 @@ class ChatArchive(
             MessageRole.SYSTEM -> append("**System**\n\n")
           }
           append(m.content.trim()).append("\n\n")
+          // Text files are part of the chat, so their contents are in the export.
+          TextFiles.decodeStored(m.files).forEach { f ->
+            append("**Attached file:** ").append(f.name)
+            if (f.truncated) append(" _(only the beginning)_")
+            append("\n\n")
+            with(TextFiles) { appendFenced(f.text) }
+            append("\n\n")
+          }
           // Images stay on the device; the export is text only.
           Attachments.decode(m.attachments).size.takeIf { it > 0 }?.let { n ->
             append("_(").append(if (n == 1) "1 image" else "$n images").append(" not included)_\n\n")
@@ -260,6 +281,10 @@ class ChatArchive(
     // Every row that would be written is measured first, as it would be stored (ids and links
     // included): one that couldn't be read back refuses the whole file before anything is written.
     if (!file.conversations.all { rowsFit(it) }) throw ArchiveException(TOO_LARGE)
+    // Lomio never writes more files into a message than it lets a user attach.
+    if (file.conversations.any { c -> c.messages.any { (it.files?.size ?: 0) > TextFiles.MAX_FILES } }) {
+      throw ArchiveException(NOT_LOMIO)
+    }
     var imported = 0
     var skipped = 0
     db.withTransaction {
@@ -300,6 +325,11 @@ class ChatArchive(
               modelId = m.model?.takeIf { it in models },
               statsJson = m.statsJson?.takeIf { StatsCodec.decode(it) != null },
               createdAt = m.createdAt,
+              // Names from the file are shown and put in prompts: cleaned like a picked file's.
+              files =
+                TextFiles.encode(
+                  m.files.orEmpty().map { it.copy(name = TextFiles.cleanName(it.name), sizeBytes = it.sizeBytes.coerceAtLeast(0)) }
+                ),
             )
           )
         }

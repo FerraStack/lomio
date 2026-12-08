@@ -64,6 +64,9 @@ internal object NativeBridge {
     addGenerationPrompt: Boolean,
   ): ByteArray
 
+  /** Tokens the loaded model's tokenizer makes of [text], special tokens not parsed. */
+  external fun nativeTokenCount(handle: Long, text: ByteArray): Int
+
   external fun nativeFree(handle: Long)
 
   /**

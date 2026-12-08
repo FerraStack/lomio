@@ -13,6 +13,8 @@ import dev.lomio.domain.GenEvent
 import dev.lomio.domain.GenerationState
 import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.SettingsResolver
+import dev.lomio.domain.TextFile
+import dev.lomio.domain.TextFiles
 import dev.lomio.domain.Titles
 import dev.lomio.domain.statusFor
 import dev.lomio.llama.ChatMessage
@@ -21,6 +23,7 @@ import dev.lomio.llama.GenerationEvent
 import dev.lomio.llama.InferenceEngine
 import dev.lomio.llama.SamplingParams
 import java.io.File
+import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -83,22 +86,27 @@ class ChatService(
     return true
   }
 
-  /** @param attachments image file names from the attachment store, sent before the text. */
+  /**
+   * @param attachments image file names from the attachment store, sent before the text.
+   * @param files text files, already fitted to the model; stored with the message and read by the
+   *   model before its text.
+   */
   fun send(
     conversationId: String,
     text: String,
     enableThinking: Boolean = true,
     attachments: List<String> = emptyList(),
+    files: List<TextFile> = emptyList(),
   ): Boolean {
     val trimmed = text.trim()
-    if (trimmed.isEmpty() && attachments.isEmpty()) return false
+    if (trimmed.isEmpty() && attachments.isEmpty() && files.isEmpty()) return false
     return launchTurn {
       val modelId = activeModelId() ?: return@launchTurn dispatch(GenEvent.Failed(null, messages.loadModelFirst))
       val conversation = chats.conversation(conversationId) ?: return@launchTurn
       val isFirst = chats.messages(conversationId).none { it.role == MessageRole.USER }
-      chats.addMessage(conversationId, MessageRole.USER, trimmed, attachments = attachments)
+      chats.addMessage(conversationId, MessageRole.USER, trimmed, attachments = attachments, files = files)
       if (isFirst && conversation.title == "New chat") {
-        chats.rename(conversationId, Titles.fromFirstMessage(trimmed.ifEmpty { "Image" }))
+        chats.rename(conversationId, Titles.fromFirstMessage(trimmed.ifEmpty { files.firstOrNull()?.name ?: "Image" }))
       }
       generate(conversationId, modelId, enableThinking)
     }
@@ -118,7 +126,7 @@ class ChatService(
       generate(conversationId, modelId, enableThinking, anchor ?: return@launchTurn)
     }
 
-  /** Edit: adds the new text (keeping the question's images) as another version and answers it. */
+  /** Edit: adds the new text (keeping the question's images and files) as another version and answers it. */
   fun edit(conversationId: String, messageId: String, newText: String, enableThinking: Boolean = true): Boolean {
     return launchTurn {
       // Check the model before touching history: without one, the edit would be left unanswered.
@@ -127,7 +135,8 @@ class ChatService(
       // A stale edit target from another chat must not write into this one.
       if (original.conversationId != conversationId) return@launchTurn
       val images = Attachments.decode(original.attachments)
-      if (newText.isBlank() && images.isEmpty()) return@launchTurn
+      val files = TextFiles.decodeStored(original.files)
+      if (newText.isBlank() && images.isEmpty() && files.isEmpty()) return@launchTurn
       val edited =
         chats.addMessage(
           conversationId,
@@ -135,6 +144,7 @@ class ChatService(
           newText.trim(),
           parent = ChatRepository.Parent.Of(original.parentId),
           attachments = images,
+          files = files,
         )
       generate(conversationId, modelId, enableThinking, edited.id)
     }
@@ -157,7 +167,12 @@ class ChatService(
       val ctx = context(conversationId, modelId, parentId = null) ?: return@launchTurn
       if (ctx.history.none { it.role == "user" }) return@launchTurn
       val request =
-        ContextWindow.trim(ctx.history + ChatMessage("user", ContextUsage.SUMMARY_INSTRUCTION), ctx.nCtx, SUMMARY_MAX_TOKENS)
+        ContextWindow.trim(
+          ctx.history + ChatMessage("user", ContextUsage.SUMMARY_INSTRUCTION),
+          ctx.nCtx,
+          SUMMARY_MAX_TOKENS,
+          ctx::estimate,
+        )
       val sampling = ctx.sampling.copy(temperature = 0.3f, maxTokens = SUMMARY_MAX_TOKENS, stop = emptyList())
       val note = chats.addMessage(conversationId, MessageRole.SYSTEM, "", MessageStatus.STREAMING, modelId)
       dispatch(GenEvent.Started(conversationId, note.id, note.createdAt, MessageRole.SYSTEM))
@@ -165,7 +180,15 @@ class ChatService(
     }
 
   /** What a turn needs: sampling settings and the history as the model should see it. */
-  private class TurnContext(val history: List<ChatMessage>, val sampling: SamplingParams, val nCtx: Int)
+  private class TurnContext(
+    val history: List<ChatMessage>,
+    val sampling: SamplingParams,
+    val nCtx: Int,
+    /** Token costs counted by the model's tokenizer, per message of [history] that has files. */
+    private val counted: IdentityHashMap<ChatMessage, Int>,
+  ) {
+    fun estimate(m: ChatMessage): Int = counted[m] ?: ContextWindow.estimateTokens(m)
+  }
 
   /** History up to [parentId] (default: the end of the visible branch) as the model sees it. */
   private suspend fun context(conversationId: String, modelId: String, parentId: String?): TurnContext? {
@@ -195,19 +218,29 @@ class ChatService(
     val system =
       listOfNotNull(systemPrompt.takeIf { it.isNotBlank() }, summary?.let { ContextUsage.SUMMARY_PREFIX + it })
         .joinToString("\n\n")
+    // A file's cost is counted by the tokenizer where it can be: the byte estimate would over-count
+    // it and drop a file that fits, so a follow-up question would no longer see it.
+    val counted = IdentityHashMap<ChatMessage, Int>()
     val history = buildList {
       if (system.isNotBlank()) add(ChatMessage("system", system))
-      branch
-        .drop(summaryAt + 1)
-        .filter { it.role != MessageRole.SYSTEM && it.status != MessageStatus.ERROR }
-        .forEach { m ->
-          val images =
-            if (vision) Attachments.decode(m.attachments).map(chats.attachmentPath).filter { File(it).exists() }
-            else emptyList()
-          if (m.content.isNotEmpty() || images.isNotEmpty()) add(ChatMessage(m.role.wire, m.content, m.reasoning, images))
+      for (m in branch.drop(summaryAt + 1)) {
+        if (m.role == MessageRole.SYSTEM || m.status == MessageStatus.ERROR) continue
+        val images =
+          if (vision) Attachments.decode(m.attachments).map(chats.attachmentPath).filter { File(it).exists() }
+          else emptyList()
+        val files = TextFiles.decodeStored(m.files)
+        val content = TextFiles.promptContent(files, m.content)
+        if (content.isEmpty() && images.isEmpty()) continue
+        val message = ChatMessage(m.role.wire, content, m.reasoning, images)
+        if (files.isNotEmpty()) {
+          engine.countTokensWithin(scope, content)?.let {
+            counted[message] = it + ContextWindow.MESSAGE_OVERHEAD_TOKENS + images.size * ContextWindow.IMAGE_TOKENS
+          }
         }
+        add(message)
+      }
     }
-    return TurnContext(history, gen.toSamplingParams(), info?.nCtx ?: 4096)
+    return TurnContext(history, gen.toSamplingParams(), info?.nCtx ?: 4096, counted)
   }
 
   /** Generates a reply under [parentId] (default: the end of the visible branch). */
@@ -218,7 +251,7 @@ class ChatService(
     parentId: String? = null,
   ) {
     val ctx = context(conversationId, modelId, parentId) ?: return
-    val history = ContextWindow.trim(ctx.history, ctx.nCtx, ctx.sampling.maxTokens)
+    val history = ContextWindow.trim(ctx.history, ctx.nCtx, ctx.sampling.maxTokens, ctx::estimate)
     val assistant =
       chats.addMessage(
         conversationId,
