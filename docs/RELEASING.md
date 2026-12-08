@@ -233,6 +233,11 @@ What keeps the build reproducible:
 - **Pinned tools.** The NDK (`30.0.16248370`), CMake (`3.31.6`), the Gradle wrapper and the
   AGP version are all pinned. F-Droid must use the same NDK.
 - **No timestamps or build machine data** in `BuildConfig` or resources.
+- **One R8 keep rule** (`android/app/proguard-rules.pro`). The R8 that AGP 9.5 bundles sometimes
+  narrowed one parameter of kotlinx.coroutines' `emitAbort`, so two builds of one commit differed
+  in `classes.dex` and `assets/dexopt/baseline.prof`. The rule keeps that signature as declared.
+  Remove it once AGP bundles R8 9.6 or newer. If those two entries differ again, compare the two
+  dex files with `dexdump -d` to find the method that changed.
 
 To check two builds by hand:
 

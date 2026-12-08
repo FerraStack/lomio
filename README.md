@@ -1,18 +1,79 @@
+<div align="center">
+
+<img src="branding/icon/icon-512.png" width="128" alt="Lomio logo">
+
 # Lomio
 
+**Chat with AI models that run on your phone. No account, no analytics, no cloud.**
+
+[![Latest release](https://img.shields.io/github/v/release/FerraStack/lomio)](https://github.com/FerraStack/lomio/releases/latest)
+[![License](https://img.shields.io/github/license/FerraStack/lomio)](LICENSE)
 [![CI](https://github.com/FerraStack/lomio/actions/workflows/ci.yml/badge.svg)](https://github.com/FerraStack/lomio/actions/workflows/ci.yml)
 [![Reproducible build](https://github.com/FerraStack/lomio/actions/workflows/reproducible.yml/badge.svg)](https://github.com/FerraStack/lomio/actions/workflows/reproducible.yml)
+
+<a href="https://github.com/FerraStack/lomio/releases/latest"><img src="https://img.shields.io/badge/Download-latest%20APK-FF5A2B?style=for-the-badge&logo=android&logoColor=white" height="48" alt="Download the latest APK"></a>
+
+Android 9 or newer · 64-bit ARM (arm64-v8a) · free and open source (Apache-2.0)
+
+<img src="docs/screenshots/chat-light.png" width="200" alt="A chat with highlighted code, light theme">
+<img src="docs/screenshots/vision-dark.png" width="200" alt="Asking a vision model about a picture, dark theme">
+<img src="docs/screenshots/models-dark.png" width="200" alt="Models on the device">
+<img src="docs/screenshots/search-light.png" width="200" alt="Searching Hugging Face for GGUF models">
+
+<sub>Screenshots from the app's screenshot tests, with sample chats and models.</sub>
+
+</div>
+
+## Download
+
+### ⬇️ [Get the latest release](https://github.com/FerraStack/lomio/releases/latest)
+
+**On a phone, download `lomio-<version>-arm64-v8a.apk`.** It needs a **64-bit ARM (arm64-v8a)** device
+with **Android 9 or newer**. It is the only APK in a release (there is no x86_64 build for emulators or
+Chromebooks); the other file, `SHA256SUMS`, holds its checksum.
+
+### Install
+
+1. On your phone, open the [latest release](https://github.com/FerraStack/lomio/releases/latest) and download `lomio-<version>-arm64-v8a.apk`.
+2. Open the downloaded file. If Android asks, allow your browser or file manager to
+   **install unknown apps**, then go back.
+3. Tap **Install**, then **Open**.
+
+Then pick a model: Lomio suggests a starter model for your phone's memory. Models are large
+downloads, so Wi-Fi helps.
+
+### Update
+
+To update, install the new APK over the old one. If Android says the package conflicts with an
+existing one, you have a non-release (development) build installed — uninstall it first; in-app
+data is lost.
+
+### Verify your download
+
+Each release carries a `SHA256SUMS` file next to the APK. With both in one folder:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+To check who signed it, run `apksigner verify --print-certs` on the APK (from the Android SDK
+build tools). The certificate SHA-256 digest of the current release is:
+
+```
+c446124ae30802f97a63b9f81c9396ff11118328263f2e918a728018ab1c2572
+```
+
+## About
 
 Chat with local language models on your Android phone. Lomio is a clean "ChatGPT for local
 models": download GGUF models from Hugging Face (or import your own), chat with streaming
 replies, keep your history on the device. No account, no analytics, no cloud.
 
-Download signed arm64 APKs from [GitHub Releases](https://github.com/FerraStack/lomio/releases).
-
 It follows the interface of [PocketPal AI](https://github.com/a-ghorbani/pocketpal-ai), without
 personas ("Pals"), the marketplace, voice and other extras.
 
-## Screenshots
+<details>
+<summary><b>More screenshots</b></summary>
 
 | Chat & code | Markdown tables | Vision | Models |
 |---|---|---|---|
@@ -21,6 +82,8 @@ personas ("Pals"), the marketplace, voice and other extras.
 | Hugging Face | Model settings | Storage | Settings |
 |---|---|---|---|
 | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="200" alt="Hugging Face GGUF files"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="200" alt="Per-model settings"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7.png" width="200" alt="Storage screen"> | <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8.png" width="200" alt="Settings screen"> |
+
+</details>
 
 ## Features
 
