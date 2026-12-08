@@ -1,0 +1,84 @@
+# Temporary, on the probe branch only: CPU emulator comparison of main and the PR head.
+name: Perf probe
+
+on:
+  push:
+    branches: [probe/kv-perf]
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: a9cb83da064007c01702c98d885332df0ab96549
+  LOMIO_CCACHE: "1"
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 2G
+  CCACHE_NOHASHDIR: "true"
+  CMAKE_BUILD_PARALLEL_LEVEL: "4"
+  RUNS: "5"
+  MODEL_URL: https://huggingface.co/ggml-org/SmolVLM-256M-Instruct-GGUF/resolve/b9e4379657e1450d04d02eec8e345667265b0a00/SmolVLM-256M-Instruct-Q8_0.gguf
+  MODEL_SHA256: 2a31195d3769c0b0fd0a4906201666108834848db768af11de1d2cef7cd35e65
+
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+          path: head
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.BASE_SHA }}
+          submodules: recursive
+          persist-credentials: false
+          path: base
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - name: Install NDK and CMake
+        run: sdkmanager --install "ndk;30.0.16248370" "cmake;3.31.6" > /dev/null
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          key: perf-probe
+          restore-keys: llama-
+          max-size: 2G
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build the head app and the probe test APK
+        run: cd head/android && ./gradlew --max-workers=4 -Plomio.abis=x86_64 assembleDebug assembleDebugAndroidTest
+      - name: Build the base app
+        run: cd base/android && ./gradlew --max-workers=4 -Plomio.abis=x86_64 assembleDebug
+      - name: Collect APKs and the model
+        run: |
+          mkdir -p apk models
+          cp head/android/app/build/outputs/apk/debug/app-debug.apk apk/app-after.apk
+          cp head/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk apk/test.apk
+          cp base/android/app/build/outputs/apk/debug/app-debug.apk apk/app-before.apk
+          curl -fsSL --retry 3 -o models/model.gguf "$MODEL_URL"
+          echo "$MODEL_SHA256  models/model.gguf" | sha256sum -c
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          MODEL: models/model.gguf
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: bash head/scripts/ci/perf-probe.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-probe
+          path: perf-out/
