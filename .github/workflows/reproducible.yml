@@ -11,7 +11,12 @@ on:
     paths:
       - .github/workflows/reproducible.yml
       - scripts/ci/repro-compare.sh
-      - android/llama/src/main/cpp/CMakeLists.txt
+      - android/llama/src/main/cpp/**
+      # The native sources: a submodule bump shows up as a change of the submodule's own path.
+      - .gitmodules
+      - android/llama/llama.cpp
+      - android/llama/kleidiai
+      - android/llama/opencl/OpenCL-Headers
       - android/**/build.gradle.kts
       - android/gradle/libs.versions.toml
   schedule:

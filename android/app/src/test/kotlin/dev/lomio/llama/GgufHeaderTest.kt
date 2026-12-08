@@ -346,7 +346,7 @@ class GgufHeaderTest {
     }
     val asArray = kvArray("split.no", T_UINT16.toLong(), 1, byteArrayOf(0, 0))
     assertRejected(GgufProblem.WRONG_VALUE_TYPE, file(listOf(asArray), emptyList()))
-    // ggml compares keys up to the first NUL, so this is `split.no` to it as well.
+    // ggml compares keys up to the first NUL, so a key holding one is judged as `split.no` too.
     assertRejected(GgufProblem.WRONG_VALUE_TYPE, file(listOf(kvOfType("split.no\u0000tail", T_UINT32)), emptyList()))
   }
 
@@ -361,6 +361,7 @@ class GgufHeaderTest {
         "general.description" to T_STRING,
         "clip.projector_type" to T_STRING,
         "clip.vision.projector_type" to T_STRING,
+        "clip.gen.audio.default_voice" to T_STRING,
         "clip.minicpmv_version" to T_INT32,
         "clip.vision.image_size" to T_UINT32,
         "clip.vision.patch_size" to T_UINT32,

@@ -145,6 +145,60 @@ Things F-Droid checks, and where we stand:
 - **Reproducible builds.** These let F-Droid ship the developer-signed APK instead of signing
   its own. See the next section.
 
+## Updating llama.cpp
+
+llama.cpp is a submodule pinned to an upstream commit (`android/llama/llama.cpp`). Dependabot
+proposes an update once a month (`.github/dependabot.yml`): the newest `vX.Y.Z` release tag above
+the pin, or the tip of upstream's default branch if there is none. It only opens a pull request;
+a person reviews and merges it. To update by hand, for example to a `bNNNN` build tag:
+
+```sh
+cd android/llama/llama.cpp
+git fetch --depth 1 origin refs/tags/bNNNN:refs/tags/bNNNN
+git checkout bNNNN
+cd .. && git add llama.cpp
+```
+
+What to do on the pull request, whoever opened it:
+
+1. **Read the upstream changes** that reach the app: `include/llama.h`, `common/chat.h`,
+   `common/common.h`, `common/sampling.h`, `tools/mtmd/mtmd*.h`, and the `CMakeLists.txt` files of
+   the root, `ggml`, `ggml/src`, `ggml/src/ggml-opencl` and `tools/mtmd`. Look for **new options
+   that default to ON**: they change the shipped libraries without a compile error. A shallow
+   submodule holds no history, so fetch both revisions before `git diff`.
+2. **Fix the JNI layer and CMake** (`android/llama/src/main/cpp`). If ggml asks for another
+   KleidiAI, the arm64 configure step fails and names the submodule to move. Move the OpenCL
+   headers only if the backend no longer compiles against them.
+3. **Re-audit the GGUF pre-validation** (`android/llama/src/main/kotlin/dev/lomio/llama/GgufHeader.kt`).
+   The native loader reads some metadata with typed accessors that abort the process on a file
+   storing another type, so the Kotlin check refuses such files first. Run
+   `python3 -I scripts/ci/audit-llama-gguf.py`, then:
+   - *projector key* messages: change `PROJECTOR_KEY_TYPES` to match
+     `tools/mtmd/mtmd-model.cpp`, and the cases in `GgufHeaderTest`;
+   - *tensor types*: extend `BLOCK_SIZES` / `TYPE_SIZES` from `ggml/src/ggml.c`;
+   - *raw accessor uses changed*: read the added or removed `gguf_get_val_*` / `gguf_get_arr_*`
+     calls. A new one reachable from loading a model or projector must check the stored type
+     itself, or get a check in `GgufHeader`. Then update `RAW_ACCESSORS` in the script.
+
+   The script counts; it can't judge a changed condition around an existing call. So also read the
+   upstream diff of `ggml/src/gguf.cpp` (`general.alignment` among others) and of
+   `src/llama-model-loader.cpp` (`split.no`), and check that the strings the JNI layer copies out
+   (`nativeReadGguf` and `nativeModelInfo` in `lomio_jni.cpp`) still have their length limits.
+4. **Update the written pin**: the JNI header comment, `README.md`, and
+   `docs/recommended-models.md`.
+
+What CI proves on such a pull request:
+
+| Check | Proves | Does not prove |
+|---|---|---|
+| llama.cpp pin audit | the projector key table, tensor type count and raw accessor counts match the pinned source | that an existing call's own check is still right |
+| Unit tests, screenshots, debug APK | both ABIs compile and link, the Kotlin GGUF checks hold, no `libOpenCL.so` is packaged, every `.so` is 16 KB aligned | anything at run time |
+| Emulator end-to-end | the real engine loads a tiny text model and a tiny vision model, chats, reuses its cache; the native reader survives wrong-typed metadata (x86_64, CPU) | arm64 CPU kernels, KleidiAI, the OpenCL GPU backend, other model families, speed |
+| Reproducible build | two arm64 release builds are identical | that F-Droid's environment builds the same bytes |
+
+Before a release that carries a new llama.cpp, run one chat on a real arm64 phone, and one with
+GPU acceleration on a Snapdragon phone if there is one: CI can't.
+
 ## Reproducible builds
 
 `.github/workflows/reproducible.yml` builds the unsigned arm64 release APK twice:
@@ -158,7 +212,7 @@ files are excluded. The result, and any differing entries, appear in the job sum
 libraries differ, the summary also shows the first differing strings, which usually point
 straight at the cause (a path or a date).
 
-It runs on pushes to main, weekly, by hand, and on PRs that touch the build.
+It runs on pushes to main, weekly, by hand, and on PRs that touch the build or move a submodule.
 
 What keeps the build reproducible:
 

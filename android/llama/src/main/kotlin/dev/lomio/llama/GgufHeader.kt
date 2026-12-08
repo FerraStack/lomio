@@ -103,10 +103,11 @@ object GgufHeader {
   private const val T_FLOAT64 = 12
 
   /**
-   * The scalar keys of a vision projector that the pinned llama.cpp (tools/mtmd/clip.cpp) reads with
-   * a `gguf_get_val_*` call for one type without looking at the stored type first. ggml asserts on a
-   * mismatch, which ends the process, so a projector that stores one of them as anything else is
-   * refused here. Array keys are not listed: clip.cpp checks their types itself and reports an error.
+   * The scalar keys of a vision projector that the pinned llama.cpp (tools/mtmd/mtmd-model.cpp) reads
+   * with a `gguf_get_val_*` call for one type without looking at the stored type first. ggml asserts
+   * on a mismatch, which ends the process, so a projector that stores one of them as anything else is
+   * refused here. Array keys are not listed: mtmd-model.cpp checks their types itself and reports an
+   * error. scripts/ci/audit-llama-gguf.py compares this table with the pinned source in CI.
    */
   private val PROJECTOR_KEY_TYPES: Map<String, Int> = buildMap {
     fun typed(type: Int, vararg keys: String) {
@@ -119,8 +120,8 @@ object GgufHeader {
     typed(
       T_STRING,
       "general.name", "general.description", "clip.projector_type", "clip.vision.projector_type", "clip.audio.projector_type",
-      "clip.gen.audio.projector_type", "clip.gen.audio.model_variant", "clip.vision.mm_patch_merge_type",
-      "clip.vision.image_resize_algo",
+      "clip.gen.audio.projector_type", "clip.gen.audio.model_variant", "clip.gen.audio.default_voice",
+      "clip.vision.mm_patch_merge_type", "clip.vision.image_resize_algo",
     )
     typed(T_INT32, "clip.minicpmv_version", "clip.gen.audio.sampling.top_k", "clip.gen.audio.sampling.penalty_last_n")
     typed(
@@ -291,10 +292,12 @@ object GgufHeader {
       val type = r.u32()
       if (type !in 0..T_FLOAT64.toLong()) fail(GgufProblem.BAD_TYPE)
       r.charge(KV_OVERHEAD + 2 * keyLen)
-      // ggml finds keys with strcmp, so for it a stored key ends at its first NUL byte.
+      // ggml finds keys with strcmp, so a stored key is judged up to its first NUL byte (the pinned
+      // ggml also refuses a key that holds one).
       val nul = key.indexOf(0)
       val name = String(key, 0, if (nul < 0) key.size else nul, Charsets.UTF_8)
-      // llama.cpp reads the index of each further part of a split model with gguf_get_val_u16.
+      // llama.cpp reads the index of each further part of a split model with gguf_get_val_u16. The
+      // pinned loader checks the type first; this refuses the file before it gets that far.
       if (name == SPLIT_NO_KEY && type.toInt() != T_UINT16) fail(GgufProblem.WRONG_VALUE_TYPE)
       if (projector) PROJECTOR_KEY_TYPES[name]?.let { if (type.toInt() != it) fail(GgufProblem.WRONG_VALUE_TYPE) }
       if (name == ALIGNMENT_KEY) {

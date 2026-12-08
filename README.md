@@ -57,7 +57,7 @@ personas ("Pals"), the marketplace, voice and other extras.
   - A Storage screen (Models → storage icon): each model's size on disk and when it was last
     used, free space, one-step clean-up of models not loaded in 30 days, leftover files from
     unfinished downloads or imports, and temporary files.
-- Engine: llama.cpp v0.9.0 through a small JNI layer.
+- Engine: llama.cpp b13071 through a small JNI layer.
   - Chat templates come from the GGUF via llama.cpp's own `common_chat`.
   - The KV cache is reused when the prompt starts the same as the last one.
   - Prompt cache: when you switch to another chat, the KV cache of the one you leave is saved
@@ -152,7 +152,7 @@ Rust: see the decision update at the top of [docs/RESEARCH.md](docs/RESEARCH.md)
 
 ```
 android/
-├── llama/                 Android library: llama.cpp (git submodule, pinned to v0.9.0)
+├── llama/                 Android library: llama.cpp (git submodule, pinned to b13071)
 │   ├── llama.cpp/         ← submodule
 │   └── src/main/
 │       ├── cpp/           CMakeLists.txt + lomio_jni.cpp (load, chat templates, streaming,
@@ -230,12 +230,15 @@ ccache.
 
 ## CI
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) has three jobs:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) has four jobs. **`llama-audit`** checks that the
+GGUF pre-validation still matches the pinned llama.cpp sources
+([Updating llama.cpp](docs/RELEASING.md#updating-llamacpp)). The other three:
 
 1. **`android`**:
    - checks out the repo with submodules and installs the NDK and CMake
    - runs `testDebugUnitTest`: JVM and Robolectric tests, plus Roborazzi screenshots
-   - builds `assembleDebug` and uploads the APK and the screenshots as artifacts
+   - builds `assembleDebug`, checks the native libraries (no `libOpenCL.so`, 16 KB alignment)
+     and uploads the APK and the screenshots as artifacts
 2. **`emulator`** (pull requests and manual runs only), on an API 35 x86_64 emulator with the
    Pixel 7 profile:
    - captures the launch screen
@@ -279,11 +282,12 @@ ccache.
 
 [`screenshots-cleanup.yml`](.github/workflows/screenshots-cleanup.yml) deletes a PR's
 screenshots when it closes and squashes the branch weekly. All actions are pinned to commit
-SHAs (Dependabot proposes updates); workflows default to `contents: read`.
+SHAs (Dependabot proposes updates, and a monthly llama.cpp one); workflows default to
+`contents: read`.
 
 [`reproducible.yml`](.github/workflows/reproducible.yml) builds the unsigned arm64 release APK
 twice, on two runners, in two checkout paths, without caches, and compares the APKs entry by
-entry (on main, weekly, and on PRs that touch the build).
+entry (on main, weekly, and on PRs that touch the build or move a submodule).
 [`release.yml`](.github/workflows/release.yml) builds, verifies, externally signs, and publishes
 signed arm64 APKs with `SHA256SUMS` to GitHub Releases on `v*` tags. The store listing for F-Droid
 lives in `fastlane/metadata/android/` (en-US, ru, uk). See [docs/RELEASING.md](docs/RELEASING.md).

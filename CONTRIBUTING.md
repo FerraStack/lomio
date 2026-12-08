@@ -23,8 +23,9 @@ Thanks for helping. A few ground rules keep the app small and trustworthy:
   state. This keeps screenshot tests free of fakes.
 - Put pure logic in `app/.../domain` with plain JUnit tests; database code gets Robolectric
   tests; network code gets MockWebServer tests.
-- Native code lives only in `android/llama`. Bumping llama.cpp means moving the submodule to a
-  new release tag, fixing the JNI layer if the API changed, and letting CI build both ABIs.
+- Native code lives only in `android/llama`. Updating llama.cpp is more than moving the
+  submodule: the JNI layer and the GGUF safety checks follow it. See
+  [Updating llama.cpp](docs/RELEASING.md#updating-llamacpp).
 - Kotlin: official style, 2-space indent, 100-column soft limit.
 
 ## License
