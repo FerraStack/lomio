@@ -39,8 +39,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -157,15 +157,17 @@ private fun SearchPane(state: HfUiState, actions: HfActions) {
             Row(verticalAlignment = Alignment.CenterVertically) {
               Text(m.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
               Spacer(Modifier.size(12.dp))
-              // Icon and number are one spoken fact ("Downloads: 1.2M"), not a bare number.
+              // Icon and number are one spoken fact ("Downloads: 1.2M"), not a bare number. It is
+              // merged into the clickable row, so the row is one stop for a screen reader: a
+              // mergeDescendants node in here would be a stop of its own.
               val downloads = stringResource(R.string.hf_downloads_count, Format.count(m.downloads))
-              Row(Modifier.semantics(mergeDescendants = true) { contentDescription = downloads }, verticalAlignment = Alignment.CenterVertically) {
+              Row(Modifier.clearAndSetSemantics { contentDescription = downloads }, verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Download, null, Modifier.size(14.dp))
                 Text(Format.count(m.downloads), style = MaterialTheme.typography.bodySmall)
               }
               Spacer(Modifier.size(8.dp))
               val likes = stringResource(R.string.hf_likes_count, Format.count(m.likes))
-              Row(Modifier.semantics(mergeDescendants = true) { contentDescription = likes }, verticalAlignment = Alignment.CenterVertically) {
+              Row(Modifier.clearAndSetSemantics { contentDescription = likes }, verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.FavoriteBorder, null, Modifier.size(14.dp))
                 Text(Format.count(m.likes), style = MaterialTheme.typography.bodySmall)
               }
