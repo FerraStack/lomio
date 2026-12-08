@@ -120,6 +120,14 @@ class TextFilesTest {
   }
 
   @Test
+  fun aFileFarOverTheBudgetIsNotTokenizedWhole() = runTest {
+    val counted = mutableListOf<Int>()
+    val fitted = TextFiles.fit("word ".repeat(20_000), 100) { counted += it.length; (it.length + 3) / 4 }!!
+    assertTrue(fitted.cut)
+    assertTrue("handed to the tokenizer: $counted", counted.all { it <= 1_600 })
+  }
+
+  @Test
   fun aDenseTailIsCutAgainUntilItFits() = runTest {
     // Cheap at the front, dear at the end: the first proportional cut is still over.
     val text = "d".repeat(100) + " ".repeat(900)

@@ -218,7 +218,10 @@ object TextFiles {
    */
   suspend fun fit(text: String, budget: Int, count: suspend (String) -> Int?): FittedText? {
     if (budget <= 0) return null
-    var candidate = text
+    // Text never averages this many bytes a token, so a long file is not tokenized whole (on the
+    // engine's one thread) only to learn that it is far too long.
+    var candidate = cutToBytes(text, minOf(budget.toLong() * PRECUT_BYTES_PER_TOKEN, MAX_TEXT_BYTES.toLong()).toInt())
+    if (candidate.isEmpty()) return null
     repeat(FIT_ROUNDS) {
       val tokens = count(candidate) ?: return fitByBytes(text, budget)
       if (tokens <= budget) return FittedText(candidate, tokens, candidate.length < text.length)
@@ -236,6 +239,7 @@ object TextFiles {
   }
 
   private const val FIT_ROUNDS = 8
+  private const val PRECUT_BYTES_PER_TOKEN = 16
 
   /**
    * What the model reads for a message: each file, fenced and labelled with its name, then the

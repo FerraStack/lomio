@@ -134,6 +134,13 @@ class ChatArchive(
     private fun rowBytes(vararg texts: String?): Long = texts.sumOf { utf8Size(it) + COLUMN_OVERHEAD }
 
     /**
+     * What a message's files add to its row, as they are stored. Nothing when it has none, so a backup
+     * from before files existed fits exactly as it did.
+     */
+    private fun filesBytes(files: List<TextFile>?): Long =
+      TextFiles.encode(files.orEmpty())?.let { rowBytes(it) } ?: 0
+
+    /**
      * Whether every row [c] would be stored as (ids and links included) can be read back. Import and
      * export both ask this, so an export never holds a chat that an import would refuse.
      */
@@ -142,10 +149,8 @@ class ChatArchive(
       if (listOfNotNull(c.id, c.leafId).any { it.length > MAX_ID_CHARS }) return false
       return c.messages.all { m ->
         listOfNotNull(m.id, m.parentId).none { it.length > MAX_ID_CHARS } &&
-          rowBytes(
-            m.id, c.id, m.parentId, m.role, m.content, m.reasoning, m.status, m.model, m.statsJson,
-            TextFiles.encode(m.files.orEmpty()),
-          ) <= MAX_ROW_BYTES
+          rowBytes(m.id, c.id, m.parentId, m.role, m.content, m.reasoning, m.status, m.model, m.statsJson) +
+            filesBytes(m.files) <= MAX_ROW_BYTES
       }
     }
 
