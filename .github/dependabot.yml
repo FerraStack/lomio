@@ -9,3 +9,16 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # llama.cpp, as a pull request a person reviews and merges; nothing is merged automatically.
+  # Dependabot takes the newest vX.Y.Z release tag above the pin, else the tip of the default
+  # branch. Procedure for the review: docs/RELEASING.md, "Updating llama.cpp".
+  - package-ecosystem: gitsubmodule
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    # Only llama.cpp: KleidiAI must stay at the version ggml asks for (CMakeLists.txt checks it),
+    # and both it and the OpenCL headers move only together with a llama.cpp update that needs it.
+    allow:
+      - dependency-name: android/llama/llama.cpp

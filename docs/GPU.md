@@ -14,6 +14,8 @@ GPU acceleration (experimental)**.
     `<uses-native-library android:name="libOpenCL.so" android:required="false"/>`.
   - The OpenCL kernels are embedded in the library and compiled by the driver on first use. The
     compiled programs are cached in `cacheDir/opencl-kernels`.
+  - Qualcomm's closed binary kernel library is not used: `GGML_OPENCL_USE_ADRENO_BIN_KERNELS`
+    is off, so the backend never looks for `libadreno-opencl-kernels.so`.
 - **Lazy loading.** The backend is renamed on purpose: `ggml_backend_load_all_from_path()` only
   loads `libggml-*.so`, so it never picks this one up. `liblomio-opencl.so` is loaded only when
   a model loads with GPU layers. A phone whose OpenCL driver misbehaves is untouched unless the

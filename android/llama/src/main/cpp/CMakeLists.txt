@@ -58,7 +58,10 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
         # never packaged (see packaging.jniLibs.excludes); at runtime the vendor's own
         # /vendor/lib64/libOpenCL.so is used (AndroidManifest: uses-native-library).
         set(LOMIO_OPENCL_HEADERS ${CMAKE_CURRENT_LIST_DIR}/../../../opencl/OpenCL-Headers)
-        file(GLOB LOMIO_OPENCL_SOURCES ${LLAMA_SRC}/ggml/src/ggml-opencl/*.cpp)
+        # Recursive: the backend keeps most of its ops in ops/, and headers can call cl* too.
+        file(GLOB_RECURSE LOMIO_OPENCL_SOURCES
+             ${LLAMA_SRC}/ggml/src/ggml-opencl/*.cpp
+             ${LLAMA_SRC}/ggml/src/ggml-opencl/*.h)
         set(LOMIO_CL_FUNCS "")
         foreach(src ${LOMIO_OPENCL_SOURCES})
             file(READ ${src} content)
@@ -78,6 +81,11 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
         set(GGML_OPENCL                    ON  CACHE BOOL "" FORCE)
         set(GGML_OPENCL_EMBED_KERNELS      ON  CACHE BOOL "" FORCE)
         set(GGML_OPENCL_USE_ADRENO_KERNELS ON  CACHE BOOL "" FORCE)
+        # ggml defaults these ON. They make the backend dlopen Qualcomm's closed binary kernel
+        # library (libadreno-opencl-kernels.so), and fetch it at configure time on some hosts:
+        # neither belongs in an F-Droid build. Only the kernels built from source are used.
+        set(GGML_OPENCL_USE_ADRENO_BIN_KERNELS   OFF CACHE BOOL "" FORCE)
+        set(GGML_OPENCL_ADRENO_BIN_KERNELS_FETCH OFF CACHE BOOL "" FORCE)
     endif()
 elseif(ANDROID_ABI STREQUAL "x86_64")
     # Emulator only: a single baseline module (x86-64 Android ABI guarantees SSE4.2).

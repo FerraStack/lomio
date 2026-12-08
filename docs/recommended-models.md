@@ -11,7 +11,7 @@ on 2026-12-02 UTC; release dates come from the publishers. Sizes are exact bytes
    `text-generation` / `image-text-to-text`) and pick candidates per tier.
 2. Check the architecture is supported by the llama.cpp revision pinned in
    `android/llama/llama.cpp` (list below), and that a vision model's projector type exists in
-   `tools/mtmd/clip-impl.h` at that revision.
+   `tools/mtmd/mtmd-impl.h` at that revision.
 3. Edit the JSON in display order. Pin the verified Hub commit so sizes and SHA-256 values
    cannot drift. Catalog v1 requires a single GGUF for weights and, if used, a single GGUF for
    the projector. Do not put a numbered GGUF shard in either field.
@@ -20,17 +20,17 @@ on 2026-12-02 UTC; release dates come from the publishers. Sizes are exact bytes
 
 ## llama.cpp support at the pinned revision
 
-The submodule points at llama.cpp commit `cd959bae99ff` (2026-11-04, "bump version to 0.9.0").
-Read from that revision on GitHub:
+The submodule points at llama.cpp commit `309dc3403ad7` (tag `b13071`). The rows below were
+re-read from that revision's source on 2026-12-08; the list itself was chosen on 2026-12-02:
 
 | Need | Where | Result |
 |---|---|---|
 | `qwen35` (Qwen3.5 text) | `src/llama-arch.cpp` | supported |
-| Bonsai 2 `Q2_0` and its Hadamard rotation | `src/models/qwen35.cpp`, `ggml/src/ggml-cpu/arch/arm/quants.c` | pin is 554 commits ahead of the publisher's minimum [b11556](https://github.com/ggml-org/llama.cpp/releases/tag/b11556); ARM `Q2_0` dot product is present |
+| Bonsai 2 `Q2_0` and its Hadamard rotation | `src/models/qwen35.cpp`, `ggml/src/ggml-cpu/arch/arm/quants.c` | pin is 1,515 builds ahead of the publisher's minimum [b11556](https://github.com/ggml-org/llama.cpp/releases/tag/b11556); ARM `Q2_0` dot product is present |
 | `gemma4` (Gemma 4) | `src/llama-arch.cpp` | supported |
 | `lfm3` (LFM3) | `src/llama-arch.cpp` | supported |
-| Qwen3.5 vision projector | `conversion/qwen3vl.py` registers `Qwen3_5ForConditionalGeneration`; `qwen3vl_merger` in `tools/mtmd/clip-impl.h` | supported |
-| Gemma 4 vision projector | `gemma4v` in `tools/mtmd/clip-impl.h`, `tools/mtmd/models/gemma4v.cpp` | supported |
+| Qwen3.5 vision projector | `conversion/qwen3vl.py` registers `Qwen3_5ForConditionalGeneration`; `qwen3vl_merger` in `tools/mtmd/mtmd-impl.h` | supported |
+| Gemma 4 vision projector | `gemma4v` in `tools/mtmd/mtmd-impl.h`, `tools/mtmd/models/gemma4v.cpp` | supported |
 | libmtmd in the app's build | `android/llama/src/main/cpp/CMakeLists.txt` links `mtmd` | yes |
 
 No bump is needed for the chosen list.
@@ -121,15 +121,16 @@ Notes:
 ## Deferred
 
 - **Microsoft Aion-1.0-Instruct 2.3B** ([model](https://huggingface.co/microsoft/Aion-1.0-Instruct-2.3B),
-  MIT, 2026-11-18): newest small instruct model found, but the architecture (`aion_instruct`)
-  does not exist in `src/llama-arch.cpp` at the pinned llama.cpp revision and there is no
-  publisher GGUF yet (only community conversions). Revisit after a llama.cpp bump.
+  MIT, 2026-11-18): newest small instruct model found on 2026-12-02, but the architecture
+  (`aion_instruct`) does not exist in `src/llama-arch.cpp` at the pinned llama.cpp revision
+  (checked again at `b13071`, 2026-12-08) and there is no publisher GGUF yet (only community
+  conversions). Revisit after a later llama.cpp update.
 - Remote catalog refresh (fetching this list from a server) was out of scope for this change;
   the JSON asset is the single place to edit.
 
 ## Sources
 
 - Hugging Face model, tree and file pages linked above (read via the public API on 2026-12-02).
-- llama.cpp at the pinned commit: [`src/llama-arch.cpp`](https://github.com/ggml-org/llama.cpp/blob/cd959bae99ff4bed22bef2604f45241c09bbb8c8/src/llama-arch.cpp),
-  [`tools/mtmd/clip-impl.h`](https://github.com/ggml-org/llama.cpp/blob/cd959bae99ff4bed22bef2604f45241c09bbb8c8/tools/mtmd/clip-impl.h),
-  [`conversion/qwen3vl.py`](https://github.com/ggml-org/llama.cpp/blob/cd959bae99ff4bed22bef2604f45241c09bbb8c8/conversion/qwen3vl.py).
+- llama.cpp at the pinned commit: [`src/llama-arch.cpp`](https://github.com/ggml-org/llama.cpp/blob/309dc3403ad7ce504ef0dec3d3cae079d08e0616/src/llama-arch.cpp),
+  [`tools/mtmd/mtmd-impl.h`](https://github.com/ggml-org/llama.cpp/blob/309dc3403ad7ce504ef0dec3d3cae079d08e0616/tools/mtmd/mtmd-impl.h),
+  [`conversion/qwen3vl.py`](https://github.com/ggml-org/llama.cpp/blob/309dc3403ad7ce504ef0dec3d3cae079d08e0616/conversion/qwen3vl.py).

@@ -1,4 +1,4 @@
-// Lomio JNI bridge over llama.cpp (v0.9.0 API).
+// Lomio JNI bridge over llama.cpp (b13071 API).
 //
 // Ideas (backend loading, batch decoding, bench loop) follow llama.cpp's own MIT-licensed
 // examples/llama.android (ai_chat.cpp, Copyright (c) 2023-2026 The ggml authors); the code
@@ -361,7 +361,7 @@ Prompt tokenize_prompt(Session * s, const common_chat_prompt & rendered, const s
 
     if (image_paths.empty() || !s->mtmd) {
         for (const auto & part : rendered.parts) {
-            for (llama_token t : common_tokenize(vocab, part.text, /*add_special=*/false, /*parse_special=*/!part.is_input)) {
+            for (llama_token t : common_tokenize(vocab, part.text, /*add_special=*/false, /*parse_special=*/!part.is_input())) {
                 out.add_text(t);
             }
         }
@@ -378,17 +378,17 @@ Prompt tokenize_prompt(Session * s, const common_chat_prompt & rendered, const s
             const size_t m = part.text.find(prefix, at);
             const size_t close = m == std::string::npos ? std::string::npos : part.text.find("__>", m + prefix.size());
             if (m == std::string::npos || close == std::string::npos) {
-                if (at < part.text.size()) pieces.push_back({part.text.substr(at), !part.is_input});
+                if (at < part.text.size()) pieces.push_back({part.text.substr(at), !part.is_input()});
                 break;
             }
-            if (m > at) pieces.push_back({part.text.substr(at, m - at), !part.is_input});
+            if (m > at) pieces.push_back({part.text.substr(at, m - at), !part.is_input()});
             const std::string idx = part.text.substr(m + prefix.size(), close - m - prefix.size());
             const bool numeric = !idx.empty() && idx.size() < 7 && idx.find_first_not_of("0123456789") == std::string::npos;
             const int k = numeric ? std::stoi(idx) : -1;
             if (k >= 0 && k < static_cast<int>(image_paths.size())) {
                 pieces.push_back({"", false, k});
             } else {
-                pieces.push_back({part.text.substr(m, close + 3 - m), !part.is_input});
+                pieces.push_back({part.text.substr(m, close + 3 - m), !part.is_input()});
             }
             at = close + 3;
         }
