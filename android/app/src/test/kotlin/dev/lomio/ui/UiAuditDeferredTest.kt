@@ -9,16 +9,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -177,58 +180,87 @@ class UiAuditDeferredTest {
 
   // The sort chips scroll sideways and the last one is cut by that edge on a phone, so the frame audit
   // runs on a tablet-wide window; on the phone only the new elements are checked, each whole.
-  private fun hfCounts(dark: Boolean, downloads: String, likes: String, audit: Boolean = false) {
+  // The language is part of every frame name: without it the locales overwrite each other's capture.
+  private fun hfCounts(dark: Boolean, language: String, downloads: String, likes: String, audit: Boolean = false) {
     setContent(dark) { HfSearchScreen(HfUiState(results = listOf(hit), searched = true), HfActions()) }
-    compose.onNodeWithContentDescription(downloads).assertWhollyVisible("the downloads count")
-    compose.onNodeWithContentDescription(likes).assertWhollyVisible("the likes count")
-    if (audit) compose.assertFrameIsClean("hf counts ${suffix(dark)}")
-    shot(if (audit) "hf_search_counts_wide" else "hf_search_counts", dark)
+    // Unmerged: in the merged tree the whole row is one node, and the counts themselves are checked here.
+    compose.onNodeWithContentDescription(downloads, useUnmergedTree = true).assertWhollyVisible("the downloads count")
+    compose.onNodeWithContentDescription(likes, useUnmergedTree = true).assertWhollyVisible("the likes count")
+    compose.onNodeWithText("1.2M", useUnmergedTree = true).assertWhollyVisible("the downloads number")
+    compose.onNodeWithText("340", useUnmergedTree = true).assertWhollyVisible("the likes number")
+    if (audit) compose.assertFrameIsClean("hf counts $language ${suffix(dark)}")
+    shot(if (audit) "hf_search_counts_wide_$language" else "hf_search_counts_$language", dark)
   }
 
-  @Test fun hfCountsAreSpokenLight() = hfCounts(false, "Downloads: 1.2M", "Likes: 340")
+  @Test fun hfCountsAreSpokenLight() = hfCounts(false, "en", "Downloads: 1.2M", "Likes: 340")
 
-  @Test fun hfCountsAreSpokenDark() = hfCounts(true, "Downloads: 1.2M", "Likes: 340")
+  @Test fun hfCountsAreSpokenDark() = hfCounts(true, "en", "Downloads: 1.2M", "Likes: 340")
 
   @Test @Config(qualifiers = "+ru")
-  fun hfCountsAreSpokenInRussian() = hfCounts(false, "Загрузок: 1.2M", "Отметок «нравится»: 340")
+  fun hfCountsAreSpokenInRussian() = hfCounts(false, "ru", "Загрузок: 1.2M", "Отметок «нравится»: 340")
 
   @Test @Config(qualifiers = "+uk")
-  fun hfCountsAreSpokenInUkrainian() = hfCounts(false, "Завантажень: 1.2M", "Вподобань: 340")
+  fun hfCountsAreSpokenInUkrainian() = hfCounts(false, "uk", "Завантажень: 1.2M", "Вподобань: 340")
 
-  private fun hfNoResults(dark: Boolean, message: String, audit: Boolean = false) {
+  // In the merged tree a row's children are the descendants a screen reader stops on by themselves, so
+  // none means one stop; the row then carries everything it says and the tap that opens the repo.
+  @Test
+  fun hfSearchResultRowIsOneStopForAScreenReader() {
+    val gated = HfModel("meta/llama-GGUF", "meta", 15, 2, null, true)
+    val opened = mutableListOf<String>()
+    setContent(dark = false) {
+      HfSearchScreen(HfUiState(results = listOf(hit, gated), searched = true), HfActions(onOpenRepo = { opened += it }))
+    }
+    val rows =
+      listOf(
+        Triple("qwen-coder-GGUF", "org", listOf("Downloads: 1.2M", "Likes: 340")),
+        Triple("llama-GGUF", "meta", listOf("Gated", "Downloads: 15", "Likes: 2")),
+      )
+    for ((name, author, descriptions) in rows) {
+      val row = compose.onNode(hasText(name) and hasClickAction())
+      row.onChildren().assertCountEquals(0)
+      val said = row.fetchSemanticsNode().config
+      assertEquals(listOf(name, author), said[SemanticsProperties.Text].map { it.text })
+      assertEquals(descriptions, said[SemanticsProperties.ContentDescription])
+    }
+    compose.onNode(hasText("llama-GGUF") and hasClickAction()).performClick()
+    assertEquals(listOf("meta/llama-GGUF"), opened)
+  }
+
+  private fun hfNoResults(dark: Boolean, language: String, message: String, audit: Boolean = false) {
     setContent(dark) { HfSearchScreen(HfUiState(query = "zzzz", searched = true), HfActions()) }
     compose.onNodeWithText(message).assertWhollyVisible("the no-result message")
-    if (audit) compose.assertFrameIsClean("hf no results ${suffix(dark)}")
-    shot(if (audit) "hf_search_no_results_wide" else "hf_search_no_results", dark)
+    if (audit) compose.assertFrameIsClean("hf no results $language ${suffix(dark)}")
+    shot(if (audit) "hf_search_no_results_wide_$language" else "hf_search_no_results_$language", dark)
   }
 
-  @Test fun hfSearchWithNoHitSaysSoLight() = hfNoResults(false, "No models found. Try other words.")
+  @Test fun hfSearchWithNoHitSaysSoLight() = hfNoResults(false, "en", "No models found. Try other words.")
 
-  @Test fun hfSearchWithNoHitSaysSoDark() = hfNoResults(true, "No models found. Try other words.")
-
-  @Test @Config(qualifiers = "en-w800dp-h640dp")
-  fun hfCountsFrameIsCleanOnAWideWindowLight() = hfCounts(false, "Downloads: 1.2M", "Likes: 340", audit = true)
+  @Test fun hfSearchWithNoHitSaysSoDark() = hfNoResults(true, "en", "No models found. Try other words.")
 
   @Test @Config(qualifiers = "en-w800dp-h640dp")
-  fun hfCountsFrameIsCleanOnAWideWindowDark() = hfCounts(true, "Downloads: 1.2M", "Likes: 340", audit = true)
+  fun hfCountsFrameIsCleanOnAWideWindowLight() = hfCounts(false, "en", "Downloads: 1.2M", "Likes: 340", audit = true)
 
   @Test @Config(qualifiers = "en-w800dp-h640dp")
-  fun hfNoResultsFrameIsCleanOnAWideWindowLight() = hfNoResults(false, "No models found. Try other words.", audit = true)
+  fun hfCountsFrameIsCleanOnAWideWindowDark() = hfCounts(true, "en", "Downloads: 1.2M", "Likes: 340", audit = true)
 
   @Test @Config(qualifiers = "en-w800dp-h640dp")
-  fun hfNoResultsFrameIsCleanOnAWideWindowDark() = hfNoResults(true, "No models found. Try other words.", audit = true)
+  fun hfNoResultsFrameIsCleanOnAWideWindowLight() = hfNoResults(false, "en", "No models found. Try other words.", audit = true)
+
+  @Test @Config(qualifiers = "en-w800dp-h640dp")
+  fun hfNoResultsFrameIsCleanOnAWideWindowDark() = hfNoResults(true, "en", "No models found. Try other words.", audit = true)
 
   @Test @Config(qualifiers = "ru-w800dp-h640dp")
-  fun hfNoResultsFrameIsCleanOnAWideWindowRussian() = hfNoResults(false, "Моделей не найдено. Попробуйте другие слова.", audit = true)
+  fun hfNoResultsFrameIsCleanOnAWideWindowRussian() = hfNoResults(false, "ru", "Моделей не найдено. Попробуйте другие слова.", audit = true)
 
   @Test @Config(qualifiers = "+ru")
-  fun hfSearchWithNoHitSaysSoInRussian() = hfNoResults(false, "Моделей не найдено. Попробуйте другие слова.")
+  fun hfSearchWithNoHitSaysSoInRussian() = hfNoResults(false, "ru", "Моделей не найдено. Попробуйте другие слова.")
 
   @Test @Config(qualifiers = "+uk")
-  fun hfSearchWithNoHitSaysSoInUkrainian() = hfNoResults(false, "Моделей не знайдено. Спробуйте інші слова.")
+  fun hfSearchWithNoHitSaysSoInUkrainian() = hfNoResults(false, "uk", "Моделей не знайдено. Спробуйте інші слова.")
 
   @Test
-  fun hfSearchNotAnsweredYetSaysNothingFound() {
+  fun hfSearchNotAnsweredYetDoesNotSayNothingFound() {
     setContent(dark = false) { HfSearchScreen(HfUiState(query = "zz"), HfActions()) }
     compose.onNodeWithText("No models found. Try other words.").assertDoesNotExist()
   }
