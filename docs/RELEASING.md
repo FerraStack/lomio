@@ -223,7 +223,7 @@ APK's `lib/` folder: `arm64-v8a` only (the release build type's `abiFilters` in
 `android/app/build.gradle.kts`; debug builds are not filtered), the engine present and no
 `libOpenCL.so`.
 
-It runs on pushes to main, weekly, by hand, and on PRs that touch the build or move a submodule.
+The workflow runs on pushes to main, weekly, by hand, and on PRs that touch the build or move a submodule.
 
 What keeps the build reproducible:
 

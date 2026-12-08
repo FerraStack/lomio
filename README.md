@@ -223,10 +223,10 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME isn't se
 Faster local builds:
 
 - `-Plomio.abis=arm64-v8a` builds llama.cpp for one ABI only.
-
-The release APK holds `arm64-v8a` native libraries only, whatever `-Plomio.abis` says; debug
-builds keep `x86_64` for emulators.
 - On a shared machine, add `--max-workers=4` and `CMAKE_BUILD_PARALLEL_LEVEL=4`.
+
+The release APK never holds native libraries for another ABI than `arm64-v8a`, whatever
+`-Plomio.abis` says; debug builds are not filtered, so emulators get `x86_64`.
 
 The first build compiles llama.cpp: about 10–20 minutes per ABI on a laptop. CI caches it with
 ccache.
