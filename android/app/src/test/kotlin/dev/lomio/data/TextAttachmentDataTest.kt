@@ -1,5 +1,6 @@
 package dev.lomio.data
 
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.data.db.LomioDatabase
@@ -7,18 +8,31 @@ import dev.lomio.data.db.MessageRole
 import dev.lomio.data.transfer.ArchiveException
 import dev.lomio.data.transfer.ArchiveRowTooLargeException
 import dev.lomio.data.transfer.ChatArchive
+import dev.lomio.data.transfer.ImportResult
 import dev.lomio.domain.FileRefusal
+import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.TextFile
 import dev.lomio.domain.TextFiles
 import dev.lomio.domain.UiTextFile
+import dev.lomio.domain.UnreadableData
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.logging.Handler
+import java.util.logging.LogRecord
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -225,6 +239,111 @@ class TextAttachmentDataTest {
       json.substringAfter("\"conversations\""),
       ChatArchive(target).exportJson().substringAfter("\"conversations\""),
     )
+  }
+
+  private fun versionOf(export: String) =
+    Json.parseToJsonElement(export).jsonObject.getValue("version").jsonPrimitive.int
+
+  @Test
+  fun onlyAnExportWithFilesIsVersion2AndBothVersionsImport() = runTest {
+    // A build from before files refuses anything over 1, so it never imports a chat without its files.
+    val chats = ChatRepository(source)
+    val plain = chats.create(null, "Plain")
+    chats.addMessage(plain.id, MessageRole.USER, "no files here")
+    val v1 = ChatArchive(source).exportJson()
+    assertEquals(1, versionOf(v1))
+
+    val withFiles = seed()
+    val v2 = ChatArchive(source).exportJson()
+    assertEquals("one message with files is enough", 2, versionOf(v2))
+    assertEquals("a chosen chat without files stays 1", 1, versionOf(ChatArchive(source).exportJson(listOf(plain.id))))
+
+    assertEquals(1, ChatArchive(target).importJson(v1).imported)
+    assertEquals(ImportResult(imported = 1, skipped = 1), ChatArchive(target).importJson(v2))
+    assertEquals(listOf(notes, table), TextFiles.decodeStored(ChatRepository(target).messages(withFiles).first().files))
+  }
+
+  @Test
+  fun theMessageListIsMappedOffTheMainThread() = runBlocking {
+    // The path mapping runs in the same step that decodes the stored files.
+    var mappedOn: Thread? = null
+    val chats = ChatRepository(source, attachmentPath = { mappedOn = Thread.currentThread(); it })
+    val c = chats.create(null, "Threads")
+    chats.addMessage(c.id, MessageRole.USER, "q", attachments = listOf("a.jpg"), files = listOf(table))
+    val main = Looper.getMainLooper().thread
+    assertSame("collected on the main thread, as the view model does", main, Thread.currentThread())
+    assertEquals(listOf(UiTextFile("t.csv", 8, false)), chats.observeMessages(c.id).first().single().files)
+    assertNotNull(mappedOn)
+    assertNotSame(main, mappedOn)
+  }
+
+  // ---- Unreadable stored data ----
+
+  /** What [UnreadableData] logged while [block] ran. */
+  private suspend fun recorded(block: suspend () -> Unit): List<LogRecord> {
+    val records = mutableListOf<LogRecord>()
+    val handler =
+      object : Handler() {
+        override fun publish(record: LogRecord) {
+          synchronized(records) { records += record }
+        }
+
+        override fun flush() = Unit
+
+        override fun close() = Unit
+      }
+    UnreadableData.log.addHandler(handler)
+    try {
+      block()
+    } finally {
+      UnreadableData.log.removeHandler(handler)
+    }
+    return synchronized(records) { records.toList() }
+  }
+
+  private fun assertSaysOnlyTheType(record: LogRecord, start: String) {
+    assertTrue(record.message, record.message.startsWith(start))
+    assertTrue(record.message, !record.message.contains("hunter2"))
+    assertNull("a throwable would print the data it quotes", record.thrown)
+  }
+
+  @Test
+  fun aMalformedFilesColumnIsLeftOutAndItsReasonRecorded() = runTest {
+    val chats = ChatRepository(source)
+    val c = chats.create(null, "Broken")
+    val m = chats.addMessage(c.id, MessageRole.USER, "q")
+    source.messages().upsert(m.copy(files = """[{"name":"a.txt","text":"hunter2"""))
+    val before = UnreadableData.count
+    val records = recorded { assertEquals(emptyList<UiTextFile>(), chats.observeMessages(c.id).first().single().files) }
+    assertEquals(1, UnreadableData.count - before)
+    assertSaysOnlyTheType(records.single(), "message files could not be read: SerializationException (failure ")
+  }
+
+  @Test
+  fun anUnreadableUnsentFileRecordsWhyAndAMissingOneIsNoFailure() = runTest {
+    val dir = tmp.newFolder("drafts")
+    val store = TextDraftStore(dir)
+    val draft = store.put(TextFile("a.txt", 7, "hunter2"), 1)
+    val file = dir.listFiles()!!.single()
+    val before = UnreadableData.count
+
+    var records = recorded { assertEquals(draft, store.get(draft.id)) }
+    assertEquals(emptyList<LogRecord>(), records)
+
+    file.writeText(file.readText().dropLast(3))
+    records = recorded { assertNull(store.get(draft.id)) }
+    assertSaysOnlyTheType(records.single(), "unsent file could not be read: SerializationException (failure ")
+
+    file.writeText(
+      SettingsJson.json.encodeToString(draft.copy(id = "00000000-0000-0000-0000-000000000000"))
+    )
+    records = recorded { assertNull(store.get(draft.id)) }
+    assertSaysOnlyTheType(records.single(), "unsent file could not be read: IdMismatch (failure ")
+
+    file.delete()
+    records = recorded { assertNull(store.get(draft.id)) }
+    assertEquals(emptyList<LogRecord>(), records)
+    assertEquals(2, UnreadableData.count - before)
   }
 
   @Test

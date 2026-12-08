@@ -124,7 +124,11 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
         }
         // Another pick may have landed while this one was read.
         val full = texts.value.size >= TextFiles.MAX_FILES
-        if (full || texts.value.sumOf { it.tokens } + draft.tokens > budget) {
+        // A very large context has tokens for more than one message's row may hold.
+        val noRoom =
+          texts.value.sumOf { it.tokens } + draft.tokens > budget ||
+            !TextFiles.fitOneMessage(texts.value.map { it.file } + draft.file)
+        if (full || noRoom) {
           files.discardText(draft.id)
           val reason = if (full) FileRefusal.TOO_MANY else FileRefusal.NO_ROOM
           onError(files.couldntAttachFile(FileRefused(reason, draft.file.name)))

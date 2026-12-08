@@ -47,11 +47,17 @@ object TextFiles {
   const val MAX_FILE_BYTES = 10L * 1024 * 1024
 
   /**
-   * Most UTF-8 bytes of file text one message stores, all its files together. Whatever the context,
-   * the database row stays readable (see ChatArchive.MAX_ROW_BYTES; JSON escaping at most doubles
-   * this).
+   * Most UTF-8 bytes of text kept of one file. Not a limit on the message: [MAX_FILES] files may
+   * each hold this much, which [MAX_STORED_BYTES] bounds.
    */
   const val MAX_TEXT_BYTES = 256 * 1024
+
+  /**
+   * Most bytes one message's files take as stored (the `files` column, JSON escapes included).
+   * Whatever the context and the content, this leaves the database row readable (Android reads a row
+   * through a 2 MiB window, see ChatArchive.MAX_ROW_BYTES) with room for a long message beside them.
+   */
+  const val MAX_STORED_BYTES = 1_310_720
 
   /** Bytes read from the front of a file: enough for [MAX_TEXT_BYTES] in UTF-16, and the BOM. */
   const val MAX_HEAD_BYTES = 2 * MAX_TEXT_BYTES + 2
@@ -278,6 +284,16 @@ object TextFiles {
   fun encode(files: List<TextFile>): String? =
     files.takeIf { it.isNotEmpty() }?.let { SettingsJson.json.encodeToString(it) }
 
+  /** Whether [files] can be stored on one message, see [MAX_STORED_BYTES]. */
+  fun fitOneMessage(files: List<TextFile>): Boolean = utf8Bytes(encode(files).orEmpty()) <= MAX_STORED_BYTES
+
+  /** [encode] read back; an unreadable value gives no files, and [UnreadableData] says why. */
   fun decodeStored(json: String?): List<TextFile> =
-    json?.let { runCatching { SettingsJson.json.decodeFromString<List<TextFile>>(it) }.getOrNull() }.orEmpty()
+    json
+      ?.let {
+        runCatching { SettingsJson.json.decodeFromString<List<TextFile>>(it) }
+          .onFailure { e -> UnreadableData.record("message files", UnreadableData.typeOf(e)) }
+          .getOrNull()
+      }
+      .orEmpty()
 }

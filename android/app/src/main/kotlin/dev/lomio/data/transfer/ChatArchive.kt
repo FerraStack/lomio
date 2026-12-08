@@ -29,6 +29,10 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class ArchiveFile(
   val format: String = FORMAT,
+  /**
+   * 1, or [VERSION_WITH_FILES] when some message carries files. A build that knows nothing of files
+   * would import such an export and drop them without a word; the higher number makes it refuse.
+   */
   val version: Int = 1,
   val exportedAt: Long,
   val app: String = "Lomio",
@@ -36,6 +40,8 @@ data class ArchiveFile(
 ) {
   companion object {
     const val FORMAT = "lomio-chats"
+    /** The newest version this build reads. */
+    const val VERSION_WITH_FILES = 2
   }
 }
 
@@ -225,7 +231,9 @@ class ChatArchive(
         if (text > maxFileBytes) throw ArchiveException(EXPORT_TOO_LARGE)
       }
     }
-    val file = json.encodeToString(ArchiveFile.serializer(), ArchiveFile(exportedAt = clock(), conversations = convs))
+    val version = if (convs.any { c -> c.messages.any { it.files != null } }) ArchiveFile.VERSION_WITH_FILES else 1
+    val file =
+      json.encodeToString(ArchiveFile.serializer(), ArchiveFile(version = version, exportedAt = clock(), conversations = convs))
     // Escapes, ids and layout come on top of the text: the finished file is what must fit.
     if (utf8Size(file) > maxFileBytes) throw ArchiveException(EXPORT_TOO_LARGE)
     return file
@@ -281,7 +289,7 @@ class ChatArchive(
       runCatching { json.decodeFromString(ArchiveFile.serializer(), text) }
         .getOrElse { throw ArchiveException(NOT_LOMIO) }
     if (file.format != ArchiveFile.FORMAT) throw ArchiveException(NOT_LOMIO)
-    if (file.version > 1) throw ArchiveException(NEWER_VERSION)
+    if (file.version > ArchiveFile.VERSION_WITH_FILES) throw ArchiveException(NEWER_VERSION)
     if (file.version < 1) throw ArchiveException(NOT_LOMIO)
     // Every row that would be written is measured first, as it would be stored (ids and links
     // included): one that couldn't be read back refuses the whole file before anything is written.

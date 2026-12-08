@@ -67,6 +67,7 @@ class DraftTest {
     val textGate = mutableMapOf<Uri, CompletableDeferred<Unit>>()
     val rooms = mutableListOf<Int>()
     var textTokens = 40
+    var textBody = "x"
     private var nextText = 0
 
     override suspend fun importText(uri: Uri, room: Int): DraftText {
@@ -74,7 +75,7 @@ class DraftTest {
       textGate[uri]?.await()
       if (uri in failing) throw IOException("unreadable")
       val n = ++nextText
-      return DraftText("t$n", TextFile("f$n.txt", 1, "x"), textTokens).also { textStore[it.id] = it }
+      return DraftText("t$n", TextFile("f$n.txt", 1, textBody), textTokens).also { textStore[it.id] = it }
     }
 
     override fun loadText(id: String) = textStore[id]
@@ -357,6 +358,27 @@ class DraftTest {
     assertEquals(listOf("refused: NO_ROOM"), errors)
     assertEquals(setOf("t1", "t2"), files.textStore.keys)
     assertEquals(0, d.reading.value)
+  }
+
+  @Test
+  fun filesTooLargeForOneRowAreRefusedWhateverTheContextHolds() = runTest {
+    // Each newline is two bytes once stored: two such files fit a row, a third does not.
+    files.textBody = "\n".repeat(TextFiles.MAX_TEXT_BYTES)
+    val d = draft()
+    d.attachTexts(listOf(a, b, a), budget = 1_000_000)
+    assertEquals(listOf("t1", "t2"), d.ids())
+    assertEquals(listOf("refused: NO_ROOM"), errors)
+    assertEquals("the refused one is not left on disk", setOf("t1", "t2"), files.textStore.keys)
+    assertTrue(TextFiles.fitOneMessage(d.texts.value.map { it.file }))
+  }
+
+  @Test
+  fun fourFilesOfOrdinaryTextAtTheirLargestFitOneMessage() = runTest {
+    files.textBody = "word,1234\n".repeat(TextFiles.MAX_TEXT_BYTES / 10)
+    val d = draft()
+    d.attachTexts(List(TextFiles.MAX_FILES) { a }, budget = 1_000_000)
+    assertEquals(TextFiles.MAX_FILES, d.texts.value.size)
+    assertEquals(emptyList<String>(), errors)
   }
 
   @Test

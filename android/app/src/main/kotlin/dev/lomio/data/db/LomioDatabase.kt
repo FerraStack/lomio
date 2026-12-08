@@ -60,7 +60,10 @@ val MIGRATION_3_4 =
     }
   }
 
-/** v5: text files attached to messages. */
+/**
+ * v5: text files attached to messages. Going back to an older build afterwards is unsupported: it
+ * crashes on opening the database (reachable only with `adb install -d` on a debuggable build).
+ */
 val MIGRATION_4_5 =
   object : Migration(4, 5) {
     override fun migrate(db: SupportSQLiteDatabase) {

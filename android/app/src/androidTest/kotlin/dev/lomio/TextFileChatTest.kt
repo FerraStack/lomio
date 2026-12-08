@@ -152,6 +152,15 @@ class TextFileChatTest {
     compose.waitUntil(30_000) { shown("shortened") }
     val budget = TextFiles.tokenBudget(256, 24)
     screenshot("e2e_files_2_shortened")
+    // The model's tokenizer did the cutting: the cost kept with the file is its count. The fallback
+    // without a tokenizer would have recorded one token per byte instead.
+    val shortened =
+      File(app.filesDir, "text-drafts").listFiles()!!.mapNotNull { c.textDrafts.get(it.nameWithoutExtension) }
+        .single { it.file.name == "lomio-e2e-long.csv" }
+    val counted = runBlocking { c.engine.countTokens(shortened.file.text) }!!
+    assertEquals(counted + TextFiles.WRAPPER_TOKENS, shortened.tokens)
+    assertTrue("$counted tokens for ${shortened.file.text}", counted < TextFiles.utf8Bytes(shortened.file.text))
+    assertTrue("$shortened is over $budget", shortened.tokens <= budget)
     compose.onNodeWithContentDescription("Remove lomio-e2e-long.csv").performClick()
     compose.waitUntil(10_000) { !shown("lomio-e2e-long.csv") }
 

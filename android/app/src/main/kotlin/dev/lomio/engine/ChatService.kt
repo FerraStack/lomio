@@ -23,6 +23,7 @@ import dev.lomio.llama.GenerationEvent
 import dev.lomio.llama.InferenceEngine
 import dev.lomio.llama.SamplingParams
 import java.io.File
+import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -167,12 +168,7 @@ class ChatService(
       val ctx = context(conversationId, modelId, parentId = null) ?: return@launchTurn
       if (ctx.history.none { it.role == "user" }) return@launchTurn
       val request =
-        ContextWindow.trim(
-          ctx.history + ChatMessage("user", ContextUsage.SUMMARY_INSTRUCTION),
-          ctx.nCtx,
-          SUMMARY_MAX_TOKENS,
-          ctx::estimate,
-        )
+        trimmed(ctx, ctx.history + ChatMessage("user", ContextUsage.SUMMARY_INSTRUCTION), SUMMARY_MAX_TOKENS)
       val sampling = ctx.sampling.copy(temperature = 0.3f, maxTokens = SUMMARY_MAX_TOKENS, stop = emptyList())
       val note = chats.addMessage(conversationId, MessageRole.SYSTEM, "", MessageStatus.STREAMING, modelId)
       dispatch(GenEvent.Started(conversationId, note.id, note.createdAt, MessageRole.SYSTEM))
@@ -184,10 +180,33 @@ class ChatService(
     val history: List<ChatMessage>,
     val sampling: SamplingParams,
     val nCtx: Int,
-    /** Token costs counted by the model's tokenizer, per message of [history] that has files. */
-    private val counted: IdentityHashMap<ChatMessage, Int>,
-  ) {
-    fun estimate(m: ChatMessage): Int = counted[m] ?: ContextWindow.estimateTokens(m)
+    /** The messages of [history] that carry text files, by identity. */
+    val withFiles: Set<ChatMessage>,
+  )
+
+  /**
+   * [request] (the history of [ctx], perhaps with more after it) cut to the context. A file's cost
+   * is counted by the tokenizer where it can be: the byte estimate would over-count it and drop a
+   * file that fits, so a follow-up question would no longer see it. Each count is work on the
+   * engine's one thread before the reply starts, so it goes newest first and stops once the
+   * prompt's room is spent: whatever is older is dropped, whatever it would cost.
+   */
+  private suspend fun trimmed(ctx: TurnContext, request: List<ChatMessage>, maxTokens: Int): List<ChatMessage> {
+    val counted = IdentityHashMap<ChatMessage, Int>()
+    fun cost(m: ChatMessage): Int = counted[m] ?: ContextWindow.estimateTokens(m)
+    val room = ctx.nCtx - ContextWindow.reserveFor(ctx.nCtx, maxTokens)
+    val system = request.firstOrNull()?.takeIf { it.role == "system" }
+    var spent = system?.let(::cost) ?: 0
+    for (m in request.asReversed()) {
+      if (spent > room || m === system) break
+      if (m in ctx.withFiles) {
+        engine.countTokensWithin(scope, m.content)?.let {
+          counted[m] = it + ContextWindow.MESSAGE_OVERHEAD_TOKENS + m.images.size * ContextWindow.IMAGE_TOKENS
+        }
+      }
+      spent += cost(m)
+    }
+    return ContextWindow.trim(request, ctx.nCtx, maxTokens, ::cost)
   }
 
   /** History up to [parentId] (default: the end of the visible branch) as the model sees it. */
@@ -218,9 +237,7 @@ class ChatService(
     val system =
       listOfNotNull(systemPrompt.takeIf { it.isNotBlank() }, summary?.let { ContextUsage.SUMMARY_PREFIX + it })
         .joinToString("\n\n")
-    // A file's cost is counted by the tokenizer where it can be: the byte estimate would over-count
-    // it and drop a file that fits, so a follow-up question would no longer see it.
-    val counted = IdentityHashMap<ChatMessage, Int>()
+    val withFiles = Collections.newSetFromMap(IdentityHashMap<ChatMessage, Boolean>())
     val history = buildList {
       if (system.isNotBlank()) add(ChatMessage("system", system))
       for (m in branch.drop(summaryAt + 1)) {
@@ -232,15 +249,11 @@ class ChatService(
         val content = TextFiles.promptContent(files, m.content)
         if (content.isEmpty() && images.isEmpty()) continue
         val message = ChatMessage(m.role.wire, content, m.reasoning, images)
-        if (files.isNotEmpty()) {
-          engine.countTokensWithin(scope, content)?.let {
-            counted[message] = it + ContextWindow.MESSAGE_OVERHEAD_TOKENS + images.size * ContextWindow.IMAGE_TOKENS
-          }
-        }
+        if (files.isNotEmpty()) withFiles.add(message)
         add(message)
       }
     }
-    return TurnContext(history, gen.toSamplingParams(), info?.nCtx ?: 4096, counted)
+    return TurnContext(history, gen.toSamplingParams(), info?.nCtx ?: 4096, withFiles)
   }
 
   /** Generates a reply under [parentId] (default: the end of the visible branch). */
@@ -251,7 +264,7 @@ class ChatService(
     parentId: String? = null,
   ) {
     val ctx = context(conversationId, modelId, parentId) ?: return
-    val history = ContextWindow.trim(ctx.history, ctx.nCtx, ctx.sampling.maxTokens, ctx::estimate)
+    val history = trimmed(ctx, ctx.history, ctx.sampling.maxTokens)
     val assistant =
       chats.addMessage(
         conversationId,

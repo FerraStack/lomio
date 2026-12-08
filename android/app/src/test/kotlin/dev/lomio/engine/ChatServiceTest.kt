@@ -219,6 +219,64 @@ class ChatServiceTest {
     assertEquals(listOf("read it", "and now?"), followUp(service()))
   }
 
+  /** Chats with one file per turn, then a last question: what that last turn tokenized and sent. */
+  private suspend fun TestScope.lastTurnAfter(sizes: List<Int>, count: (String) -> Int): List<String> {
+    engine.state.value = EngineState.Loaded("/m", info(vision = false)) // 4096 tokens, 3072 for the prompt
+    val tokenized = mutableListOf<String>()
+    engine.tokenizer = { tokenized += it; count(it) }
+    val s = service()
+    val c = chats.create("m1")
+    sizes.forEachIndexed { i, chars ->
+      s.send(c.id, "q$i", files = listOf(TextFile("f$i.txt", chars.toLong(), "x".repeat(chars))))
+      s.awaitIdle()
+    }
+    tokenized.clear()
+    s.send(c.id, "last")
+    s.awaitIdle()
+    return tokenized.map { it.substringAfterLast('\n') }
+  }
+
+  private fun keptTurns() = engine.lastMessages.filter { it.role == "user" }.map { it.content.substringAfterLast('\n') }
+
+  @Test
+  fun filesAreCountedNewestFirstAndOnlyUntilTheRoomIsSpent() = runTest {
+    // At 4 chars a token: 100, 2,500, 450 and 450 tokens. The second does not fit beside the newer
+    // two; the first is behind it, so it is dropped without being counted, small as it is.
+    val tokenized = lastTurnAfter(listOf(400, 10_000, 1_800, 1_800)) { it.length / 4 }
+    assertEquals(listOf("q3", "q2", "q1"), tokenized)
+    assertEquals(listOf("q2", "q3", "last"), keptTurns())
+  }
+
+  @Test
+  fun aLongChatOfFilesCostsOneCountPerKeptFileAndOneMore() = runTest {
+    // The review's case: ten turns, each with a file of about 2,250 tokens; one fits, two do not.
+    val tokenized = lastTurnAfter(List(10) { 9_000 }) { it.length / 4 }
+    assertEquals(listOf("q9", "q8"), tokenized)
+    assertEquals(listOf("q9", "last"), keptTurns())
+  }
+
+  @Test
+  fun aTokenizerThatFailsIsNotAskedAboutEveryFileEither() = runTest {
+    // Each failed count falls back to the byte estimate (2,000 bytes = 800 tokens), which spends the room.
+    val tokenized = lastTurnAfter(List(10) { 2_000 }) { error("busy") }
+    assertEquals(listOf("q9", "q8", "q7", "q6"), tokenized)
+    assertEquals(listOf("q7", "q8", "q9", "last"), keptTurns())
+  }
+
+  @Test
+  fun summarizingCountsOnlyTheFilesItsSmallerRoomReaches() = runTest {
+    engine.state.value = EngineState.Loaded("/m", info(vision = false))
+    var counts = 0
+    engine.tokenizer = { counts++; it.length / 4 }
+    val s = service()
+    val c = chats.create("m1")
+    repeat(6) { chats.addMessage(c.id, MessageRole.USER, "q$it", files = listOf(TextFile("f.txt", 9_000, "x".repeat(9_000)))) }
+    assertTrue(s.summarize(c.id))
+    s.awaitIdle()
+    assertEquals(2, counts)
+    assertEquals(listOf("q5", ContextUsage.SUMMARY_INSTRUCTION.substringAfterLast('\n')), keptTurns())
+  }
+
   @Test
   fun withoutATokenizerTheByteEstimateDecides() = runTest {
     // 12,000 bytes / 2.5 = 4,800 tokens: over the window, so the older turn is left out.

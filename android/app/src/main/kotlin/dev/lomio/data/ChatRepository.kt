@@ -17,9 +17,11 @@ import dev.lomio.llama.GenerationStats
 import dev.lomio.llama.StopReason
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import androidx.room.withTransaction
 import dev.lomio.data.db.SearchHit
 import dev.lomio.domain.MessageTree
@@ -108,11 +110,15 @@ class ChatRepository(
 
   suspend fun conversation(id: String) = conversations.get(id)
 
-  /** The visible branch of the conversation, with version numbers. */
+  /**
+   * The visible branch of the conversation, with version numbers. Mapped off the collector's thread
+   * (the main one): a message's stored files are decoded whole, on every update of the list.
+   */
   fun observeMessages(conversationId: String): Flow<List<UiMessage>> =
     combine(messages.observe(conversationId), conversations.observe(conversationId)) { list, conv ->
-      MessageTree.visible(list, conv?.leafId).map { it.message.toUi(it.versionIndex, it.versionCount, attachmentPath) }
-    }
+        MessageTree.visible(list, conv?.leafId).map { it.message.toUi(it.versionIndex, it.versionCount, attachmentPath) }
+      }
+      .flowOn(Dispatchers.Default)
 
   /** Every message of the conversation, all branches included. */
   suspend fun allMessages(conversationId: String): List<MessageEntity> = messages.list(conversationId)

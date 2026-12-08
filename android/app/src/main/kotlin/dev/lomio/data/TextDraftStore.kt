@@ -2,6 +2,7 @@ package dev.lomio.data
 
 import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.TextFile
+import dev.lomio.domain.UnreadableData
 import java.io.File
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -28,10 +29,13 @@ class TextDraftStore(private val dir: File, private val clock: () -> Long = Syst
     return draft
   }
 
-  /** The draft [id], or null when it is gone or unreadable. */
+  /** The draft [id], or null when it is gone or unreadable ([UnreadableData] says why). */
   fun get(id: String): DraftText? =
     path(id)?.takeIf { it.isFile }?.let { f ->
-      runCatching { SettingsJson.json.decodeFromString<DraftText>(f.readText()) }.getOrNull()?.takeIf { it.id == id }
+      runCatching { SettingsJson.json.decodeFromString<DraftText>(f.readText()) }
+        .onFailure { UnreadableData.record(WHAT, UnreadableData.typeOf(it)) }
+        .getOrNull()
+        ?.takeIf { draft -> (draft.id == id).also { same -> if (!same) UnreadableData.record(WHAT, "IdMismatch") } }
     }
 
   fun delete(id: String) {
@@ -48,6 +52,7 @@ class TextDraftStore(private val dir: File, private val clock: () -> Long = Syst
   private fun path(id: String): File? = id.takeIf(ID::matches)?.let { File(dir, "$it.json") }
 
   private companion object {
+    const val WHAT = "unsent file"
     val ID = Regex("[0-9a-f-]{36}")
   }
 }
