@@ -19,6 +19,74 @@ adb logcat -c || true
 # shows (E2eShots.capture).
 adb shell settings put global hide_error_dialogs 1 || true
 
+# A dialog that is already up survives the setting above and Back. It covers the screen and keeps the
+# keyboard away, so the UI tests would fail minutes later: restart the launcher, or stop here.
+LAUNCHER=com.google.android.apps.nexuslauncher
+
+# Prints the focused window and any ANR window on one line; fails when adb does not tell the focus.
+# Not the full `dumpsys window`: its "last ANR" section can name a dialog that is already gone.
+window_state() {
+  local displays windows
+  displays=$(timeout 15 adb shell dumpsys window displays) || return 1
+  windows=$(timeout 15 adb shell dumpsys window windows) || return 1
+  grep -q "mCurrentFocus=" <<<"$displays" || return 1
+  {
+    grep "mCurrentFocus=" <<<"$displays"
+    grep -E "Window #[0-9]+ Window\{.*Application Not Responding" <<<"$windows" || true
+  } | tr -d '\r' | sed 's/^ *//' | paste -sd ' ' -
+}
+
+# Taps the dialog's "Close app" button, or "Wait", where uiautomator sees it.
+tap_anr_button() {
+  local xml button x1 y1 x2 y2
+  timeout 15 adb shell rm -f /sdcard/anr.xml || return 1
+  timeout 30 adb shell uiautomator dump /sdcard/anr.xml >/dev/null || return 1
+  xml=$(timeout 15 adb exec-out cat /sdcard/anr.xml | sed 's/>/>\n/g') || return 1
+  for button in "Close app" "Wait"; do
+    read -r x1 y1 x2 y2 < <(sed -nE \
+      "s/.* text=\"$button\".* bounds=\"\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]\".*/\1 \2 \3 \4/p" <<<"$xml") || continue
+    echo "ANR dialog: tapping \"$button\""
+    timeout 15 adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+    return
+  done
+  return 1
+}
+
+ensure_no_anr_dialog() { # when (for the log)
+  local state deadline
+  if ! state=$(window_state); then
+    echo "ANR dialog: unknown ($1): dumpsys window did not report the focus"
+    return 0
+  fi
+  if ! grep -q "Application Not Responding" <<<"$state"; then
+    echo "ANR dialog: absent ($1) $state"
+    return 0
+  fi
+  echo "ANR dialog: present ($1) $state"
+  tap_anr_button || echo "ANR dialog: could not tap Close app or Wait"
+  timeout 15 adb shell am force-stop "$LAUNCHER" || true
+  timeout 15 adb shell input keyevent KEYCODE_HOME || true
+  deadline=$((SECONDS + ${ANR_WAIT_SECONDS:-60}))
+  while :; do
+    if state=$(window_state) && ! grep -q "Application Not Responding" <<<"$state" \
+      && grep -qF "$LAUNCHER/" <<<"$state"; then
+      echo "ANR dialog: recovered ($1) $state"
+      return 0
+    fi
+    ((SECONDS < deadline)) || break
+    sleep 2
+  done
+  # An empty state means the last read failed: the dialog is not known to be gone.
+  if [ -n "$state" ] && ! grep -q "Application Not Responding" <<<"$state"; then
+    echo "ANR dialog: gone ($1), but the launcher did not take the focus; continuing: $state"
+    return 0
+  fi
+  echo "ANR dialog: last window state: ${state:-unreadable}"
+  echo "::error::emulator launcher ANR dialog still showing; not a lomio test failure"
+  exit 1
+}
+ensure_no_anr_dialog "after boot"
+
 # Presses Back only when an ANR dialog has focus (Back = "Wait": the other app keeps running).
 dismiss_anr() {
   if adb shell dumpsys window 2>/dev/null | grep -E "mCurrentFocus=.*Application Not Responding" > /dev/null; then
@@ -43,6 +111,7 @@ adb shell chmod 644 /data/local/tmp/e2e-model.gguf
 adb push "$VISION_MODEL" /data/local/tmp/e2e-vision.gguf
 adb push "$VISION_MMPROJ" /data/local/tmp/e2e-vision-mmproj.gguf
 adb shell chmod 644 /data/local/tmp/e2e-vision.gguf /data/local/tmp/e2e-vision-mmproj.gguf
+ensure_no_anr_dialog "before tests"
 set +e
 # Every instrumentation test in the test APK: the UI chat flow, a 20-round streaming stress test
 # and engine-level checks.
