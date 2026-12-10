@@ -233,6 +233,105 @@ jobs:
           if-no-files-found: warn
           overwrite: true
 
+  # The R8 release build with its own application ID and the x86_64 ABI the hosted emulator runs (build type
+  # "smoke", docs/RELEASING.md). It runs beside the debug emulator job and drives the real UI on a tiny GGUF.
+  minified-smoke:
+    name: Minified smoke (release R8 build, real chat on the emulator)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LOMIO_CCACHE: "1"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "true"
+      CMAKE_BUILD_PARALLEL_LEVEL: "4"
+      # The tiny GGUF and pin as the emulator job. emulator-e2e.sh requires the vision paths to be set, but the
+      # minified branch never reads them, so they are not downloaded here.
+      E2E_MODEL_URL: https://huggingface.co/mradermacher/llama2.c-stories15M-GGUF/resolve/main/llama2.c-stories15M.Q4_K_M.gguf
+      E2E_MODEL_SHA256: 212ddc793f14a6f0c90e6c2a8a22dc8138bc6535f4c468fe94954aa4ac7de509
+      E2E_MODEL: models/e2e-model.gguf
+      E2E_VISION_MODEL: models/unused-vision.gguf
+      E2E_VISION_MMPROJ: models/unused-vision-mmproj.gguf
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - name: Install NDK and CMake
+        run: sdkmanager --install "ndk;30.0.16248370" "cmake;3.31.6" > /dev/null
+
+      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+        with:
+          key: llama-${{ hashFiles('.gitmodules', 'android/llama/src/main/cpp/**', 'android/llama/build.gradle.kts') }}
+          restore-keys: llama-
+          max-size: 2G
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Unit tests for the smoke driver
+        run: python3 -I -B -m unittest discover -s scripts/ci -p 'test_minified_smoke.py' -v
+
+      # Only x86_64 is compiled and packaged: the emulator's ABI, matching the smoke build type's filter.
+      - name: Build the smoke APK (R8 release build, x86_64)
+        working-directory: android
+        run: ./gradlew --max-workers=4 -Plomio.abis=x86_64 assembleSmoke
+
+      - name: Check the smoke APK's identity and minified configuration before install
+        run: |
+          python3 -I -B scripts/ci/minified-smoke.py verify-apk \
+            --apk-dir android/app/build/outputs/apk/smoke \
+            --build-tools "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)" \
+            --mapping android/app/build/outputs/mapping/smoke/mapping.txt \
+            --out e2e-out/minified
+
+      - name: Download tiny GGUFs
+        run: |
+          mkdir -p models
+          fetch() { # url sha256 dest
+            if ! echo "$2  $3" | sha256sum -c --status 2>/dev/null; then
+              curl -fsSL --retry 3 -o "$3" "$1"
+              echo "$2  $3" | sha256sum -c
+            fi
+          }
+          fetch "$E2E_MODEL_URL" "$E2E_MODEL_SHA256" "$E2E_MODEL"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        env:
+          # emulator-e2e.sh runs the smoke branch instead of the debug instrumentation tests.
+          E2E_MINIFIED: "1"
+          E2E_SMOKE_APK_DIR: android/app/build/outputs/apk/smoke
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          ram-size: 4096M
+          disable-animations: true
+          script: bash scripts/ci/emulator-e2e.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: minified-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            e2e-out/minified/
+          if-no-files-found: warn
+          retention-days: 14
+
   screenshots-comment:
     name: Post screenshots on the PR
     needs: [android, emulator]

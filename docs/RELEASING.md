@@ -83,6 +83,15 @@ block its next update; CI checks the uploaded APK's applicationId. The instrumen
 `dev.lomio.debug.test`. Static launcher shortcuts name their package literally, so
 `android/app/src/debug/res/xml/shortcuts.xml` is the debug copy of the main file.
 
+## Minified smoke build
+
+The `smoke` build type starts from the release block (R8 and resource shrinking, the same rules),
+so it exercises what ships. It has applicationId suffix `.smoke`, version suffix `-smoke`, launcher
+label "Lomio (smoke)", and the throwaway debug signing config. Its ABI filter is `x86_64` only, so it
+is built with `-Plomio.abis=x86_64`; the release and debug APKs keep their own filters. The
+`minified-smoke` job in `ci.yml` checks the APK's identity and minified configuration before install,
+then drives the UI on the hosted emulator with a tiny GGUF. It is never published.
+
 ## Signing
 
 `android/app/build.gradle.kts` intentionally has no `signingConfigs` block so release builds come
