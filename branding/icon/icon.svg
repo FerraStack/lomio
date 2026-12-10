@@ -1,15 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="108" height="108" viewBox="0 0 108 108"><title>Lomio adaptive icon, composed (operator logo)</title><defs><linearGradient id="lomio-foot" gradientUnits="userSpaceOnUse" x1="37" y1="65" x2="66" y2="65"><stop offset="0" stop-color="#FA4B00"/><stop offset="1" stop-color="#FD8A0F"/></linearGradient><linearGradient id="lomio-key" gradientUnits="userSpaceOnUse" x1="61.8" y1="43" x2="61.8" y2="54.2"><stop offset="0" stop-color="#FFB020"/><stop offset="1" stop-color="#FF6A00"/></linearGradient></defs><rect width="108" height="108" fill="#050407"/><path d="M 37.00,29.30 L 46.90,36.20 L 44.20,44.60 L 37.00,37.50 Z" fill="#DD400A"/>
-<path d="M 80.98,48.90 L 79.29,57.73 L 71.60,65.53 L 61.80,68.19 L 51.98,65.34 L 45.12,58.61 L 42.51,48.90 L 44.47,40.16 L 52.15,32.25 L 61.82,29.79 L 70.61,31.59 L 78.52,39.28 Z M 71.60,52.79 L 66.22,58.61 L 58.20,58.61 L 52.15,53.12 L 52.15,45.10 L 57.43,39.17 L 65.56,39.28 L 71.60,44.66 Z" fill="#8D0EFD" fill-rule="evenodd"/>
-<path d="M 80.98,48.90 L 79.29,57.73 L 71.60,65.53 L 66.95,57.82 L 71.60,52.79 L 71.60,48.90 Z" fill="#8D0EFD"/>
-<path d="M 71.60,65.53 L 61.80,68.19 L 51.98,65.34 L 56.88,57.42 L 58.20,58.61 L 66.22,58.61 L 66.95,57.82 Z" fill="#C040F5"/>
-<path d="M 51.98,65.34 L 45.12,58.61 L 42.51,48.90 L 52.15,48.90 L 52.15,53.12 L 56.88,57.42 Z" fill="#8D0EFD"/>
-<path d="M 42.51,48.90 L 44.47,40.16 L 52.15,32.25 L 56.67,40.02 L 52.15,45.10 L 52.15,48.90 Z" fill="#730FE2"/>
-<path d="M 52.15,32.25 L 61.82,29.79 L 70.61,31.59 L 66.74,40.34 L 65.56,39.28 L 57.43,39.17 L 56.67,40.02 Z" fill="#E551F9"/>
-<path d="M 70.61,31.59 L 78.52,39.28 L 80.98,48.90 L 71.60,48.90 L 71.60,44.66 L 66.74,40.34 Z" fill="#C040F5"/>
-<path d="M 27.10,34.90 L 37.00,29.30 L 27.10,65.40 Z" fill="#FFA20A"/>
-<path d="M 37.00,29.30 L 37.00,72.70 L 27.10,65.40 Z" fill="#FA6604"/>
-<path d="M 37.00,65.50 L 56.50,65.50 L 66.00,58.80 L 37.00,78.70 Z" fill="url(#lomio-foot)"/>
-<path d="M 37.00,78.70 L 66.00,58.80 L 55.70,74.20 Z" fill="#FFA020"/>
-<path d="M 58.30,58.80 L 66.00,58.80 L 56.50,64.80 Z" fill="#E85A10"/>
-<path d="M 58.55,46.50 A 3.25,3.25 0 1 0 65.05,46.50 A 3.25,3.25 0 1 0 58.55,46.50 Z M 60.40,48.90 L 59.40,54.20 L 64.20,54.20 L 63.20,48.90 Z" fill="url(#lomio-key)"/>
-<path d="M 61.80,44.52 L 62.15,46.15 L 63.78,46.50 L 62.15,46.85 L 61.80,48.48 L 61.45,46.85 L 59.82,46.50 L 61.45,46.15 Z" fill="#793110"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="108" height="108" viewBox="0 0 108 108"><title>Lomio adaptive icon, composed (operator logo)</title><rect width="108" height="108" fill="#050407"/><image xlink:href="ic_launcher_foreground.png" x="0" y="0" width="108" height="108"/></svg>

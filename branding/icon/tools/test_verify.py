@@ -38,12 +38,14 @@ class Scratch(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         self.res = os.path.join(self.dir, "res")
         shutil.copytree(RES, self.res)
-        self.fg = os.path.join(self.res, "drawable", "ic_launcher_foreground.xml")
+        # the carrier for hostile variants: the monochrome VectorDrawable, the only path-bearing
+        # VectorDrawable of the foreground role (the foreground itself is a bitmap now)
+        self.fg = os.path.join(self.res, "drawable", "ic_launcher_monochrome.xml")
         # verify.sh finds the reference as <its dir>/../icon-512.png, so run a scratch
         # copy of the tools next to a scratch copy of the reference to corrupt it safely.
         self.tools = os.path.join(self.dir, "icon", "tools")
         os.makedirs(self.tools)
-        for name in ("verify.sh", "vd2svg.py"):
+        for name in ("verify.sh", "vd2svg.py", "bitmap_checks.py"):
             shutil.copy(os.path.join(TOOLS, name), self.tools)
         self.reference = os.path.join(self.dir, "icon", "icon-512.png")
         shutil.copy(os.path.join(TOOLS, "..", "icon-512.png"), self.reference)
@@ -87,7 +89,7 @@ class VerifyScript(Scratch):
                      "android:opacity=\"transparent\"", "android:name=\"x\"",
                      "android:alpha=\"1\"", "alpha=\"0\""):
             with self.subTest(attr=attr):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_monochrome.xml"), self.fg)
                 self.edit_fg('android:viewportHeight="108"',
                              'android:viewportHeight="108"\n    ' + attr)
                 proc = self.verify()
@@ -97,7 +99,7 @@ class VerifyScript(Scratch):
     def test_opaque_overlay_is_rejected_in_every_colour_form(self):
         for literal in ("#00F", "#F00F", "#0000FF", "#FF0000FF"):
             with self.subTest(literal=literal):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_monochrome.xml"), self.fg)
                 self.edit_fg("</vector>", f'<path android:pathData="{FULL_TILE}" '
                                           f'android:fillColor="{literal}" /></vector>')
                 proc = self.verify()
@@ -116,7 +118,7 @@ class VerifyScript(Scratch):
         }
         for name, (old, new) in cases.items():
             with self.subTest(case=name):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_monochrome.xml"), self.fg)
                 self.edit_fg(old, new)
                 self.assert_rejected(self.verify())
 
@@ -125,7 +127,7 @@ class VerifyScript(Scratch):
         segments = " ".join(f"L{i},{i % 2}" for i in range(71))
         for name, attrs in {"zero": 'android:strokeWidth="0"', "omitted": ""}.items():
             with self.subTest(width=name):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_monochrome.xml"), self.fg)
                 self.edit_fg("</vector>", f'<path android:pathData="M0,0 {segments}" '
                                           f'android:strokeColor="#FF0000FF" {attrs} /></vector>')
                 self.assert_rejected(self.verify(), "painted stroke needs a strokeWidth above 0")
@@ -134,8 +136,8 @@ class VerifyScript(Scratch):
         for attrs in ('android:strokeColor="#00000000"',
                       'android:strokeColor="#FF0000FF" android:strokeAlpha="0" android:strokeWidth="0"'):
             with self.subTest(attrs=attrs):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
-                self.edit_fg("</vector>", f'<path android:pathData="M0,0 L108,108" {attrs} /></vector>')
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_monochrome.xml"), self.fg)
+                self.edit_fg("</vector>", f'<path android:pathData="M40,40 L41,41" {attrs} /></vector>')
                 proc = self.verify()
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertIn("OK", proc.stdout)
@@ -159,7 +161,11 @@ class VerifyScript(Scratch):
         }
         for name, (gradient, needle) in cases.items():
             with self.subTest(case=name):
-                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+                shutil.copy(os.path.join(RES, "drawable", "ic_launcher_monochrome.xml"), self.fg)
+                # the monochrome layer declares no aapt namespace (it has no gradient): add it
+                self.edit_fg('xmlns:android="http://schemas.android.com/apk/res/android"',
+                             'xmlns:android="http://schemas.android.com/apk/res/android" '
+                             'xmlns:aapt="http://schemas.android.com/aapt"')
                 self.edit_fg("</vector>", f'<path android:pathData="{FULL_TILE}" '
                                           'android:fillAlpha="0"><aapt:attr name="android:fillColor">'
                                           f'{gradient}</aapt:attr></path></vector>')
@@ -173,8 +179,39 @@ class VerifyScript(Scratch):
         for arg in ("garbage", "", "1", "0.5", "nan", "-1", "1e9"):
             with self.subTest(arg=arg):
                 self.assert_rejected(self.verify(arg), "takes no arguments")
-        shutil.copy(os.path.join(RES, "drawable", "ic_launcher_foreground.xml"), self.fg)
+        shutil.copy(os.path.join(RES, "drawable", "ic_launcher_monochrome.xml"), self.fg)
         self.assert_rejected(self.verify("garbage"), "takes no arguments")  # approved files too
+
+    def test_the_bitmap_foreground_is_compared_with_the_store_icon(self):
+        fg = os.path.join(self.res, "drawable-nodpi", "ic_launcher_foreground.png")
+        self.assertEqual(run("magick", "-size", "432x432", "xc:red", fg).returncode, 0)
+        self.assert_rejected(self.verify(), "FAIL: render differs")
+
+    def test_a_bitmap_foreground_of_another_size_is_rejected(self):
+        fg = os.path.join(self.res, "drawable-nodpi", "ic_launcher_foreground.png")
+        self.assertEqual(run("magick", "-size", "16x16", "xc:red", fg).returncode, 0)
+        self.assertNotEqual(self.verify().returncode, 0)
+
+    def test_background_that_is_not_the_source_colour_is_rejected(self):
+        bg = os.path.join(self.res, "drawable", "ic_launcher_background.xml")
+        with open(bg, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertEqual(text.count("#FF050407"), 1)
+        with open(bg, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("#FF050407", "#FF050408"))
+        self.assert_rejected(self.verify(), "is not the solid colour #050407")
+
+    def test_a_monochrome_shape_that_drifts_from_the_mark_is_rejected(self):
+        # a 10 dp square outside the mark: about 0.09 RMSE against the 0.05 limit
+        self.edit_fg("</vector>", f'<path android:pathData="M5,5 H15 V15 H5 Z" '
+                                  'android:fillColor="#FF000000" /></vector>')
+        self.assert_rejected(self.verify(), "monochrome outline vs foreground mark")
+
+    def test_a_monochrome_outline_outside_the_safe_circle_is_rejected(self):
+        # an invisible stroke changes no pixel, so only the safe-circle check sees it
+        self.edit_fg("</vector>", '<path android:pathData="M100,54 L101,54" '
+                                  'android:strokeColor="#00000000" /></vector>')
+        self.assert_rejected(self.verify(), "outside the 66 dp safe circle")
 
     def test_unusable_reference_png_is_a_failure(self):
         with open(self.reference, "rb") as fh:
@@ -264,7 +301,7 @@ class VerifyScript(Scratch):
         root = os.path.join(self.dir, "hostile (.)\n(0)")
         tools = os.path.join(root, "icon", "tools")
         os.makedirs(tools)
-        for name in ("verify.sh", "vd2svg.py"):
+        for name in ("verify.sh", "vd2svg.py", "bitmap_checks.py"):
             shutil.copy(os.path.join(TOOLS, name), tools)
         with open(self.reference, "rb") as fh:
             png = fh.read()
@@ -523,12 +560,16 @@ class Svg2Vd(Scratch):
         proc = subprocess.run(["sh", os.path.join(TOOLS, "build.sh")], capture_output=True, text=True,
                               env=dict(os.environ, RES=out, PYTHONDONTWRITEBYTECODE="1"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        for layer in ("background", "foreground", "monochrome"):
+        for layer in ("background", "monochrome"):
             with self.subTest(layer=layer):
                 name = f"ic_launcher_{layer}.xml"
                 with open(os.path.join(out, "drawable", name), "rb") as new, \
                         open(os.path.join(RES, "drawable", name), "rb") as old:
                     self.assertEqual(new.read(), old.read())
+        # the bitmap foreground is copied, not converted: the same bytes
+        with open(os.path.join(out, "drawable-nodpi", "ic_launcher_foreground.png"), "rb") as new, \
+                open(os.path.join(RES, "drawable-nodpi", "ic_launcher_foreground.png"), "rb") as old:
+            self.assertEqual(new.read(), old.read())
 
     def test_plain_rect_and_path_convert(self):
         proc, dst = self.convert(self.svg('<rect x="0" y="0" width="108" height="108" fill="#112233"/>'
@@ -580,7 +621,7 @@ class Svg2Vd(Scratch):
 
     def test_a_root_size_that_differs_from_the_viewbox_is_rejected(self):
         # width 108 -> 216 scales the picture in SVG but the XML would be identical
-        text = self.master("foreground")
+        text = self.master("monochrome")
         self.assertEqual(text.count('width="108"'), 1)
         for attr, value in (("width", "216"), ("height", "54"), ("width", "100%"),
                             ("width", "108px"), ("height", "abc"), ("width", "")):
@@ -593,13 +634,13 @@ class Svg2Vd(Scratch):
                 self.assertIn("viewBox", proc.stderr)
                 self.assertFalse(os.path.exists(dst))
         # a matching size (or none) is fine; so is a non-integer spelling of the same number
-        for layer in ("background", "foreground", "monochrome"):
+        for layer in ("background", "monochrome"):
             with self.subTest(layer=layer):
                 proc, _ = self.convert(self.master(layer))
                 self.assertEqual(proc.returncode, 0, proc.stderr)
-        proc, _ = self.convert(self.master("foreground").replace('width="108"', 'width="108.0"'))
+        proc, _ = self.convert(self.master("monochrome").replace('width="108"', 'width="108.0"'))
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        proc, _ = self.convert(self.master("foreground").replace(' width="108" height="108"', ""))
+        proc, _ = self.convert(self.master("monochrome").replace(' width="108" height="108"', ""))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_drawable_content_outside_the_root_is_rejected(self):
@@ -620,11 +661,12 @@ class Svg2Vd(Scratch):
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn("is not rendered by SVG", proc.stderr)
                 self.assertFalse(os.path.exists(dst))
-        # the real foreground with its paths moved into <defs> renders nothing: refuse it
-        text = self.master("foreground")
-        body = text[text.index("</defs>") + len("</defs>"):text.rindex("</svg>")]
-        self.assertIn("<path", body)
-        moved = text.replace(body, "").replace("</defs>", body + "</defs>")
+        # the monochrome outline with its paths moved into <defs> renders nothing: refuse it
+        text = self.master("monochrome")
+        paths = re.findall(r"<path .*?/>", text, flags=re.S)
+        self.assertTrue(paths)
+        body = "".join(paths)
+        moved = text.replace(body, "").replace("</svg>", "<defs>" + body + "</defs></svg>")
         proc, _ = self.convert(moved)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("is not rendered by SVG", proc.stderr)
