@@ -238,9 +238,12 @@
     <string name="net_http">Сервер відповів кодом HTTP %1$d</string>
     <string name="net_stream_ended">З’єднання закрилося: бракує %1$s з %2$s</string>
     <string name="net_resume_refused">Сервер не зміг продовжити завантаження</string>
-    <string name="net_too_many_files">У %1$s забагато файлів, щоб їх показати</string>
+    <string name="net_too_many_files">У %1$s понад %2$d файлів GGUF (або %3$d записів): забагато, щоб показати</string>
     <string name="net_bad_repo_id">Це не ідентифікатор репозиторію Hugging Face: %1$s</string>
     <string name="net_bad_reply">Hugging Face надіслав відповідь, яку Lomio не може прочитати</string>
+    <string name="net_reply_too_deep">Hugging Face надіслав відповідь із надто глибокою вкладеністю</string>
+    <string name="net_reply_too_large">Hugging Face надіслав надто велику відповідь</string>
+    <string name="net_bad_commit">Hugging Face надіслав недійсний ідентифікатор коміту</string>
     <string name="net_no_connection">Не вдалося підключитися до сервера</string>
     <string name="net_timeout">Сервер надто довго не відповідає</string>
     <string name="net_insecure">Не вдалося встановити захищене з’єднання</string>

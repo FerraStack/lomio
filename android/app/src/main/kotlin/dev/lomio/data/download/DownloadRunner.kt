@@ -16,6 +16,7 @@ import dev.lomio.data.ModelRepository
 import dev.lomio.data.db.LomioDatabase
 import dev.lomio.data.db.ModelState
 import dev.lomio.data.hf.HfClient
+import dev.lomio.data.hf.HubStatusException
 import dev.lomio.data.networkMessage
 import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.engine.localized
@@ -111,7 +112,7 @@ class DownloadRunner(private val c: DownloadDeps) {
       // Pin the download to a commit so a resume can never mix two versions of the file. Only now:
       // a row refused above must not touch the network.
       if (model.hfRevision.isNullOrBlank() || model.hfRevision == "main") {
-        model = model.copy(hfRevision = hf.commitSha(repo))
+        model = model.copy(hfRevision = hf.commitSha(repo, token = token))
         dao.upsert(model)
       }
       val total = pieces.sumOf { it.size }
@@ -190,7 +191,7 @@ class DownloadRunner(private val c: DownloadDeps) {
           e !is InsufficientStorageException &&
           e !is UnusableSizeException &&
           e !is InvalidModelFileException &&
-          !(e is HttpStatusException && e.code in 400..499)
+          !e.isFinalRefusal()
       if (transient && attempt < MAX_ATTEMPTS) {
         // Network dropped for longer than the downloader's own retries: back off and resume
         // when connectivity returns.
@@ -234,11 +235,26 @@ class DownloadRunner(private val c: DownloadDeps) {
     }
   }
 
+  /** The status a file server or the Hub's API refused a request with; null for any other failure. */
+  private val Throwable.httpStatus: Int?
+    get() =
+      when (this) {
+        is HttpStatusException -> code
+        is HubStatusException -> code
+        else -> null
+      }
+
+  /**
+   * A 4xx that asking again won't change. The Hub's API also answers 408 (timed out) and 429 (rate
+   * limit, which phones behind one carrier address share): those two are asked again later.
+   */
+  private fun Throwable.isFinalRefusal(): Boolean =
+    httpStatus in 400..499 && !(this is HubStatusException && (code == 408 || code == 429))
+
   private fun userMessage(e: Throwable): String =
     when {
-      e is HttpStatusException && (e.code == 401 || e.code == 403) ->
-        c.text.getString(R.string.dl_access_denied, e.code)
-      e is HttpStatusException && e.code == 404 -> c.text.getString(R.string.dl_not_found)
+      e.httpStatus == 401 || e.httpStatus == 403 -> c.text.getString(R.string.dl_access_denied, e.httpStatus)
+      e.httpStatus == 404 -> c.text.getString(R.string.dl_not_found)
       e is InsufficientStorageException -> c.text.getString(R.string.err_no_space, Format.bytes(e.needed), Format.bytes(e.free))
       e is ChecksumMismatchException -> c.text.getString(R.string.dl_corrupt)
       e is UnusableSizeException -> c.text.getString(R.string.dl_size_unknown, e.path.substringAfterLast('/'))

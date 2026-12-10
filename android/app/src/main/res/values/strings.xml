@@ -239,9 +239,12 @@
     <string name="net_http">The server answered with HTTP %1$d</string>
     <string name="net_stream_ended">The connection closed %1$s short of %2$s</string>
     <string name="net_resume_refused">The server couldn\'t resume the download</string>
-    <string name="net_too_many_files">%1$s lists too many files to show</string>
+    <string name="net_too_many_files">%1$s lists more than %2$d GGUF files (or %3$d entries): too many to show</string>
     <string name="net_bad_repo_id">Not a Hugging Face repository id: %1$s</string>
     <string name="net_bad_reply">Hugging Face sent a reply Lomio can\'t read</string>
+    <string name="net_reply_too_deep">Hugging Face sent a reply that is nested too deeply</string>
+    <string name="net_reply_too_large">Hugging Face sent a reply that is too large</string>
+    <string name="net_bad_commit">Hugging Face sent an invalid commit id</string>
     <string name="net_no_connection">Couldn\'t connect to the server</string>
     <string name="net_timeout">The server took too long to answer</string>
     <string name="net_insecure">Couldn\'t make a secure connection</string>

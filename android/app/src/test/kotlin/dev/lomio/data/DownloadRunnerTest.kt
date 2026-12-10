@@ -15,12 +15,14 @@ import dev.lomio.data.download.DownloadRunner
 import dev.lomio.data.download.ResumableDownloader
 import dev.lomio.data.hf.HfClient
 import dev.lomio.data.hf.HfFile
+import dev.lomio.data.settings.SecretBox
 import dev.lomio.data.settings.SettingsRepository
 import dev.lomio.llama.GgufBuilder
 import dev.lomio.llama.GgufProblem
 import dev.lomio.ui.components.Format
 import dev.lomio.ui.models.RecordingScheduler
 import java.io.File
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.test.TestScope
@@ -29,7 +31,11 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -86,13 +92,23 @@ class DownloadRunnerTest {
 
   private fun sha(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
-  private fun TestScope.deps(): DownloadDeps {
-    val http = OkHttpClient()
-    val settingsRepo = SettingsRepository(PreferenceDataStoreFactory.create(scope = backgroundScope) { File(tmp.root, "s.preferences_pb") })
+  /** Stands in for the Keystore, which Robolectric doesn't have. */
+  private object PlainBox : SecretBox {
+    override fun seal(plain: String) = plain
+
+    override fun open(sealed: String) = sealed
+  }
+
+  private fun TestScope.deps(
+    http: OkHttpClient = OkHttpClient(),
+    hubUrl: String = server.url("/").toString().removeSuffix("/"),
+  ): DownloadDeps {
+    val store = PreferenceDataStoreFactory.create(scope = backgroundScope) { File(tmp.root, "s.preferences_pb") }
+    val settingsRepo = SettingsRepository(store, PlainBox)
     return object : DownloadDeps {
       override val db = this@DownloadRunnerTest.db
       override val models = this@DownloadRunnerTest.models
-      override val hfClient = HfClient(http, server.url("/").toString().removeSuffix("/"))
+      override val hfClient = HfClient(http, hubUrl)
       override val settings = settingsRepo
       override val downloader = ResumableDownloader(http, maxRetries = 2, retryDelayMs = 0)
       override val downloadGate = DownloadGate()
@@ -227,6 +243,130 @@ class DownloadRunnerTest {
     assertEquals("Чекаємо на мережу… (Сервер відповів кодом HTTP 503)", db.models().get(id)!!.errorMessage)
     assertEquals(DownloadOutcome.FAILED, DownloadRunner(d).run(id, attempt = DownloadRunner.MAX_ATTEMPTS) { _, _, _ -> })
     assertEquals("Сервер відповів кодом HTTP 503", db.models().get(id)!!.errorMessage)
+  }
+
+  // --- a repository the Hub won't give: said once, never waited out as a network problem ---
+
+  private val lookup = "/api/models/o/r/revision/main"
+
+  private fun answerEverythingWith(code: Int) {
+    server.dispatcher =
+      object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse {
+          paths += request.url.encodedPath
+          return MockResponse.Builder().code(code).build()
+        }
+      }
+  }
+
+  /** A download whose commit is still unknown, so the attempt starts by asking the Hub for it. */
+  private suspend fun unpinned(): String = models.download(HfFile("o/r", "w.gguf", 100, null, revision = null)).id
+
+  private suspend fun assertRefusedAtTheLookup(d: DownloadDeps, code: Int, message: String) {
+    answerEverythingWith(code)
+    val id = unpinned()
+    assertEquals("HTTP $code is not retried", DownloadOutcome.FAILED, DownloadRunner(d).run(id, attempt = 0) { _, _, _ -> })
+    val m = db.models().get(id)!!
+    assertEquals(ModelState.ERROR, m.state)
+    assertEquals(message, m.errorMessage)
+    assertEquals("only the commit was asked for", listOf(lookup), paths.toList())
+    assertEquals(emptyList<String>(), leftovers())
+  }
+
+  @Test
+  fun a401AtTheCommitLookupIsAccessDeniedAndNotRetried() = runTest {
+    assertRefusedAtTheLookup(deps(), 401, "Access denied (HTTP 401). Gated model? Add a Hugging Face token in Settings.")
+  }
+
+  @Test
+  fun a403AtTheCommitLookupIsAccessDeniedAndNotRetried() = runTest {
+    assertRefusedAtTheLookup(deps(), 403, "Access denied (HTTP 403). Gated model? Add a Hugging Face token in Settings.")
+  }
+
+  @Test
+  fun a404AtTheCommitLookupIsNotFoundAndNotRetried() = runTest {
+    assertRefusedAtTheLookup(deps(), 404, "File not found on Hugging Face (HTTP 404).")
+  }
+
+  @Test @Config(qualifiers = "uk")
+  fun aRefusalAtTheCommitLookupIsSaidInTheAppsLanguage() = runTest {
+    assertRefusedAtTheLookup(deps(), 401, ctx.getString(R.string.dl_access_denied, 401))
+  }
+
+  private suspend fun TestScope.assertWaitsAfterTheLookup(code: Int) {
+    answerEverythingWith(code)
+    val d = deps()
+    val id = unpinned()
+    assertEquals("HTTP $code is retried", DownloadOutcome.RETRY, DownloadRunner(d).run(id, attempt = 0) { _, _, _ -> })
+    assertEquals(ModelState.QUEUED, db.models().get(id)!!.state)
+    assertEquals("Waiting for network… (The server answered with HTTP $code)", db.models().get(id)!!.errorMessage)
+    // Not for ever: the last attempt ends as an error that keeps the code.
+    assertEquals(DownloadOutcome.FAILED, DownloadRunner(d).run(id, attempt = DownloadRunner.MAX_ATTEMPTS) { _, _, _ -> })
+    assertEquals(ModelState.ERROR, db.models().get(id)!!.state)
+    assertEquals("The server answered with HTTP $code", db.models().get(id)!!.errorMessage)
+  }
+
+  @Test fun a503AtTheCommitLookupStillWaitsAndRetries() = runTest { assertWaitsAfterTheLookup(503) }
+
+  @Test fun a429AtTheCommitLookupStillWaitsAndRetries() = runTest { assertWaitsAfterTheLookup(429) }
+
+  @Test fun a408AtTheCommitLookupStillWaitsAndRetries() = runTest { assertWaitsAfterTheLookup(408) }
+
+  @Test
+  fun aLostConnectionAtTheCommitLookupStillWaitsAndRetries() = runTest {
+    val offline = OkHttpClient.Builder().addInterceptor(Interceptor { throw UnknownHostException("offline") }).build()
+    val d = deps(offline)
+    val id = unpinned()
+    assertEquals(DownloadOutcome.RETRY, DownloadRunner(d).run(id, attempt = 0) { _, _, _ -> })
+    assertEquals(ModelState.QUEUED, db.models().get(id)!!.state)
+    assertEquals("Waiting for network… (Couldn't connect to the server)", db.models().get(id)!!.errorMessage)
+  }
+
+  @Test
+  fun a401ForTheFileItselfIsStillAccessDenied() = runTest {
+    answerEverythingWith(401)
+    val (outcome, m) = runDownload(deps(), HfFile("o/r", "w.gguf", 100, null, rev))
+    assertEquals(DownloadOutcome.FAILED, outcome)
+    assertEquals(ctx.getString(R.string.dl_access_denied, 401), m.errorMessage)
+    assertEquals(1, fileRequests().size)
+  }
+
+  /** A client that answers 403 itself, so nothing leaves the test, and notes what each request carried. */
+  private fun recordingHub(sent: MutableList<String>): OkHttpClient =
+    OkHttpClient.Builder()
+      .addInterceptor(
+        Interceptor { chain ->
+          val url = chain.request().url
+          sent += "${url.host}${url.encodedPath} ${chain.request().header("Authorization")}"
+          Response.Builder()
+            .request(chain.request())
+            .protocol(Protocol.HTTP_1_1)
+            .code(403)
+            .message("Forbidden")
+            .body("".toResponseBody())
+            .build()
+        }
+      )
+      .build()
+
+  /** One attempt in a process started just for it: the client's own token supplier still has nothing. */
+  private suspend fun TestScope.lookupWithAStoredToken(hubUrl: String): List<String> {
+    val sent = CopyOnWriteArrayList<String>()
+    val d = deps(recordingHub(sent), hubUrl)
+    d.settings.update { it.copy(hfToken = "stored-token") }
+    DownloadRunner(d).run(unpinned(), attempt = 0) { _, _, _ -> }
+    return sent.toList()
+  }
+
+  @Test
+  fun theCommitLookupCarriesTheStoredTokenBeforeTheAppHasHandedItToTheClient() = runTest {
+    assertEquals(listOf("huggingface.co$lookup Bearer stored-token"), lookupWithAStoredToken(HfClient.DEFAULT_BASE_URL))
+  }
+
+  @Test
+  fun theCommitLookupNeverSendsTheStoredTokenToAnotherHost() = runTest {
+    // https, and spelled to look like the official host.
+    assertEquals(listOf("huggingface.co.example$lookup null"), lookupWithAStoredToken("https://huggingface.co.example"))
   }
 
   // --- sizes: the overrun guard needs the true one ---

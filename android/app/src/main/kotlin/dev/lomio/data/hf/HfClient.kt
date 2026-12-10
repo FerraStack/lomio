@@ -157,6 +157,15 @@ class HubStatusException(val code: Int) : IOException("Hugging Face returned HTT
 /** Not `owner/name`: refused before any request. */
 class HfRepoIdException(val repo: String) : HfApiException("Not a Hugging Face repository id: $repo")
 
+/** A reply nested past what the JSON parser is given ([JsonDepth]). */
+class HfReplyTooDeepException(what: String) : HfApiException("Hugging Face sent a $what reply that is nested too deeply")
+
+/** A reply body over [HfLimits.MAX_BODY_BYTES]. */
+class HfReplyTooLargeException : HfApiException("Hugging Face sent a reply that is too large")
+
+/** A revision reply whose sha is not a commit id. */
+class HfCommitIdException : HfApiException("Hugging Face sent an invalid commit id")
+
 /** A repository lists more than Lomio shows: refused as a whole, so no part of a model is silently left out. */
 class HfListingLimitException(val repo: String) :
   HfApiException("$repo lists more than ${HfLimits.MAX_FILES} GGUF files (or ${HfLimits.MAX_TREE_ENTRIES} entries): too many to show")
@@ -247,7 +256,7 @@ class HfClient(
         .addQueryParameter("limit", limit.toString())
         .build()
     val text = get(url)
-    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a search reply that is nested too deeply")
+    if (JsonDepth.exceeds(text)) throw HfReplyTooDeepException("search")
     // Decoded one entry at a time and stopped at the cap: what follows it is never built.
     return try {
       json
@@ -275,14 +284,17 @@ class HfClient(
       }
       .toList()
 
-  /** Commit sha that [revision] (a branch or tag) currently points to. */
-  suspend fun commitSha(repo: String, revision: String = "main"): String {
+  /**
+   * Commit sha that [revision] (a branch or tag) currently points to. A caller that has read the
+   * stored token itself passes it as [token]; it goes to huggingface.co only, like any request.
+   */
+  suspend fun commitSha(repo: String, revision: String = "main", token: String? = this.token()): String {
     requireRepo(repo)
     val url =
       base().newBuilder().addPathSegments("api/models").addPathSegments(repo).addPathSegment("revision").addPathSegment(revision).build()
-    val sha = decode<ApiRevision>(get(url), "revision").sha
+    val sha = decode<ApiRevision>(get(url, token), "revision").sha
     // The sha goes into later URLs and is stored with the model: only a real commit id is accepted.
-    if (!HfLimits.isCommitSha(sha)) throw HfApiException("Hugging Face sent an invalid commit id")
+    if (!HfLimits.isCommitSha(sha)) throw HfCommitIdException()
     return sha
   }
 
@@ -313,7 +325,7 @@ class HfClient(
    */
   @OptIn(ExperimentalSerializationApi::class)
   private fun ggufFilesIn(repo: String, sha: String?, text: String): List<HfFile> {
-    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a file list reply that is nested too deeply")
+    if (JsonDepth.exceeds(text)) throw HfReplyTooDeepException("file list")
     val found = ArrayList<HfFile>()
     var seen = 0
     try {
@@ -346,7 +358,7 @@ class HfClient(
 
   /** Parses [text] as [T]; any JSON that doesn't fit becomes one [HfApiException], not a crash. */
   private inline fun <reified T> decode(text: String, what: String): T {
-    if (JsonDepth.exceeds(text)) throw HfApiException("Hugging Face sent a $what reply that is nested too deeply")
+    if (JsonDepth.exceeds(text)) throw HfReplyTooDeepException(what)
     return try {
       json.decodeFromString<T>(text)
     } catch (e: IllegalArgumentException) { // SerializationException is one
@@ -392,10 +404,10 @@ class HfClient(
 
   private fun base(): HttpUrl = baseUrl.toHttpUrl()
 
-  private suspend fun get(url: HttpUrl): String =
+  private suspend fun get(url: HttpUrl, token: String? = this.token()): String =
     withContext(Dispatchers.IO) {
       val req = Request.Builder().url(url).apply {
-        authHeaders(url.toString()).forEach { (k, v) -> header(k, v) }
+        authHeaders(url.toString(), token).forEach { (k, v) -> header(k, v) }
       }.build()
       http.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) throw HubStatusException(resp.code)
@@ -406,11 +418,11 @@ class HfClient(
   /** The body as text, refusing more than [HfLimits.MAX_BODY_BYTES] without buffering past that. */
   private fun readBounded(resp: Response): String {
     val body = resp.body
-    if (body.contentLength() > HfLimits.MAX_BODY_BYTES) throw HfApiException("Hugging Face sent a reply that is too large")
+    if (body.contentLength() > HfLimits.MAX_BODY_BYTES) throw HfReplyTooLargeException()
     val source = body.source()
     // A chunked reply has no length up front: ask for one byte more than allowed and see if it exists.
     source.request(HfLimits.MAX_BODY_BYTES + 1)
-    if (source.buffer.size > HfLimits.MAX_BODY_BYTES) throw HfApiException("Hugging Face sent a reply that is too large")
+    if (source.buffer.size > HfLimits.MAX_BODY_BYTES) throw HfReplyTooLargeException()
     return source.readUtf8()
   }
 
