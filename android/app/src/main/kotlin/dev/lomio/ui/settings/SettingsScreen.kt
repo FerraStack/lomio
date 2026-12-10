@@ -78,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -207,16 +208,24 @@ fun SettingsScreen(
       }
 
       Section(stringResource(R.string.settings_downloads))
+      // The label is in normal flow above the field, so a large font wraps it downwards instead of over the header.
+      // The field is named by it for TalkBack; the visible label is hidden from TalkBack so the name is spoken once.
+      val tokenLabel = stringResource(R.string.settings_hf_token)
+      Text(
+        tokenLabel,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp).semantics { hideFromAccessibility() },
+      )
       LocalTextField(
         initial = settings.hfToken,
         onValueChange = { v -> onChange { it.copy(hfToken = v.trim()) } },
-        label = { Text(stringResource(R.string.settings_hf_token)) },
         supportingText = { Text(stringResource(R.string.settings_hf_token_sub)) },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         // A secret: the password keyboard type keeps it out of suggestions and autocorrect.
         keyboardOptions = TOKEN_KEYBOARD_OPTIONS,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = tokenLabel },
       )
       TokenTestRow(enabled = settings.hfToken.isNotBlank(), state = tokenCheck, onTest = onTestToken)
       Spacer(Modifier.size(24.dp))
@@ -327,7 +336,7 @@ fun GpuControls(settings: AppSettings, gpu: GpuSupport, onChange: ((AppSettings)
 private fun LocalTextField(
   initial: String,
   onValueChange: (String) -> Unit,
-  label: @Composable () -> Unit,
+  label: (@Composable () -> Unit)? = null,
   modifier: Modifier = Modifier,
   supportingText: (@Composable () -> Unit)? = null,
   minLines: Int = 1,
