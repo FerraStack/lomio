@@ -362,12 +362,14 @@ class Smoke:
     def visit_models(self) -> None:
         self.open_menu()
         self.tap(self.wait("the Models drawer item", lambda r: find(r, self.screen, text="Models"), 30))
-        self.wait("the Models screen", lambda r: find(r, self.screen, text="Import local file"), 60)
+        self.wait("the Models screen", lambda r: find(r, self.screen, text="Add model"), 60)
         self.frame("models")
 
     def import_model(self) -> None:
         self.visit_models()
-        self.tap(self.wait("the Import local file button", lambda r: find(r, self.screen, text="Import local file"), 30))
+        # "Import local file" is an item of the "Add model" menu (ModelsScreen.kt); both labels are Text nodes.
+        self.tap(self.wait("the Add model button", lambda r: find(r, self.screen, text="Add model"), 30))
+        self.tap(self.wait("the Import local file menu item", lambda r: find(r, self.screen, text="Import local file"), 30))
         self.pick_model_file()
         self.wait("the imported model in the Models list", lambda r: find(r, self.screen, pattern=MODEL_ROW), 180)
         self.frame("models-imported")
