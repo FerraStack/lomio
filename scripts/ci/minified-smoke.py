@@ -362,7 +362,8 @@ class Smoke:
     def visit_models(self) -> None:
         self.open_menu()
         self.tap(self.wait("the Models drawer item", lambda r: find(r, self.screen, text="Models"), 30))
-        self.wait("the Models screen", lambda r: find(r, self.screen, text="Add model"), 60)
+        # The section heading is in the dump; the "Add model" label is not (see import_model).
+        self.wait("the Models screen", lambda r: find(r, self.screen, text="On this device"), 60)
         self.frame("models")
 
     def import_model(self) -> None:
