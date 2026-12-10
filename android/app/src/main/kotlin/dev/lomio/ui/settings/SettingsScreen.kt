@@ -71,14 +71,22 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.TextFieldLabelPosition
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.lomio.data.settings.AppSettings
@@ -207,16 +215,11 @@ fun SettingsScreen(
       }
 
       Section(stringResource(R.string.settings_downloads))
-      LocalTextField(
+      TokenField(
         initial = settings.hfToken,
+        label = stringResource(R.string.settings_hf_token),
+        supportingText = stringResource(R.string.settings_hf_token_sub),
         onValueChange = { v -> onChange { it.copy(hfToken = v.trim()) } },
-        label = { Text(stringResource(R.string.settings_hf_token)) },
-        supportingText = { Text(stringResource(R.string.settings_hf_token_sub)) },
-        singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        // A secret: the password keyboard type keeps it out of suggestions and autocorrect.
-        keyboardOptions = TOKEN_KEYBOARD_OPTIONS,
-        modifier = Modifier.fillMaxWidth(),
       )
       TokenTestRow(enabled = settings.hfToken.isNotBlank(), state = tokenCheck, onTest = onTestToken)
       Spacer(Modifier.size(24.dp))
@@ -403,6 +406,38 @@ fun SliderRow(
         else SliderDefaults.colors(),
     )
   }
+}
+
+/**
+ * The Hugging Face token: a state-based secure field whose label sits above the input, inside the field's own
+ * semantics. A large font wraps the label downwards, TalkBack announces the label with the field, and moving by
+ * character works over the text. The value is hidden (not the last typed character) and typed on the password
+ * keyboard; each edit is saved trimmed.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TokenField(
+  initial: String,
+  label: String,
+  supportingText: String,
+  onValueChange: (String) -> Unit,
+) {
+  val state = rememberTextFieldState(initial)
+  val currentOnValueChange by rememberUpdatedState(onValueChange)
+  // The first value is the saved one, not an edit: only later changes are saved.
+  LaunchedEffect(state) {
+    snapshotFlow { state.text.toString() }.drop(1).distinctUntilChanged().collect { currentOnValueChange(it) }
+  }
+  OutlinedSecureTextField(
+    state = state,
+    modifier = Modifier.fillMaxWidth(),
+    labelPosition = TextFieldLabelPosition.Above(),
+    label = { Text(label) },
+    supportingText = { Text(supportingText) },
+    textObfuscationMode = TextObfuscationMode.Hidden,
+    // A secret: the password keyboard type keeps it out of suggestions and autocorrect.
+    keyboardOptions = TOKEN_KEYBOARD_OPTIONS,
+  )
 }
 
 sealed interface TokenCheckState {

@@ -1,15 +1,25 @@
 package dev.lomio.ui
 
 import android.content.Context
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
@@ -28,6 +38,7 @@ import dev.lomio.ui.settings.TokenCheckState
 import dev.lomio.ui.theme.LomioTheme
 import java.net.UnknownHostException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,13 +53,20 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TokenTestRowLayoutTest {
-  @get:Rule val compose = createComposeRule()
+  // The activity, for the view that serves the accessibility tree (see tokenFieldMovesByCharacter).
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   private val ctx: Context = ApplicationProvider.getApplicationContext()
 
   private var fontScale by mutableFloatStateOf(1f)
   private var dark by mutableStateOf(false)
   private var check by mutableStateOf<TokenCheckState?>(null)
+  private var filled by mutableStateOf(true)
+
+  private val sampleToken = "hf_example"
+
+  /** The obfuscation character of the masked token: what a filled field shows, and only that. */
+  private val MASK = '•'
 
   private val unreachable =
     TokenCheckState.Done(TokenCheck.Unreachable(UnknownHostException("Unable to resolve host \"huggingface.co\"")))
@@ -153,4 +171,157 @@ class TokenTestRowLayoutTest {
 
   @Test @Config(qualifiers = "uk-w385dp-h780dp-xhdpi")
   fun uk385() = checkRow("uk", 385, listOf(1.3f, 1.5f, 2f), frameScale = 2f)
+
+  /**
+   * The token label, in normal flow above its field: the Downloads header and the label are whole,
+   * do not overlap each other or the field's text, and the label sits above the field. The field
+   * keeps the label as its name for TalkBack, and the visible label is hidden from it: spoken once.
+   */
+  private fun checkLabelLayout(language: String, width: Int) {
+    assertEquals(language, ctx.resources.configuration.locales[0].language)
+    assertEquals(width, ctx.resources.configuration.screenWidthDp)
+    val label = ctx.getString(R.string.settings_hf_token)
+    val section = ctx.getString(R.string.settings_downloads)
+    compose.setContent {
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalInspectionMode provides true, LocalDensity provides Density(density.density, fontScale)) {
+        LomioTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) {
+          // Keyed on the state: the field keeps the text it is first given, so empty and filled are two compositions.
+          key(filled) { SettingsScreen(AppSettings(hfToken = if (filled) sampleToken else ""), {}, {}, tokenCheck = null) }
+        }
+      }
+    }
+    val failures = mutableListOf<String>()
+    for (scale in listOf(1.3f, 1.5f, 2f)) {
+      for (isDark in listOf(false, true)) {
+        for (isFilled in listOf(true, false)) {
+          fontScale = scale
+          dark = isDark
+          filled = isFilled
+          compose.waitForIdle()
+          val state = if (isFilled) "filled" else "empty"
+          val mode = if (isDark) "dark" else "light"
+          failures += labelProblems(label, section, "$language ${width}dp ${scale}x $state $mode", isFilled)
+          // After the audit, so a failing run still leaves the frame to look at.
+          compose.onRoot().captureRoboImage("build/outputs/roborazzi/token_label_${language}_${width}dp_${scale}x_${state}_$mode.png")
+        }
+      }
+    }
+    assertTrue(failures.joinToString("\n", prefix = "\n"), failures.isEmpty())
+  }
+
+  /** What is wrong with the token label on screen now (after scrolling the field into view), or nothing. */
+  private fun labelProblems(label: String, section: String, at: String, filled: Boolean): List<String> {
+    // The token field is the one with a password mask; the Chat prompt field is also an editable text.
+    val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password), useUnmergedTree = true)
+    field.performScrollTo()
+    compose.waitForIdle()
+    val fieldNode = field.fetchSemanticsNode()
+    val headerLines = compose.onNodeWithText(section, useUnmergedTree = true).fetchSemanticsNode().textLines()
+    val labelLines = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().textLines()
+    // The field's text, for what it shows. Its position is not used: the editable node starts at the label's top,
+    // so its text lines are placed too high. The box the text sits in is the tallest shaped child (the outline).
+    val fieldLines = fieldNode.textLines()
+    val box = fieldNode.children.filter { it.config.contains(SemanticsProperties.Shape) }.maxByOrNull { it.size.height }?.boundsInRoot
+    val found = mutableListOf<String>()
+    if (headerLines.isEmpty() || labelLines.isEmpty()) found += "$at: no laid-out text for the header or the label"
+    if (box == null) found += "$at: no box around the token field"
+    (headerLines + labelLines).filter { it.hidden || !it.whole }.forEach { found += "$at: a line is cut or off screen: ${it.describe()}" }
+    val groups = listOf("section header" to headerLines, "label" to labelLines)
+    for ((i, first) in groups.withIndex()) {
+      for ((name, second) in groups.drop(i + 1)) {
+        for (a in first.second) {
+          for (b in second) {
+            if (a.full.overlapsBy(b.full)) found += "$at: ${first.first} \"${a.text}\" overlaps $name \"${b.text}\""
+          }
+        }
+      }
+    }
+    // The label sits above the box the field text is in, so it cannot overlap the text.
+    if (box != null && labelLines.isNotEmpty() && labelLines.any { it.full.overlapsBy(box) || it.full.bottom > box.top + LINE_TOLERANCE_PX }) {
+      found += "$at: the label is not above the token field"
+    }
+    // The text is masked: a filled field shows dots only, an empty one shows nothing.
+    val shown = fieldLines.joinToString("") { it.text }
+    if (filled && shown.isEmpty()) found += "$at: the filled field shows no text"
+    if (filled && !shown.all { it == MASK }) found += "$at: the filled field shows text that is not masked: \"$shown\""
+    if (!filled && shown.isNotEmpty()) found += "$at: the empty field shows \"$shown\""
+    // The field is editable and named by its own text, not by a content description, which replaces the text for TalkBack.
+    if (fieldNode.config.contains(SemanticsProperties.ContentDescription)) found += "$at: the field has a content description"
+    if (!fieldNode.config.contains(SemanticsActions.SetText)) found += "$at: the field cannot be edited by accessibility services"
+    if (fieldNode.config.contains(SemanticsProperties.HideFromAccessibility)) found += "$at: the field is hidden from accessibility"
+    // The label is announced once, as part of the field: the only merged node with that text is the field.
+    val announced = compose.onAllNodes(hasText(label)).fetchSemanticsNodes()
+    if (announced.size != 1 || !announced.single().config.contains(SemanticsActions.SetText)) {
+      found += "$at: the label is not announced once, with the field (${announced.size} nodes)"
+    }
+    return found
+  }
+
+  /** TalkBack moves by character over the token text: from the start, two next-character actions leave the selection at 2. */
+  @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun tokenFieldMovesByCharacter() {
+    compose.setContent {
+      LomioTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+        SettingsScreen(AppSettings(hfToken = sampleToken), {}, {})
+      }
+    }
+    compose.waitForIdle()
+    val matcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)
+    val field = compose.onNode(matcher, useUnmergedTree = true)
+    field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
+    compose.waitForIdle()
+    // Scrolled into view first: the accessibility tree serves the nodes on screen, and TalkBack moves within those.
+    compose.onNode(matcher, useUnmergedTree = true).performScrollTo()
+    compose.waitForIdle()
+    val node = compose.onNode(matcher).fetchSemanticsNode()
+    val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
+    val provider = view.accessibilityNodeProvider
+    val args =
+      Bundle().apply {
+        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
+        putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, false)
+      }
+    val results = mutableListOf<Boolean>()
+    repeat(2) {
+      results += provider.performAction(node.id, AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, args)
+      compose.waitForIdle()
+    }
+    val afterMerged = compose.onNode(matcher).fetchSemanticsNode()
+    assertTrue("next-character actions returned $results", results.all { it })
+    val selection = afterMerged.config[SemanticsProperties.TextSelectionRange]
+    assertEquals("selection after two next-character actions: $selection", 2, selection.end)
+    assertFalse(afterMerged.config.contains(SemanticsProperties.ContentDescription))
+  }
+
+  /** The view that serves the semantics tree to accessibility services, found by its class. */
+  private fun View.findView(className: String): View? {
+    if (javaClass.name == className) return this
+    if (this is ViewGroup) {
+      for (i in 0 until childCount) getChildAt(i).findView(className)?.let { return it }
+    }
+    return null
+  }
+
+  private fun Rect.overlapsBy(other: Rect): Boolean =
+    left + LINE_TOLERANCE_PX < other.right && other.left + LINE_TOLERANCE_PX < right &&
+      top + LINE_TOLERANCE_PX < other.bottom && other.top + LINE_TOLERANCE_PX < bottom
+
+  // Each width at the fonts and themes the frames cover; a height that fits the scrolled section.
+
+  @Test @Config(qualifiers = "w360dp-h640dp-xhdpi") fun labelEn360() = checkLabelLayout("en", 360)
+  @Test @Config(qualifiers = "w372dp-h700dp-xhdpi") fun labelEn372() = checkLabelLayout("en", 372)
+  @Test @Config(qualifiers = "w385dp-h780dp-xhdpi") fun labelEn385() = checkLabelLayout("en", 385)
+  @Test @Config(qualifiers = "w398dp-h800dp-xhdpi") fun labelEn398() = checkLabelLayout("en", 398)
+  @Test @Config(qualifiers = "w411dp-h891dp-xhdpi") fun labelEn411() = checkLabelLayout("en", 411)
+  @Test @Config(qualifiers = "ru-w360dp-h640dp-xhdpi") fun labelRu360() = checkLabelLayout("ru", 360)
+  @Test @Config(qualifiers = "ru-w372dp-h700dp-xhdpi") fun labelRu372() = checkLabelLayout("ru", 372)
+  @Test @Config(qualifiers = "ru-w385dp-h780dp-xhdpi") fun labelRu385() = checkLabelLayout("ru", 385)
+  @Test @Config(qualifiers = "ru-w398dp-h800dp-xhdpi") fun labelRu398() = checkLabelLayout("ru", 398)
+  @Test @Config(qualifiers = "ru-w411dp-h891dp-xhdpi") fun labelRu411() = checkLabelLayout("ru", 411)
+  @Test @Config(qualifiers = "uk-w360dp-h640dp-xhdpi") fun labelUk360() = checkLabelLayout("uk", 360)
+  @Test @Config(qualifiers = "uk-w372dp-h700dp-xhdpi") fun labelUk372() = checkLabelLayout("uk", 372)
+  @Test @Config(qualifiers = "uk-w385dp-h780dp-xhdpi") fun labelUk385() = checkLabelLayout("uk", 385)
+  @Test @Config(qualifiers = "uk-w398dp-h800dp-xhdpi") fun labelUk398() = checkLabelLayout("uk", 398)
+  @Test @Config(qualifiers = "uk-w411dp-h891dp-xhdpi") fun labelUk411() = checkLabelLayout("uk", 411)
 }

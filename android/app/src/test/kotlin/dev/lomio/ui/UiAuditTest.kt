@@ -14,6 +14,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsOff
@@ -1081,15 +1083,33 @@ class UiAuditTest {
   fun settingsKeepsTokenFieldAndLastRowInShortViewportDark() = settingsShortViewport(dark = true)
 
   private fun settingsShortViewport(dark: Boolean) {
-    var token = ""
-    setContent(dark) {
-      token = LocalContext.current.resources.getString(R.string.settings_hf_token)
-      SettingsScreen(AppSettings(), {}, {})
-    }
-    val field = compose.onNodeWithText(token)
+    setContent(dark) { SettingsScreen(AppSettings(), {}, {}) }
+    // The field itself (its password mask finds it; the label is part of it), not its label text.
+    val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password), useUnmergedTree = true)
     field.performScrollTo()
-    assertWhole("token field", field)
+    compose.waitForIdle()
+    assertFieldWhole("token field", field)
     compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings_token_keyboard_viewport_${suffix(dark)}.png")
+  }
+
+  @Test @Config(qualifiers = "en-w360dp-h300dp")
+  fun settingsTokenFieldOffScreenFailsTheCheck() {
+    setContent(dark = false) { SettingsScreen(AppSettings(), {}, {}) }
+    // Not scrolled to: the field starts below a 300 dp window, and the check must refuse it.
+    val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password), useUnmergedTree = true)
+    assertTrue("an off-screen token field passed the check", runCatching { assertFieldWhole("token field", field) }.isFailure)
+  }
+
+  /** The whole field is on screen: displayed, and its full box shows (not cut by a scroll area or the window). */
+  private fun assertFieldWhole(what: String, node: SemanticsNodeInteraction) {
+    node.assertIsDisplayed()
+    val shown = node.getBoundsInRoot()
+    val full = node.getUnclippedBoundsInRoot()
+    val tolerance = 1.dp
+    assertTrue(
+      "$what is cut: shown ${shown.left}..${shown.right} x ${shown.top}..${shown.bottom}, full ${full.left}..${full.right} x ${full.top}..${full.bottom}",
+      shown.bottom - shown.top >= full.bottom - full.top - tolerance && shown.right - shown.left >= full.right - full.left - tolerance,
+    )
   }
 
   @Test @Config(qualifiers = "en-w360dp-h300dp")
