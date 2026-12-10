@@ -9,7 +9,9 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,10 +34,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.lomio.data.db.ModelSource
 import dev.lomio.data.db.ModelState
+import dev.lomio.ui.chat.ChatViewModel
+import dev.lomio.ui.chat.SharedDraft
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -418,8 +423,7 @@ class ShareInEndToEndTest {
   }
 
   /** A shared image with a caption, a chip chosen and an edit at the end: the whole draft. */
-  private fun makeADraft(image: Uri): String {
-    val caption = "Caption: $LINK_TEXT"
+  private fun makeADraft(image: Uri, caption: String = "Caption: $LINK_TEXT"): String {
     val intent =
       Intent(Intent.ACTION_SEND)
         .setType("image/png")
@@ -468,6 +472,139 @@ class ShareInEndToEndTest {
       assertEquals(CANARY, draftText())
       assertEquals("the image belonged to the first share", 0, attachedImages())
     } finally {
+      instrumentation.targetContext.contentResolver.delete(image, null, null)
+    }
+  }
+
+  // ---- PROBE (investigation only; not for merge): what the screen shows right after a recreation ----
+
+  private fun probe(message: String) = Log.i("lomio-probe", message)
+
+  /** One reading of the screen as text; an error while the screen is changing is the reading. */
+  private fun sample(read: () -> Any): String = try { read().toString() } catch (e: Throwable) { "error(${e.javaClass.simpleName})" }
+
+  /** The view model's draft, the object the screen reads, read on the main thread. */
+  private fun vmDraft(): SharedDraft? {
+    var out: SharedDraft? = null
+    instrumentation.runOnMainSync {
+      out = ViewModelProvider(compose.activity).get(ChatViewModel::class.java).state.value.sharedDraft
+    }
+    return out
+  }
+
+  /** The Selected semantics of the Translate chip, read now, with no wait for Compose to settle. */
+  private fun chipState(): String {
+    val nodes = compose.onAllNodesWithText("Translate").fetchSemanticsNodes()
+    return if (nodes.isEmpty()) "absent" else "selected=${nodes.first().config.getOrNull(SemanticsProperties.Selected)}"
+  }
+
+  /** Polls for [windowMs] and logs only the moments the screen or the view model changed. */
+  private fun timeline(label: String, expected: String, before: SharedDraft?, windowMs: Long) {
+    val start = SystemClock.uptimeMillis()
+    var last = ""
+    while (SystemClock.uptimeMillis() - start < windowMs) {
+      // A sample can land while the activity is between destroy and create: logged, not fatal.
+      val d = try { vmDraft() } catch (e: Throwable) { null }
+      val vm = if (d == null) "none" else if (d === before) "same" else "new"
+      val line =
+        "text=${sample { draftShown(expected) }} chip=${sample { chipState() }} vm=$vm " +
+          "applied=${d?.applied?.action} vmText=${d?.text == expected}"
+      if (line != last) {
+        probe("$label +${SystemClock.uptimeMillis() - start}ms $line")
+        last = line
+      }
+      Thread.sleep(16)
+    }
+    probe("$label done last=$last")
+  }
+
+  /** The recreation alone, with no Compose wait after it, so the first frames stay visible. */
+  private fun recreateNoWait(processDeath: Boolean) {
+    killViewModels.armed = processDeath
+    app.registerActivityLifecycleCallbacks(killViewModels)
+    try {
+      compose.activityRule.scenario.recreate()
+    } finally {
+      killViewModels.armed = false
+      app.unregisterActivityLifecycleCallbacks(killViewModels)
+    }
+  }
+
+  /** The keys of the draft bundle the view model saved, found anywhere in [outState]. */
+  private fun dumpDraft(outState: Bundle): String {
+    fun find(b: Bundle, depth: Int): Bundle? {
+      if (depth > 4) return null
+      for (key in b.keySet()) {
+        val nested = try { b.getBundle(key) } catch (e: RuntimeException) { null } ?: continue
+        if (key == "draft") return nested
+        find(nested, depth + 1)?.let { return it }
+      }
+      return null
+    }
+    val draft = find(outState, 0) ?: return "no draft bundle"
+    val shared =
+      draft.getBundle("shared")?.let { s ->
+        "keys=${s.keySet().sorted()} textLen=${s.getString("text")?.length} action=${s.getString("action")} instruction=${s.getString("instruction")?.take(30)}"
+      }
+    return "draftKeys=${draft.keySet().sorted()} shared=${shared ?: "none"}"
+  }
+
+  private fun outcome(check: () -> Unit): String =
+    try {
+      check()
+      "pass"
+    } catch (e: Throwable) {
+      "FAIL ${e.javaClass.simpleName}: ${e.message.orEmpty().lineSequence().take(4).joinToString(" | ")}".take(400)
+    }
+
+  @Test
+  fun probeRotationAndRestoreTimeline() {
+    withoutModels()
+    val image = pngImage("lomio-share-probe.png", 64, 48)
+    var savedDump = "none"
+    val dumper =
+      object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityPostSaveInstanceState(activity: Activity, outState: Bundle) {
+          savedDump = try { dumpDraft(outState) } catch (e: Exception) { "dump failed ${e.javaClass.simpleName}" }
+        }
+
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+        override fun onActivityStarted(activity: Activity) = Unit
+
+        override fun onActivityResumed(activity: Activity) = Unit
+
+        override fun onActivityPaused(activity: Activity) = Unit
+
+        override fun onActivityStopped(activity: Activity) = Unit
+
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+        override fun onActivityDestroyed(activity: Activity) = Unit
+      }
+    app.registerActivityLifecycleCallbacks(dumper)
+    try {
+      repeat(6) { i ->
+        val draft = makeADraft(image, "Probe $i: $LINK_TEXT")
+        compose.waitForIdle()
+        val pre = vmDraft()
+        probe("cycle=$i pre chip=${chipState()} applied=${pre?.applied?.action} vmText=${pre?.text == draft}")
+
+        recreateNoWait(processDeath = false)
+        probe("cycle=$i rotation saved=$savedDump")
+        timeline("cycle=$i rotation", draft, pre, 1500)
+        compose.waitForIdle()
+        probe("cycle=$i rotation assert=${outcome { assertTheWholeDraft(draft) }}")
+
+        val beforeRestore = vmDraft()
+        recreateNoWait(processDeath = true)
+        probe("cycle=$i restore saved=$savedDump")
+        timeline("cycle=$i restore", draft, beforeRestore, 1500)
+        compose.waitForIdle()
+        probe("cycle=$i restore assert=${outcome { assertTheWholeDraft(draft) }}")
+      }
+    } finally {
+      app.unregisterActivityLifecycleCallbacks(dumper)
       instrumentation.targetContext.contentResolver.delete(image, null, null)
     }
   }
