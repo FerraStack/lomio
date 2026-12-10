@@ -25,8 +25,8 @@ fastlane/metadata/android/
 └── uk/     the same in Ukrainian
 ```
 
-Locales without their own icon or screenshots fall back to `en-US`. The launcher icon is
-rebuilt from the layer SVGs in `branding/icon/` via `branding/icon/tools/build.sh`.
+Locales without their own icon or screenshots fall back to `en-US`. The launcher icon's
+VectorDrawables and foreground PNG are rebuilt from `branding/icon/` via `branding/icon/tools/build.sh`.
 `en-US/images/icon.png` is a copy of `branding/icon/icon-512.png`, which `build.sh` does not
 write; copy it over after replacing the artwork (see
 [branding/icon/README.md](../branding/icon/README.md#store-listing)).
