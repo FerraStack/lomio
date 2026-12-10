@@ -31,6 +31,7 @@ MODEL_FILE = "smoke-tiny-model.gguf"  # pushed to Downloads; the picker lists it
 MODEL_ROW = re.compile(r"smoke[ _-]tiny", re.IGNORECASE)  # the display name, however the app separates words
 PROMPT = "Once upon a time"
 ABI_DIR = "x86_64"
+DUMP_PATH = "/data/local/tmp/smoke-window.xml"  # uiautomator's dump file on the device
 MIN_RENAMED_NAMES = 100  # R8 renames far more than this in the app; fewer means no minification
 
 _BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
@@ -247,12 +248,16 @@ class Smoke:
             raise SmokeFailure(f"{PACKAGE} stopped while waiting for {what}: {crashes}")
 
     def dump(self) -> ET.Element:
+        # Written to a device file and read back: the dump to /dev/tty gave no XML on the hosted emulator. The
+        # status line uiautomator prints is kept, so a failure names its cause.
+        status = ""
         for _ in range(3):
-            root = parse_hierarchy(self.shell("uiautomator", "dump", "/dev/tty", timeout=45, check=False))
+            status = self.shell("uiautomator", "dump", DUMP_PATH, timeout=45, check=False)
+            root = parse_hierarchy(self.shell("cat", DUMP_PATH, timeout=30, check=False))
             if root is not None:
                 return root
             time.sleep(1)
-        raise SmokeFailure("uiautomator returned no window hierarchy three times")
+        raise SmokeFailure(f"uiautomator returned no window hierarchy three times: {redact(status.strip()[:200])}")
 
     def wait(self, what: str, probe, timeout_s: float = 90) -> ET.Element:
         return poll(what, probe, timeout_s, fetch=self.dump, check=lambda: self.assert_running(what))

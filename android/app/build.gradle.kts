@@ -51,6 +51,8 @@ android {
     // build type replaces the arm64 filter above; release and debug APKs are unchanged. Build it with -Plomio.abis=x86_64.
     create("smoke") {
       initWith(getByName("release"))
+      // :llama has no smoke build type; its release variant is the one to link against.
+      matchingFallbacks += listOf("release")
       applicationIdSuffix = ".smoke"
       versionNameSuffix = "-smoke"
       manifestPlaceholders["appLabel"] = "Lomio (smoke)"
