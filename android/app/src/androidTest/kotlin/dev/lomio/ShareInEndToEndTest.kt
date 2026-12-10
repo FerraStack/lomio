@@ -158,6 +158,15 @@ class ShareInEndToEndTest {
   }
 
   @Test
+  fun aSharedMarkdownTextLandsAsADraftThroughItsOwnFilter() {
+    // text/markdown is a type the manifest names beside text/plain: the share reaches the app through
+    // that filter and lands as an unsent draft, with no chat made.
+    start("-a android.intent.action.SEND -t text/markdown -p ${app.packageName} --es android.intent.extra.TEXT '$LINK_TEXT'")
+    compose.waitUntil(15_000) { draftShown(LINK_TEXT) }
+    noChatWasCreated()
+  }
+
+  @Test
   fun selectedTextFromAskLomioLandsAsADraft() {
     start("-a android.intent.action.PROCESS_TEXT -t text/plain -p ${app.packageName} --es android.intent.extra.PROCESS_TEXT '$SELECTION'")
     compose.waitUntil(15_000) { draftShown(SELECTION) }

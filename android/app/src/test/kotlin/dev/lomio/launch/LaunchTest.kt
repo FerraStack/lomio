@@ -77,8 +77,35 @@ class LaunchTest {
     assertNull(LaunchIntents.parse(send("application/pdf") { putExtra(Intent.EXTRA_STREAM, uri) }))
     assertNull(LaunchIntents.parse(send("image/") { putExtra(Intent.EXTRA_STREAM, uri) }))
     assertNull(LaunchIntents.parse(send("*/*") { putExtra(Intent.EXTRA_STREAM, uri) }))
-    // text/plain doesn't make a stream an image.
-    assertNull(LaunchIntents.parse(send("text/plain") { putExtra(Intent.EXTRA_STREAM, uri) }))
+    // text/plain doesn't make a stream an image: with the text type it is a text file instead.
+    assertNull(shared(send("text/plain") { putExtra(Intent.EXTRA_STREAM, uri) })?.image)
+  }
+
+  @Test
+  fun aSharedTextFileNeedsAContentUriAndADeclaredTextType() {
+    val uri = Uri.parse("content://com.example.files/documents/7")
+    assertEquals(SharedContent(text = null, file = uri), shared(send("text/csv") { putExtra(Intent.EXTRA_STREAM, uri) }))
+    // Markdown or code, and a text share beside the file: the text is the draft that comes with it.
+    assertEquals(
+      SharedContent("see attached", file = uri),
+      shared(send("text/markdown") { putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_TEXT, "see attached") }),
+    )
+    assertEquals(SharedContent("notes", file = uri), shared(send("text/plain") { putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_TEXT, "notes") }))
+    // A stream that is not a content URI with an authority is refused; with a caption, only the caption stays.
+    for (bad in listOf("file:///sdcard/a.csv", "https://example.org/a.csv", "content:///no-authority", "content:")) {
+      assertNull("$bad must be refused", LaunchIntents.parse(send("text/csv") { putExtra(Intent.EXTRA_STREAM, Uri.parse(bad)) }))
+    }
+    assertEquals(
+      SharedContent("caption"),
+      shared(send("text/csv") { putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///sdcard/a.csv")); putExtra(Intent.EXTRA_TEXT, "caption") }),
+    )
+    // A stream of another type is not a file, and a stream read as the wrong type is absent.
+    assertNull(LaunchIntents.parse(send("application/pdf") { putExtra(Intent.EXTRA_STREAM, uri) }))
+    assertNull(LaunchIntents.parse(send("application/octet-stream") { putExtra(Intent.EXTRA_STREAM, uri) }))
+    assertNull(LaunchIntents.parse(send("text/csv") { putExtra(Intent.EXTRA_STREAM, "content://com.example.files/documents/7") }))
+    // Selected text never carries a file.
+    val processText = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/csv").putExtra(Intent.EXTRA_PROCESS_TEXT, "x").putExtra(Intent.EXTRA_STREAM, uri)
+    assertNull(shared(processText)?.file)
   }
 
   @Test

@@ -4,6 +4,7 @@ import dev.lomio.domain.SettingsJson
 import dev.lomio.domain.TextFile
 import dev.lomio.domain.UnreadableData
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.serialization.Serializable
 
@@ -25,6 +26,24 @@ class TextDraftStore(private val dir: File, private val clock: () -> Long = Syst
     } catch (e: Exception) {
       target.delete()
       throw e
+    }
+    return draft
+  }
+
+  /**
+   * Stores [file] as the draft [id] already has, written beside it and renamed over it: a failed write
+   * leaves the draft it replaces as it was. Throws when it can't.
+   */
+  fun replace(id: String, file: TextFile, tokens: Int): DraftText {
+    val target = path(id) ?: throw IOException("Not an unsent file: $id")
+    val draft = DraftText(id, file, tokens)
+    dir.mkdirs()
+    val temp = File(dir, "$id.json.tmp")
+    try {
+      temp.writeText(SettingsJson.json.encodeToString(draft))
+      if (!temp.renameTo(target)) throw IOException("Couldn't replace the unsent file")
+    } finally {
+      temp.delete()
     }
     return draft
   }

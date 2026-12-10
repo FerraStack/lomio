@@ -143,7 +143,7 @@ class TextFileChatTest {
     Intents.init()
     // A binary file named like a text one is refused with a message, and nothing is attached.
     pick(document("lomio-e2e-binary.txt", "text/plain", byteArrayOf(0x50, 0x4B, 3, 4, 0, 0, 0, 1)))
-    compose.waitUntil(15_000) { shown("it isn't UTF-8 or UTF-16 text") }
+    compose.waitUntil(15_000) { shown("it isn't text in UTF-8, UTF-16 or Windows-1251") }
     screenshot("e2e_files_1_refused")
 
     // A file far over a 256-token context is shortened, with the real tokenizer, and says so.

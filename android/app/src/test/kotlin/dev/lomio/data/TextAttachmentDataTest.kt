@@ -190,6 +190,21 @@ class TextAttachmentDataTest {
   }
 
   @Test
+  fun anEditedUnsentFileReplacesItsOwnAndOnlyTheNewOneIsLeft() {
+    val dir = tmp.newFolder("drafts")
+    val store = TextDraftStore(dir)
+    val kept = store.put(TextFile("a.txt", 3, "abc"), 35)
+    val edited = store.replace(kept.id, TextFile("a.txt", 3, "edited"), 40)
+    assertEquals(edited, store.get(kept.id))
+    // The temporary file is renamed over the old one, never left beside it.
+    assertEquals(1, dir.listFiles()!!.size)
+    // Only an id this store made names a file: anything else is refused and writes nothing.
+    assertTrue(runCatching { store.replace("../../x", TextFile("a.txt", 3, "x"), 1) }.isFailure)
+    assertEquals(1, dir.listFiles()!!.size)
+    assertEquals(edited, store.get(kept.id))
+  }
+
+  @Test
   fun aDeletedOrBrokenUnsentFileIsGone() {
     val dir = tmp.newFolder("drafts")
     val store = TextDraftStore(dir)

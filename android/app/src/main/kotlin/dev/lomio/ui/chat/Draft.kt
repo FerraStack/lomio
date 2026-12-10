@@ -5,10 +5,13 @@ import android.os.Bundle
 import dev.lomio.data.DraftText
 import dev.lomio.data.FileRefused
 import dev.lomio.domain.FileRefusal
+import dev.lomio.domain.TextFile
 import dev.lomio.domain.TextFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What [Draft] needs from the outside: reading and storing attachments, and the words for what went wrong. */
 internal interface DraftFiles {
@@ -35,6 +38,12 @@ internal interface DraftFiles {
   fun loadText(id: String): DraftText?
 
   fun discardText(id: String)
+
+  /** What the model's tokenizer counts [text] as, or null when it can't answer now. */
+  suspend fun countTokens(text: String): Int?
+
+  /** Stores [file] as the unsent file [id] already has, in its place; throws when it can't. */
+  suspend fun replaceText(id: String, file: TextFile, tokens: Int): DraftText
 
   fun couldntAttachFile(cause: Exception): String
 }
@@ -66,6 +75,12 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
 
   /** Bumped by [cancelReading]. */
   private var textTurn = 0
+
+  /**
+   * Held while a text file's room is checked and it is put in the draft, and while an edited file is
+   * checked and written: the two cannot interleave, so the budget and the row cap hold for both.
+   */
+  private val fileLock = Mutex()
 
   /** Ends the current draft and its attachments; what an import started earlier brings is dropped. */
   fun clear() {
@@ -118,28 +133,83 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
             onError(files.couldntAttachFile(e))
             continue
           }
-        if (!current()) {
+        // Another pick may have landed while this one was read, so the room is checked here, at the
+        // moment the file is added.
+        val refusal =
+          fileLock.withLock {
+            if (!current()) {
+              files.discardText(draft.id)
+              return
+            }
+            val full = texts.value.size >= TextFiles.MAX_FILES
+            val reason = if (full) FileRefusal.TOO_MANY else roomFor(texts.value, draft.file, draft.tokens, budget)
+            if (reason == null) texts.update { it + draft }
+            reason
+          }
+        if (refusal != null) {
           files.discardText(draft.id)
-          return
+          onError(files.couldntAttachFile(FileRefused(refusal, draft.file.name)))
         }
-        // Another pick may have landed while this one was read.
-        val full = texts.value.size >= TextFiles.MAX_FILES
-        // A very large context has tokens for more than one message's row may hold.
-        val noRoom =
-          texts.value.sumOf { it.tokens } + draft.tokens > budget ||
-            !TextFiles.fitOneMessage(texts.value.map { it.file } + draft.file)
-        if (full || noRoom) {
-          files.discardText(draft.id)
-          val reason = if (full) FileRefusal.TOO_MANY else FileRefusal.NO_ROOM
-          onError(files.couldntAttachFile(FileRefused(reason, draft.file.name)))
-          continue
-        }
-        texts.update { it + draft }
       }
     } finally {
       if (current()) reading.update { it - 1 }
     }
   }
+
+  /**
+   * Saves [text] as the unsent file [id] carries: its name, its size and whether it was cut stay, and
+   * the text is what the model reads from now on. It is checked like an attachment, without cutting:
+   * non-blank, at most [TextFiles.MAX_TEXT_BYTES], and fitting [budget] with the message's other files
+   * and one stored row. A refusal keeps the file as it was. Returns the message for a refusal, or null
+   * when the text is saved, or when the draft or the file is gone (there is nothing to say then).
+   */
+  suspend fun editText(id: String, text: String, budget: Int): String? {
+    val owner = generation
+    val old = texts.value.firstOrNull { it.id == id } ?: return null
+    val early =
+      when {
+        text.isBlank() -> FileRefusal.EMPTY
+        TextFiles.utf8Bytes(text) > TextFiles.MAX_TEXT_BYTES -> FileRefusal.TEXT_TOO_LONG
+        else -> null
+      }
+    if (early != null) return files.couldntAttachFile(FileRefused(early, old.file.name))
+    val edited = TextFile(old.file.name, old.file.sizeBytes, text, old.file.truncated)
+    // Without a tokenizer the text is counted in bytes, which no byte-level tokenizer exceeds.
+    val tokens = (files.countTokens(text) ?: TextFiles.utf8Bytes(text)) + TextFiles.WRAPPER_TOKENS
+    return fileLock.withLock {
+      if (owner != generation || texts.value.none { it.id == id }) return null
+      roomFor(texts.value.filterNot { it.id == id }, edited, tokens, budget)?.let {
+        return files.couldntAttachFile(FileRefused(it, old.file.name))
+      }
+      val saved =
+        try {
+          files.replaceText(id, edited, tokens)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          return files.couldntAttachFile(e)
+        }
+      // The draft may have ended while the file was written: the file must not outlive it.
+      if (owner != generation || texts.value.none { it.id == id }) {
+        files.discardText(id)
+        return null
+      }
+      texts.update { list -> list.map { if (it.id == id) saved else it } }
+      null
+    }
+  }
+
+  /**
+   * Why [file], costing [tokens], cannot join [others] in a [budget] of tokens, or null when it can.
+   * The context is the first limit; the row that stores the files is the second, and it has its own
+   * refusal because a message can be too large to store with room left in the context.
+   */
+  private fun roomFor(others: List<DraftText>, file: TextFile, tokens: Int, budget: Int): FileRefusal? =
+    when {
+      others.sumOf { it.tokens } + tokens > budget -> FileRefusal.NO_ROOM
+      !TextFiles.fitOneMessage(others.map { it.file } + file) -> FileRefusal.MESSAGE_TOO_LARGE
+      else -> null
+    }
 
   /**
    * A new draft of its own: the previous one, if any, is replaced in one step (never an empty draft

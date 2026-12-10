@@ -43,12 +43,13 @@ import dev.lomio.data.FileUnreadable
 import dev.lomio.data.TextFileSource
 import dev.lomio.data.fitToRoom
 import dev.lomio.domain.FileRefusal
+import dev.lomio.domain.TextFile
 import dev.lomio.domain.TextFiles
 import dev.lomio.engine.countTokensWithin
 import dev.lomio.R
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = SavedStateHandle()) : ViewModel() {
+class ChatViewModel(private val c: AppContainer, private val handle: SavedStateHandle = SavedStateHandle()) : ViewModel() {
   private val conversationId = MutableStateFlow<String?>(null)
   private val thinking = MutableStateFlow(true)
   private val localError = MutableStateFlow<String?>(null)
@@ -62,6 +63,12 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
    * process death.
    */
   private val draft = Draft(handle.get<Bundle>(DRAFT_KEY), AppDraftFiles(c)) { localError.value = it }
+
+  /** The id of the file chip whose preview and edit is open (saved, so a rotation keeps the dialog). */
+  private val editingFile = handle.getStateFlow<String?>(EDIT_KEY, null)
+
+  /** Why the last save of the open file was refused; the dialog shows it and stays open. */
+  private val fileEditError = MutableStateFlow<String?>(null)
 
   init {
     handle.setSavedStateProvider(
@@ -78,9 +85,15 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
       localError,
       loadError,
       dismissedFailure,
-      combine(draft.images, draft.texts, draft.reading, ::Triple),
-    ) { think, err, loadErr, dismissed, (images, texts, reading) ->
-      Local(think, err, loadErr, dismissed, images, texts, reading > 0)
+      combine(draft.images, draft.texts, draft.reading, editingFile, fileEditError) { images, texts, reading, editId, editErr ->
+        val editing =
+          editId?.let { id -> texts.firstOrNull { it.id == id } }?.let {
+            ComposerFileEdit(it.id, it.file.name, it.file.sizeBytes, it.file.truncated, it.file.text, editErr)
+          }
+        DraftView(images, texts, reading > 0, editing)
+      },
+    ) { think, err, loadErr, dismissed, view ->
+      Local(think, err, loadErr, dismissed, view.images, view.texts, view.reading, view.editing)
     }
 
   /** Writes from a dialog opened in one chat: dropped once another chat is the open one. */
@@ -154,6 +167,7 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
           supportsVision = info?.supportsVision == true,
           attachments = pendingImages.map(c.chats.attachmentPath),
           textFiles = extras.texts.map { ComposerFile(it.id, it.file.name, it.file.sizeBytes, it.file.truncated) },
+          fileEdit = extras.editing,
           readingFile = extras.reading,
           // Fitted to another model, or to a longer context than the one loaded now.
           filesTooLong =
@@ -185,6 +199,7 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
     // A draft belongs to the new chat it was made for: opening any chat ends it, and an image
     // still being copied for it is dropped when it finishes.
     draft.clear()
+    closeFile()
   }
 
   private fun select(id: String?) {
@@ -193,14 +208,19 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
   }
 
   /**
-   * Content shared from another app: [text] becomes a draft of its own and [image] is attached to
-   * the next message. An image-only share gets its draft (empty text, instruction chips) once the
-   * image has landed; a refused image leaves none. Nothing is sent.
+   * Content shared from another app: [text] becomes a draft of its own, [image] is attached to the
+   * next message, and [file] (a text file) is read into the next message like a picked one, beside the
+   * draft text. An image-only share gets its draft (empty text, instruction chips) once the image has
+   * landed; a refused image leaves none. Nothing is sent.
    */
-  fun receiveShare(text: String?, truncated: Boolean, image: Uri?) {
+  fun receiveShare(text: String?, truncated: Boolean, image: Uri?, file: Uri? = null) {
     // A new chat holding the share, in one step: no frame shows the new chat empty first.
     select(null)
     when {
+      file != null -> {
+        if (text.isNullOrEmpty()) draft.clear() else draft.startShared(SharedDraft(text, truncated))
+        attachFiles(listOf(file))
+      }
       !text.isNullOrEmpty() -> {
         draft.startShared(SharedDraft(text, truncated))
         if (image != null) viewModelScope.launch { draft.attach(listOf(image), checkType = true) }
@@ -250,6 +270,36 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
   }
 
   fun removeFile(id: String) = draft.removeText(id)
+
+  /** Opens the preview and edit of the file chip [id]. */
+  fun openFile(id: String) {
+    handle[EDIT_KEY] = id
+    fileEditError.value = null
+  }
+
+  fun closeFile() {
+    handle[EDIT_KEY] = null
+    fileEditError.value = null
+  }
+
+  /**
+   * Saves [text] as the open file's text, checked against the loaded model's room. A refusal keeps the
+   * dialog open with its message; a saved text closes it.
+   */
+  fun saveFile(id: String, text: String) {
+    val engine = c.modelManager.engineState.value
+    val info = (engine as? EngineState.Loaded)?.info ?: (engine as? EngineState.Generating)?.info
+    if (info == null) {
+      fileEditError.value = c.text.getString(R.string.err_load_first)
+      return
+    }
+    val budget = fileBudget(info.nCtx, state.value.genBase, state.value.gen)
+    viewModelScope.launch {
+      val error = draft.editText(id, text, budget)
+      fileEditError.value = error
+      if (error == null) handle[EDIT_KEY] = null
+    }
+  }
 
   fun cancelReadingFiles() = draft.cancelReading()
 
@@ -370,11 +420,23 @@ class ChatViewModel(private val c: AppContainer, handle: SavedStateHandle = Save
     val pending: List<String>,
     val texts: List<DraftText>,
     val reading: Boolean,
+    val editing: ComposerFileEdit?,
+  )
+
+  /** The unsent extras as the composer shows them; [editing] is the open preview and edit, if any. */
+  private data class DraftView(
+    val images: List<String>,
+    val texts: List<DraftText>,
+    val reading: Boolean,
+    val editing: ComposerFileEdit?,
   )
 
   companion object {
     /** The [SavedStateHandle] key the draft is saved under. */
     private const val DRAFT_KEY = "draft"
+
+    /** The [SavedStateHandle] key of the open file preview and edit. */
+    private const val EDIT_KEY = "editingFile"
   }
 
   private data class ModelBits(
@@ -409,6 +471,11 @@ private class AppDraftFiles(private val c: AppContainer) : DraftFiles {
 
   override fun discardText(id: String) = c.textDrafts.delete(id)
 
+  override suspend fun countTokens(text: String): Int? = c.engine.countTokensWithin(c.scope, text)
+
+  override suspend fun replaceText(id: String, file: TextFile, tokens: Int): DraftText =
+    withContext(Dispatchers.IO) { c.textDrafts.replace(id, file, tokens) }
+
   override fun couldntAttachFile(cause: Exception): String =
     when (cause) {
       is FileRefused ->
@@ -419,6 +486,9 @@ private class AppDraftFiles(private val c: AppContainer) : DraftFiles {
             c.text.getString(R.string.err_file_too_big, cause.fileName, TextFiles.MAX_FILE_BYTES / (1024 * 1024))
           FileRefusal.EMPTY -> c.text.getString(R.string.err_file_empty, cause.fileName)
           FileRefusal.NO_ROOM -> c.text.getString(R.string.err_file_no_room, cause.fileName)
+          FileRefusal.MESSAGE_TOO_LARGE -> c.text.getString(R.string.err_file_message_too_large, cause.fileName)
+          FileRefusal.TEXT_TOO_LONG ->
+            c.text.getString(R.string.err_file_text_too_long, cause.fileName, TextFiles.MAX_TEXT_BYTES / 1024)
           FileRefusal.TOO_MANY -> c.text.getString(R.string.err_files_limit, TextFiles.MAX_FILES)
         }
       is FileUnreadable -> c.text.getString(R.string.err_file_unreadable, cause.fileName)

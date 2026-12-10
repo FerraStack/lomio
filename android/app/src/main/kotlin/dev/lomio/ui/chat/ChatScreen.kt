@@ -83,6 +83,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -163,6 +164,8 @@ data class ChatUiState(
   val attachments: List<String> = emptyList(),
   /** Text files picked for the next message. */
   val textFiles: List<ComposerFile> = emptyList(),
+  /** The file whose preview and edit is open, if any. */
+  val fileEdit: ComposerFileEdit? = null,
   /** A picked file is still being read; Send waits for it. */
   val readingFile: Boolean = false,
   /** The picked files no longer fit the loaded model's context. */
@@ -195,6 +198,9 @@ class ChatActions(
   val onAttachFiles: (List<Uri>) -> Unit = {},
   val onRemoveFile: (id: String) -> Unit = {},
   val onCancelReadingFiles: () -> Unit = {},
+  val onOpenFile: (id: String) -> Unit = {},
+  val onSaveFile: (id: String, text: String) -> Unit = { _, _ -> },
+  val onCloseFile: () -> Unit = {},
   val onStop: () -> Unit = {},
   val onLoadModel: (String) -> Unit = {},
   val onManageModels: () -> Unit = {},
@@ -405,6 +411,7 @@ fun ChatScreen(
         onAttachFile = { pickFiles.launch(arrayOf("*/*")) },
         onRemoveFile = actions.onRemoveFile,
         onCancelReadingFiles = actions.onCancelReadingFiles,
+        onOpenFile = actions.onOpenFile,
         onSend = {
           val id = editingId
           if (id != null) actions.onEdit(id, input) else actions.onSend(composerText)
@@ -470,6 +477,12 @@ fun ChatScreen(
             )
         }
       }
+    }
+  }
+
+  state.fileEdit?.let { edit ->
+    key(edit.id) {
+      FileEditDialog(edit, onSave = { text -> actions.onSaveFile(edit.id, text) }, onDismiss = actions.onCloseFile)
     }
   }
 
@@ -670,6 +683,7 @@ private fun Composer(
   onAttachFile: () -> Unit,
   onRemoveFile: (String) -> Unit,
   onCancelReadingFiles: () -> Unit,
+  onOpenFile: (String) -> Unit,
   onSend: () -> Unit,
   onStop: () -> Unit,
   focusRequest: Int = 0,
@@ -716,7 +730,7 @@ private fun Composer(
       }
       // An edit keeps the files of the message being edited; the picked ones wait for the next one.
       if (!editing && (textFiles.isNotEmpty() || readingFile)) {
-        ComposerFiles(textFiles, readingFile, filesTooLong, onRemoveFile, onCancelReadingFiles)
+        ComposerFiles(textFiles, readingFile, filesTooLong, onRemoveFile, onCancelReadingFiles, onOpenFile)
       }
       if (shareChips != null) ShareChipRow(shareChips)
       // The model is picked from the top bar only; the composer row holds per-message toggles.

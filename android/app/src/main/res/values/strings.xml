@@ -590,10 +590,14 @@
     <string name="file_reading">Reading the file…</string>
     <string name="files_too_long">These files are too long for the loaded model. Remove them and attach them again.</string>
     <string name="err_file_type">%1$s isn\'t a text, Markdown, code or CSV file, so it wasn\'t attached</string>
-    <string name="err_file_not_text">%1$s wasn\'t attached: it isn\'t UTF-8 or UTF-16 text</string>
+    <string name="err_file_not_text">%1$s wasn\'t attached: it isn\'t text in UTF-8, UTF-16 or Windows-1251</string>
     <string name="err_file_too_big">%1$s is too big to attach (over %2$d MB)</string>
     <string name="err_file_empty">%1$s is empty, so it wasn\'t attached</string>
     <string name="err_file_no_room">%1$s doesn\'t fit: no room is left in the model\'s context</string>
+    <string name="err_file_message_too_large">%1$s is too large to keep with the other files of this message, so it wasn\'t attached. Remove a file or attach a shorter one.</string>
+    <string name="err_file_text_too_long">%1$s is longer than the %2$d KB kept for one file, so the change wasn\'t saved</string>
+    <string name="chat_edit_file">Preview and edit</string>
+    <string name="file_edit_hint">The model reads this text, not the whole file.</string>
     <string name="err_files_limit">Most files in one message: %1$d</string>
     <string name="err_file_unreadable">Couldn\'t read %1$s</string>
     <string name="err_attach_file">Couldn\'t attach the file</string>

@@ -1,6 +1,8 @@
 package dev.lomio.domain
 
 import dev.lomio.domain.TextFiles.appendFenced
+import java.nio.charset.Charset
+import kotlin.random.Random
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,10 +66,52 @@ class TextFilesTest {
     assertEquals(sample, TextFiles.decode(be + sample.toByteArray(Charsets.UTF_16BE)))
   }
 
+  private val cp1251 = Charset.forName("windows-1251")
+
+  @Test
+  fun utf8IsReadAsUtf8EvenWhereWindows1251WouldReadItDifferently() {
+    // "é" in UTF-8 is C3 A9, which Windows-1251 reads as "Гй".
+    assertEquals("é", TextFiles.decode(byteArrayOf(0xC3.toByte(), 0xA9.toByte())))
+    assertEquals("Привет", TextFiles.decode("Привет".toByteArray(Charsets.UTF_8)))
+  }
+
+  @Test
+  fun windows1251CyrillicTextIsRead() {
+    val ru = "Привет, мир. Это текст «в кавычках» — ёж №5.\r\n"
+    val uk = "Привіт, їжак і ґудзик є. Файл у кодуванні Windows-1251.\n"
+    assertEquals(ru, TextFiles.decode(ru.toByteArray(cp1251)))
+    assertEquals(uk, TextFiles.decode(uk.toByteArray(cp1251)))
+    // A short word, and the ANSI colour codes of a log, read as they were written.
+    assertEquals("Привет", TextFiles.decode("Привет".toByteArray(cp1251)))
+    val log = "\u001B[31mошибка\u001B[0m: сборка не удалась\n".repeat(10)
+    assertEquals(log, TextFiles.decode(log.toByteArray(cp1251)))
+  }
+
+  @Test
+  fun aByteOrderMarkFixesTheEncodingSoAMalformedFileIsRefusedNotReadAsWindows1251() {
+    val cyrillic = "Привет".toByteArray(cp1251)
+    assertNull(TextFiles.decode(utf8Bom + cyrillic))
+    // An odd byte count leaves half a UTF-16 unit at the end.
+    assertNull(TextFiles.decode(le + cyrillic + byteArrayOf(0x41)))
+    assertNull(TextFiles.decode(be + cyrillic + byteArrayOf(0x41)))
+  }
+
+  @Test
+  fun latin1TextAndOtherDataAreNotWindows1251() {
+    // Latin-1 accents read as Cyrillic letters inside Latin words, which is not Russian text.
+    assertNull(TextFiles.decode("café été très, Größe über Mädchen".toByteArray(Charsets.ISO_8859_1)))
+    // Cyrillic-range bytes only, without the ASCII that text has around its words.
+    assertNull(TextFiles.decode(ByteArray(400) { (0xC0 + it % 64).toByte() }))
+    // Random bytes: control bytes and NULs among them.
+    assertNull(TextFiles.decode(Random(42).nextBytes(4096)))
+    // A PNG header.
+    assertNull(TextFiles.decode(byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D)))
+    // 0x98 is not a character in Windows-1251, so a file holding it is not that encoding.
+    assertNull(TextFiles.decode(byteArrayOf(0xCF.toByte(), 0xF0.toByte(), 0x98.toByte(), 0xE8.toByte())))
+  }
+
   @Test
   fun otherEncodingsAndBinaryContentAreNotText() {
-    // Windows-1251 "Привет": not valid UTF-8.
-    assertNull(TextFiles.decode(byteArrayOf(0xCF.toByte(), 0xF0.toByte(), 0xE8.toByte(), 0xE2.toByte())))
     // UTF-16 without a BOM is NULs between the letters.
     assertNull(TextFiles.decode("hello".toByteArray(Charsets.UTF_16LE)))
     // UTF-32 starts like UTF-16LE and then holds NULs.
@@ -90,6 +134,7 @@ class TextFilesTest {
   @Test
   fun theFrontOfAFileMayEndInHalfACharacter() {
     val bytes = "ab€".toByteArray() // the euro sign is three bytes
+    // Whole, the cut file is not UTF-8; read as Windows-1251 its word mixes Latin and Cyrillic letters.
     assertNull(TextFiles.decode(bytes.copyOf(bytes.size - 1)))
     assertEquals("ab", TextFiles.decode(bytes.copyOf(bytes.size - 1), complete = false))
     val wide = le + "ab🙂".toByteArray(Charsets.UTF_16LE)

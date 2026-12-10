@@ -190,7 +190,7 @@ fun LomioRoot(
       is LaunchAction.NewChat -> {
         // From another app: a new chat with a draft in the message field, never sent from here.
         val shared = launch.shared
-        if (shared != null) chatVm.receiveShare(shared.text, shared.truncated, shared.image) else chatVm.open(null)
+        if (shared != null) chatVm.receiveShare(shared.text, shared.truncated, shared.image, shared.file) else chatVm.open(null)
         if (launch.ask) focusComposer++
       }
       // A pinned shortcut can outlive its chat: fall back to a new one.

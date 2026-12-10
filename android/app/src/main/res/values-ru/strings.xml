@@ -620,10 +620,14 @@
     <string name="file_reading">Читаю файл…</string>
     <string name="files_too_long">Эти файлы слишком длинные для загруженной модели. Уберите их и прикрепите снова.</string>
     <string name="err_file_type">%1$s — не текст, Markdown, код или CSV, поэтому файл не прикреплён</string>
-    <string name="err_file_not_text">%1$s не прикреплён: это не текст в UTF-8 или UTF-16</string>
+    <string name="err_file_not_text">%1$s не прикреплён: это не текст в UTF-8, UTF-16 или Windows-1251</string>
     <string name="err_file_too_big">%1$s слишком большой, чтобы его прикрепить (больше %2$d МБ)</string>
     <string name="err_file_empty">%1$s пуст, поэтому не прикреплён</string>
     <string name="err_file_no_room">%1$s не помещается: в контексте модели не осталось места</string>
+    <string name="err_file_message_too_large">%1$s не помещается вместе с другими файлами этого сообщения, поэтому не прикреплён. Удалите файл или прикрепите более короткий.</string>
+    <string name="err_file_text_too_long">%1$s длиннее %2$d КБ, которые хранятся для одного файла, поэтому изменения не сохранены</string>
+    <string name="chat_edit_file">Просмотр и правка</string>
+    <string name="file_edit_hint">Модель читает этот текст, а не весь файл.</string>
     <string name="err_files_limit">Максимум файлов в одном сообщении: %1$d</string>
     <string name="err_file_unreadable">Не удалось прочитать %1$s</string>
     <string name="err_attach_file">Не удалось прикрепить файл</string>

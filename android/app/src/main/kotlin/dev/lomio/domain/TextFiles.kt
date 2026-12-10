@@ -25,7 +25,7 @@ data class TextFile(
 enum class FileRefusal {
   /** Neither its type nor its name says it is text, Markdown, code or CSV. */
   UNSUPPORTED_TYPE,
-  /** Binary content, or text in an encoding other than UTF-8 and BOM-marked UTF-16. */
+  /** Binary content, or text in no supported encoding (UTF-8, BOM-marked UTF-16, Windows-1251). */
   NOT_TEXT,
   /** Over [TextFiles.MAX_FILE_BYTES]. */
   TOO_BIG,
@@ -34,6 +34,13 @@ enum class FileRefusal {
   NO_ROOM,
   /** The message already holds [TextFiles.MAX_FILES]. */
   TOO_MANY,
+  /**
+   * The message's files together would take more than [TextFiles.MAX_STORED_BYTES] stored, though
+   * the model's context may have room: a different limit from [NO_ROOM], with its own words.
+   */
+  MESSAGE_TOO_LARGE,
+  /** An edited text is over [TextFiles.MAX_TEXT_BYTES], which one file keeps. */
+  TEXT_TOO_LONG,
 }
 
 /** A file's text cut to a token budget; [tokens] is what it costs in the prompt. */
@@ -108,22 +115,96 @@ object TextFiles {
   }
 
   /**
-   * The text of [bytes]: UTF-8 (with or without a BOM) or UTF-16 with a BOM, which is dropped.
-   * Null when it is not text: malformed for its encoding, or holding NULs or more than a stray
-   * control character. [complete] is false when [bytes] is only the front of the file, so a
-   * character cut in half at the end is left out instead of counting as malformed.
+   * The text of [bytes]: UTF-8 (with or without a BOM), UTF-16 with a BOM (the BOM is dropped), or
+   * Windows-1251 Cyrillic for a file that is not UTF-8. Null when it is not text: malformed for its
+   * encoding, or holding NULs or more than a stray control character. A BOM fixes the encoding, so a
+   * BOM-marked file that is malformed is refused rather than read as Windows-1251. [complete] is false
+   * when [bytes] is only the front of the file, so a character cut in half at the end is left out
+   * instead of counting as malformed.
    */
   fun decode(bytes: ByteArray, complete: Boolean = true): String? {
     fun startsWith(vararg b: Int) = bytes.size >= b.size && b.indices.all { bytes[it] == b[it].toByte() }
-    val (charset, skip) =
-      when {
-        startsWith(0xEF, 0xBB, 0xBF) -> Charsets.UTF_8 to 3
-        startsWith(0xFF, 0xFE) -> Charsets.UTF_16LE to 2
-        startsWith(0xFE, 0xFF) -> Charsets.UTF_16BE to 2
-        else -> Charsets.UTF_8 to 0
+    return when {
+      startsWith(0xEF, 0xBB, 0xBF) -> strictDecode(bytes, 3, Charsets.UTF_8, complete)?.takeIf(::looksLikeText)
+      startsWith(0xFF, 0xFE) -> strictDecode(bytes, 2, Charsets.UTF_16LE, complete)?.takeIf(::looksLikeText)
+      startsWith(0xFE, 0xFF) -> strictDecode(bytes, 2, Charsets.UTF_16BE, complete)?.takeIf(::looksLikeText)
+      else -> {
+        // Strict UTF-8 takes precedence: a file that decodes as UTF-8 is UTF-8 even if it would read
+        // differently as Windows-1251. Only a file that is not UTF-8 is tried as Windows-1251.
+        val utf8 = strictDecode(bytes, 0, Charsets.UTF_8, complete)
+        if (utf8 != null) {
+          utf8.takeIf(::looksLikeText)
+        } else {
+          strictDecode(bytes, 0, WINDOWS_1251, complete)?.takeIf(::looksLikeWindows1251)
+        }
       }
-    val text = strictDecode(bytes, skip, charset, complete) ?: return null
-    return text.takeIf(::looksLikeText)
+    }
+  }
+
+  private val WINDOWS_1251: Charset = Charset.forName("windows-1251")
+
+  /** Typographic characters that Russian and Ukrainian text uses beside its letters (and that Windows-1251 has). */
+  private const val TYPOGRAPHY = "«»„“”‘’‚‹›–—…№€•·°±§©®µ¶\u00A0"
+
+  /**
+   * Whether [text], read as Windows-1251, is Cyrillic text rather than other data. Every byte decodes
+   * in that encoding, so the content has to show it: no control characters beyond [looksLikeText]'s
+   * allowance, Cyrillic letters with few other symbols, ASCII text in a long enough file, and almost
+   * no words that mix Latin and Cyrillic letters (what a Latin-1 accent turns into). An ANSI escape
+   * sequence is not part of a word.
+   */
+  private fun looksLikeWindows1251(text: String): Boolean {
+    if (!looksLikeText(text)) return false
+    var cyrillic = 0
+    var symbols = 0
+    var ascii = 0
+    var words = 0
+    var mixed = 0
+    var inEscape = false
+    var inWord = false
+    var wordLatin = false
+    var wordCyrillic = false
+    var wordMixed = false
+    for (c in text) {
+      if (inEscape) {
+        // ESC [ parameters, ended by a letter.
+        if (c in 'A'..'Z' || c in 'a'..'z') inEscape = false
+        inWord = false
+        continue
+      }
+      if (c == '\u001B') {
+        inEscape = true
+        inWord = false
+        continue
+      }
+      val latin = c in 'A'..'Z' || c in 'a'..'z'
+      val cyr = c in 'Ѐ'..'ӿ'
+      when {
+        c < '\u0080' -> ascii++
+        cyr -> cyrillic++
+        c !in TYPOGRAPHY -> symbols++
+      }
+      if (latin || cyr) {
+        if (!inWord) {
+          inWord = true
+          words++
+          wordLatin = false
+          wordCyrillic = false
+          wordMixed = false
+        }
+        if (latin) wordLatin = true else wordCyrillic = true
+        if (wordLatin && wordCyrillic && !wordMixed) {
+          wordMixed = true
+          mixed++
+        }
+      } else {
+        inWord = false
+      }
+    }
+    return cyrillic > 0 &&
+      symbols * 10 <= cyrillic + symbols &&
+      (text.length < 16 || ascii * 20 >= text.length) &&
+      mixed * 100 <= words
   }
 
   private fun strictDecode(bytes: ByteArray, skip: Int, charset: Charset, complete: Boolean): String? {
