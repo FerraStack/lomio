@@ -12,6 +12,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -221,16 +223,15 @@ class TokenTestRowLayoutTest {
     val fieldNode = field.fetchSemanticsNode()
     val headerLines = compose.onNodeWithText(section, useUnmergedTree = true).fetchSemanticsNode().textLines()
     val labelLines = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().textLines()
+    // The field's text, for what it shows. Its position is not used: the editable node starts at the label's top,
+    // so its text lines are placed too high. The box the text sits in is the tallest shaped child (the outline).
     val fieldLines = fieldNode.textLines()
-    if (at == "en 360dp 1.3x filled light") {
-      dumpField("layout", fieldNode)
-      println("TOKENDUMP layout field lines ${fieldLines.map { "${it.full} '${it.text}'" }}")
-      println("TOKENDUMP layout label lines ${labelLines.map { "${it.full}" }} header ${headerLines.map { "${it.full}" }}")
-    }
+    val box = fieldNode.children.filter { it.config.contains(SemanticsProperties.Shape) }.maxByOrNull { it.size.height }?.boundsInRoot
     val found = mutableListOf<String>()
     if (headerLines.isEmpty() || labelLines.isEmpty()) found += "$at: no laid-out text for the header or the label"
+    if (box == null) found += "$at: no box around the token field"
     (headerLines + labelLines).filter { it.hidden || !it.whole }.forEach { found += "$at: a line is cut or off screen: ${it.describe()}" }
-    val groups = listOf("section header" to headerLines, "label" to labelLines, "field text" to fieldLines)
+    val groups = listOf("section header" to headerLines, "label" to labelLines)
     for ((i, first) in groups.withIndex()) {
       for ((name, second) in groups.drop(i + 1)) {
         for (a in first.second) {
@@ -240,9 +241,9 @@ class TokenTestRowLayoutTest {
         }
       }
     }
-    // The label sits above the text it names.
-    if (labelLines.isNotEmpty() && fieldLines.isNotEmpty() && labelLines.maxOf { it.full.bottom } > fieldLines.minOf { it.full.top } + LINE_TOLERANCE_PX) {
-      found += "$at: the label is not above the field text"
+    // The label sits above the box the field text is in, so it cannot overlap the text.
+    if (box != null && labelLines.isNotEmpty() && labelLines.any { it.full.overlapsBy(box) || it.full.bottom > box.top + LINE_TOLERANCE_PX }) {
+      found += "$at: the label is not above the token field"
     }
     // The text is masked: a filled field shows dots only, an empty one shows nothing.
     val shown = fieldLines.joinToString("") { it.text }
@@ -274,13 +275,10 @@ class TokenTestRowLayoutTest {
     val field = compose.onNode(matcher, useUnmergedTree = true)
     field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
     compose.waitForIdle()
-    val unmergedField = field.fetchSemanticsNode()
     val mergedField = compose.onNode(matcher).fetchSemanticsNode()
-    dumpField("movement-unmerged", unmergedField)
-    dumpField("movement-merged", mergedField)
     val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
     val provider = view.accessibilityNodeProvider
-    println("TOKENDUMP infos merged=${provider.createAccessibilityNodeInfo(mergedField.id) != null} unmerged=${provider.createAccessibilityNodeInfo(unmergedField.id) != null} ids=${mergedField.id}/${unmergedField.id}")
+    diagnoseTraversal(provider, mergedField, "field")
     val args =
       Bundle().apply {
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
@@ -298,10 +296,48 @@ class TokenTestRowLayoutTest {
     assertFalse(afterMerged.config.contains(SemanticsProperties.ContentDescription))
   }
 
-  /** Temporary diagnostic: the semantics subtree, to the test log. */
-  private fun dumpField(tag: String, node: SemanticsNode, depth: Int = 0) {
-    println("TOKENDUMP $tag ${"  ".repeat(depth)}id=${node.id} bounds=${node.boundsInRoot} pos=${node.positionInRoot} size=${node.size} merge=${node.config.isMergingSemanticsOfDescendants} cfg=${node.config.toString().take(400)}")
-    node.children.forEach { dumpField(tag, it, depth + 1) }
+  /** Temporary diagnostic: the stages of the delegate's traversal for [node], by reflection, to the test log. */
+  private fun diagnoseTraversal(provider: Any, node: SemanticsNode, tag: String) {
+    val delegate = provider.javaClass.getDeclaredField("this\$0").apply { isAccessible = true }.get(provider)!!
+    fun method(name: String, vararg types: Class<*>) = delegate.javaClass.getDeclaredMethod(name, *types).apply { isAccessible = true }
+    val intType = Int::class.javaPrimitiveType!!
+    val boolType = Boolean::class.javaPrimitiveType!!
+    val text = runCatching { method("getIterableTextForAccessibility", SemanticsNode::class.java).invoke(delegate, node) }
+    val selEnd = runCatching { method("getAccessibilitySelectionEnd", SemanticsNode::class.java).invoke(delegate, node) }
+    val iterator = runCatching { method("getIteratorForGranularity", SemanticsNode::class.java, intType).invoke(delegate, node, 1) }
+    val segmentIterator = Class.forName("androidx.compose.ui.platform.AccessibilityIterators\$TextSegmentIterator")
+    val following = iterator.getOrNull()?.let { runCatching { segmentIterator.getMethod("following", intType).invoke(it, 0) } }
+    val cursor = runCatching { delegate.javaClass.getDeclaredField("accessibilityCursorPosition").apply { isAccessible = true }.get(delegate) }
+    val setSel = runCatching { method("setAccessibilitySelection", SemanticsNode::class.java, intType, intType, boolType).invoke(delegate, node, 0, 1, false) }
+    println("TOKENDUMP diag $tag text=${text.getOrElse { "EXC $it" }} selEnd=${selEnd.getOrElse { "EXC $it" }} iterator=${iterator.getOrElse { "EXC $it" }?.javaClass?.simpleName} following0=${(following?.getOrElse { "EXC $it" } as? IntArray)?.toList() ?: following?.getOrElse { "EXC $it" }} cursor=${cursor.getOrElse { "EXC $it" }} setAccessibilitySelection01=${setSel.getOrElse { "EXC $it" }}")
+  }
+
+  /** Temporary control: a plain BasicTextField, no label and no mask, through the same accessibility path. */
+  @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun diagPlainFieldMovesByCharacter() {
+    compose.setContent {
+      val state = rememberTextFieldState(sampleToken)
+      BasicTextField(state = state)
+    }
+    compose.waitForIdle()
+    val matcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)
+    compose.onNode(matcher, useUnmergedTree = true).performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
+    compose.waitForIdle()
+    val node = compose.onNode(matcher).fetchSemanticsNode()
+    val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
+    val provider = view.accessibilityNodeProvider
+    diagnoseTraversal(provider, node, "plain")
+    val args =
+      Bundle().apply {
+        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
+        putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, false)
+      }
+    val results = mutableListOf<Boolean>()
+    repeat(2) {
+      results += provider.performAction(node.id, AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, args)
+      compose.waitForIdle()
+    }
+    println("TOKENDUMP plain results=$results selection=${compose.onNode(matcher).fetchSemanticsNode().config.getOrNull(SemanticsProperties.TextSelectionRange)}")
   }
 
   /** The view that serves the semantics tree to accessibility services, found by its class. */
