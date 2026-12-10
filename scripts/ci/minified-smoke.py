@@ -154,6 +154,11 @@ def crash_lines(log: str) -> list[str]:
     return [line for line in log.splitlines() if _CRASH.search(line)]
 
 
+def first_match(*nodes: ET.Element | None) -> ET.Element | None:
+    """The first node that was found. Compared with None: an element without children is falsy."""
+    return next((node for node in nodes if node is not None), None)
+
+
 def poll(what: str, probe, timeout_s: float, fetch, check=lambda: None, *, clock=time.monotonic,
          sleep=time.sleep, interval_s: float = 2.0):
     deadline = clock() + timeout_s
@@ -325,12 +330,23 @@ class Smoke:
         self.tap(self.wait("the navigation menu button", lambda r: find(r, self.screen, desc="Open menu"), 60))
 
     def onboarding(self) -> None:
-        skip = self.wait("the first screen (onboarding or chat)",
-                         lambda r: find(r, self.screen, text="Skip for now") or find(r, self.screen, desc="Open menu"),
-                         timeout_s=120)
-        if skip.get("text") == "Skip for now":
-            self.tap(skip)
-            self.wait("the chat after onboarding", lambda r: find(r, self.screen, desc="Open menu"), 60)
+        # OnboardingScreen.kt: WELCOME has only "Get started"; PICK, the next step, has "Skip for now". A launch
+        # that finished onboarding before goes straight to the chat. An element with no children is falsy, so each
+        # probe is compared with None rather than tested with `or`.
+        first = self.wait("the first screen (onboarding or chat)",
+                          lambda r: first_match(find(r, self.screen, text="Get started"),
+                                                find(r, self.screen, text="Skip for now"),
+                                                find(r, self.screen, desc="Open menu")),
+                          timeout_s=120)
+        if first.get("text") == "Get started":
+            self.tap(first)
+            first = self.wait("the model step of onboarding",
+                              lambda r: first_match(find(r, self.screen, text="Skip for now"),
+                                                    find(r, self.screen, desc="Open menu")),
+                              timeout_s=60)
+        if first.get("text") == "Skip for now":
+            self.tap(first)
+        self.wait("the chat after onboarding", lambda r: find(r, self.screen, desc="Open menu"), 60)
         self.frame("chat-first-screen")
 
     def visit_settings(self, round_: int) -> None:

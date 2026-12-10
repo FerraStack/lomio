@@ -79,6 +79,13 @@ class IdentityTest(unittest.TestCase):
 
 
 class SelectionTest(unittest.TestCase):
+    def test_first_match_keeps_a_leaf_node_that_is_falsy(self):
+        # A leaf element has no children, so bool() is False: the first probe must still win over the next.
+        skip = node(text="Skip for now", bounds="[0,2000][1000,2100]")
+        self.assertFalse(skip)
+        self.assertIs(skip, MODULE.first_match(None, skip, node(content_desc="Open menu")))
+        self.assertIsNone(MODULE.first_match(None, None))
+
     def test_find_matches_text_content_description_and_pattern_on_screen_only(self):
         send = node(content_desc="Send", bounds="[900,2200][1000,2300]")
         self.assertIs(send, MODULE.find(hierarchy(send), SCREEN, desc="Send"))
