@@ -4,14 +4,19 @@ import android.net.Uri
 import android.os.Bundle
 import dev.lomio.data.DraftText
 import dev.lomio.data.FileRefused
+import dev.lomio.data.SourceText
 import dev.lomio.domain.FileRefusal
 import dev.lomio.domain.TextFile
 import dev.lomio.domain.TextFiles
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** What [Draft] needs from the outside: reading and storing attachments, and the words for what went wrong. */
 internal interface DraftFiles {
@@ -29,10 +34,16 @@ internal interface DraftFiles {
   fun couldntAttach(cause: Exception): String
 
   /**
-   * Reads the text file at [uri], cuts it to the [room] tokens left for the message's files and
-   * keeps it as an unsent file; throws when it can't be attached.
+   * Reads the text file at [uri], checked and decoded, and keeps its whole front (not yet cut to any
+   * room); throws when it can't be read as text. Only the read needs the share's URI grant.
    */
-  suspend fun importText(uri: Uri, room: Int): DraftText
+  suspend fun readText(uri: Uri): SourceText
+
+  /**
+   * Cuts [source] to the [room] tokens left for the message's files and keeps it as an unsent file;
+   * throws when it does not fit at all.
+   */
+  suspend fun putText(source: SourceText, room: Int): DraftText
 
   /** The unsent file [id] kept earlier, or null when it is gone. */
   fun loadText(id: String): DraftText?
@@ -46,6 +57,9 @@ internal interface DraftFiles {
   suspend fun replaceText(id: String, file: TextFile, tokens: Int): DraftText
 
   fun couldntAttachFile(cause: Exception): String
+
+  /** The words for an edit of the file [name] that was not saved, because of [cause]. */
+  fun couldntSaveFile(name: String, cause: Exception): String
 }
 
 /**
@@ -82,6 +96,13 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
    */
   private val fileLock = Mutex()
 
+  /**
+   * Text files another app shared while no model was loaded: read now, while the share's grant lasts,
+   * and fitted by [placeHeld] once a model is loaded. Kept in memory only, so a process death before
+   * then drops them.
+   */
+  private val held = mutableListOf<SourceText>()
+
   /** Ends the current draft and its attachments; what an import started earlier brings is dropped. */
   fun clear() {
     generation++
@@ -92,6 +113,7 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
 
   private fun dropTexts() {
     cancelReading()
+    held.clear()
     texts.value.forEach { files.discardText(it.id) }
     texts.value = emptyList()
   }
@@ -108,6 +130,9 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
     files.discardText(id)
   }
 
+  /** Whether text files are waiting to be fitted once a model is loaded. */
+  fun hasHeld(): Boolean = held.isNotEmpty()
+
   /**
    * Reads [uris] as text files for the next message, into the [budget] of tokens all its files
    * share. Each step that waits re-checks that the draft it started for is still the current one.
@@ -119,40 +144,105 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
     reading.update { it + 1 }
     try {
       for (uri in uris) {
+        if (!current()) return
         if (texts.value.size >= TextFiles.MAX_FILES) {
           onError(files.couldntAttachFile(FileRefused(FileRefusal.TOO_MANY, "")))
           return
         }
-        val draft =
+        val source =
           try {
-            files.importText(uri, budget - texts.value.sumOf { it.tokens })
+            files.readText(uri)
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
-            if (!current()) return
-            onError(files.couldntAttachFile(e))
+            if (current()) onError(files.couldntAttachFile(e))
             continue
           }
-        // Another pick may have landed while this one was read, so the room is checked here, at the
-        // moment the file is added.
-        val refusal =
-          fileLock.withLock {
-            if (!current()) {
-              files.discardText(draft.id)
-              return
-            }
-            val full = texts.value.size >= TextFiles.MAX_FILES
-            val reason = if (full) FileRefusal.TOO_MANY else roomFor(texts.value, draft.file, draft.tokens, budget)
-            if (reason == null) texts.update { it + draft }
-            reason
-          }
-        if (refusal != null) {
-          files.discardText(draft.id)
-          onError(files.couldntAttachFile(FileRefused(refusal, draft.file.name)))
-        }
+        addText(source, budget, ::current)
       }
     } finally {
       if (current()) reading.update { it - 1 }
+    }
+  }
+
+  /**
+   * Reads a text file that another app shared while no model is loaded, and holds it until
+   * [placeHeld] fits it. Its read is the only step that needs the share's URI grant.
+   */
+  suspend fun holdText(uri: Uri) {
+    val owner = generation
+    val turn = textTurn
+    fun current() = owner == generation && turn == textTurn
+    reading.update { it + 1 }
+    try {
+      val source =
+        try {
+          files.readText(uri)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          if (current()) onError(files.couldntAttachFile(e))
+          return
+        }
+      if (current()) held += source
+    } finally {
+      if (current()) reading.update { it - 1 }
+    }
+  }
+
+  /**
+   * Fits the files [holdText] kept into the [budget] of tokens, now that a model is loaded. A file
+   * placed is taken out of the hold, so none is added twice.
+   */
+  suspend fun placeHeld(budget: Int) {
+    if (held.isEmpty()) return
+    val owner = generation
+    val turn = textTurn
+    fun current() = owner == generation && turn == textTurn
+    val pending = held.toList()
+    held.clear()
+    reading.update { it + 1 }
+    try {
+      for (source in pending) {
+        if (!current()) return
+        if (texts.value.size >= TextFiles.MAX_FILES) {
+          onError(files.couldntAttachFile(FileRefused(FileRefusal.TOO_MANY, source.name)))
+          return
+        }
+        addText(source, budget, ::current)
+      }
+    } finally {
+      if (current()) reading.update { it - 1 }
+    }
+  }
+
+  /** Fits [source] into the room [budget] leaves for the message's files, and adds it unless the draft has ended. */
+  private suspend fun addText(source: SourceText, budget: Int, current: () -> Boolean) {
+    val draft =
+      try {
+        files.putText(source, budget - texts.value.sumOf { it.tokens })
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (current()) onError(files.couldntAttachFile(e))
+        return
+      }
+    // Another pick may have landed while this one was read, so the room is checked here, at the
+    // moment the file is added.
+    val refusal =
+      fileLock.withLock {
+        if (!current()) {
+          files.discardText(draft.id)
+          return
+        }
+        val full = texts.value.size >= TextFiles.MAX_FILES
+        val reason = if (full) FileRefusal.TOO_MANY else roomFor(texts.value, draft.file, draft.tokens, budget)
+        if (reason == null) texts.update { it + draft }
+        reason
+      }
+    if (refusal != null) {
+      files.discardText(draft.id)
+      onError(files.couldntAttachFile(FileRefused(refusal, draft.file.name)))
     }
   }
 
@@ -162,6 +252,9 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
    * non-blank, at most [TextFiles.MAX_TEXT_BYTES], and fitting [budget] with the message's other files
    * and one stored row. A refusal keeps the file as it was. Returns the message for a refusal, or null
    * when the text is saved, or when the draft or the file is gone (there is nothing to say then).
+   *
+   * Cancelling the caller before the write means nothing is written. The write itself runs to its end,
+   * so the file on disk and the file in the draft always agree.
    */
   suspend fun editText(id: String, text: String, budget: Int): String? {
     val owner = generation
@@ -172,22 +265,23 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
         TextFiles.utf8Bytes(text) > TextFiles.MAX_TEXT_BYTES -> FileRefusal.TEXT_TOO_LONG
         else -> null
       }
-    if (early != null) return files.couldntAttachFile(FileRefused(early, old.file.name))
+    if (early != null) return refusedSave(old.file.name, early)
     val edited = TextFile(old.file.name, old.file.sizeBytes, text, old.file.truncated)
     // Without a tokenizer the text is counted in bytes, which no byte-level tokenizer exceeds.
     val tokens = (files.countTokens(text) ?: TextFiles.utf8Bytes(text)) + TextFiles.WRAPPER_TOKENS
     return fileLock.withLock {
+      currentCoroutineContext().ensureActive()
       if (owner != generation || texts.value.none { it.id == id }) return null
       roomFor(texts.value.filterNot { it.id == id }, edited, tokens, budget)?.let {
-        return files.couldntAttachFile(FileRefused(it, old.file.name))
+        return refusedSave(old.file.name, it)
       }
       val saved =
         try {
-          files.replaceText(id, edited, tokens)
+          withContext(NonCancellable) { files.replaceText(id, edited, tokens) }
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
-          return files.couldntAttachFile(e)
+          return files.couldntSaveFile(old.file.name, e)
         }
       // The draft may have ended while the file was written: the file must not outlive it.
       if (owner != generation || texts.value.none { it.id == id }) {
@@ -198,6 +292,9 @@ internal class Draft(restored: Bundle?, private val files: DraftFiles, private v
       null
     }
   }
+
+  private fun refusedSave(name: String, reason: FileRefusal): String =
+    files.couldntSaveFile(name, FileRefused(reason, name))
 
   /**
    * Why [file], costing [tokens], cannot join [others] in a [budget] of tokens, or null when it can.

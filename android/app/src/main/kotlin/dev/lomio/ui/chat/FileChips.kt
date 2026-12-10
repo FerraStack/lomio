@@ -11,7 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -42,15 +42,16 @@ import dev.lomio.ui.components.Format
 data class ComposerFile(val id: String, val name: String, val sizeBytes: Long, val truncated: Boolean = false)
 
 /**
- * The preview and edit of a waiting file: [text] is what the model reads, and [error] says why the
- * last save was refused (the dialog stays open with it).
+ * The preview and edit of a waiting file: [editor] holds the text the model reads, as the user has it
+ * (kept by the view model, not in saved state), and [error] says why the last save was refused (the
+ * dialog stays open with it).
  */
 data class ComposerFileEdit(
   val id: String,
   val name: String,
   val sizeBytes: Long,
   val truncated: Boolean,
-  val text: String,
+  val editor: TextFieldState,
   val error: String? = null,
 )
 
@@ -161,7 +162,7 @@ internal fun ComposerFiles(
  */
 @Composable
 internal fun FileEditDialog(edit: ComposerFileEdit, onSave: (String) -> Unit, onDismiss: () -> Unit) {
-  val value = rememberTextFieldState(edit.text)
+  val value = edit.editor
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.chat_edit_file)) },

@@ -596,6 +596,9 @@
     <string name="err_file_no_room">%1$s doesn\'t fit: no room is left in the model\'s context</string>
     <string name="err_file_message_too_large">%1$s is too large to keep with the other files of this message, so it wasn\'t attached. Remove a file or attach a shorter one.</string>
     <string name="err_file_text_too_long">%1$s is longer than the %2$d KB kept for one file, so the change wasn\'t saved</string>
+    <string name="err_edit_not_saved">The change to %1$s wasn\'t saved.</string>
+    <string name="err_edit_no_room">The change to %1$s wasn\'t saved: no room is left in the model\'s context.</string>
+    <string name="err_edit_message_too_large">The change to %1$s wasn\'t saved: with the other files of this message it is too large to keep. Remove a file or shorten this one.</string>
     <string name="chat_edit_file">Preview and edit</string>
     <string name="file_edit_hint">The model reads this text, not the whole file.</string>
     <string name="err_files_limit">Most files in one message: %1$d</string>

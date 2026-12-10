@@ -6,6 +6,7 @@ import android.os.Parcel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.data.DraftText
 import dev.lomio.data.FileRefused
+import dev.lomio.data.SourceText
 import dev.lomio.domain.TextFile
 import dev.lomio.domain.TextFiles
 import dev.lomio.domain.ShareAction
@@ -17,6 +18,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -33,7 +35,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DraftTest {
   /** Stands in for the attachment store; each import waits on its own gate so a test decides when it ends. */
-  private class FakeFiles : DraftFiles {
+  internal class FakeFiles : DraftFiles {
     val types = mutableMapOf<Uri, String?>()
     val importGate = mutableMapOf<Uri, CompletableDeferred<Unit>>()
     val typeGate = mutableMapOf<Uri, CompletableDeferred<Unit>>()
@@ -69,13 +71,19 @@ class DraftTest {
     var textTokens = 40
     var textBody = "x"
     private var nextText = 0
+    private var nextId = 0
 
-    override suspend fun importText(uri: Uri, room: Int): DraftText {
-      rooms += room
+    override suspend fun readText(uri: Uri): SourceText {
       textGate[uri]?.await()
       if (uri in failing) throw IOException("unreadable")
-      val n = ++nextText
-      return DraftText("t$n", TextFile("f$n.txt", 1, textBody), textTokens).also { textStore[it.id] = it }
+      return SourceText("f${++nextText}.txt", 1, textBody, truncated = false)
+    }
+
+    override suspend fun putText(source: SourceText, room: Int): DraftText {
+      rooms += room
+      val id = "t${++nextId}"
+      return DraftText(id, TextFile(source.name, source.sizeBytes, source.text, source.truncated), textTokens)
+        .also { textStore[it.id] = it }
     }
 
     override fun loadText(id: String) = textStore[id]
@@ -85,6 +93,9 @@ class DraftTest {
     }
 
     override fun couldntAttachFile(cause: Exception) =
+      if (cause is FileRefused) "refused: ${cause.reason}" else "couldn't: ${cause.message}"
+
+    override fun couldntSaveFile(name: String, cause: Exception) =
       if (cause is FileRefused) "refused: ${cause.reason}" else "couldn't: ${cause.message}"
 
     /** What the tokenizer counts an edited text as: one token a character, unless a test says otherwise. */
@@ -100,9 +111,13 @@ class DraftTest {
       return tokensOf(text)
     }
 
+    /** The ids whose file was written by an edit, in order. */
+    val replaced = mutableListOf<String>()
+
     override suspend fun replaceText(id: String, file: TextFile, tokens: Int): DraftText {
       replaceGate?.await()
       if (replaceFails) throw IOException("disk full")
+      replaced += id
       return DraftText(id, file, tokens).also { textStore[id] = it }
     }
   }
@@ -621,5 +636,65 @@ class DraftTest {
     assertEquals(1, d.texts.value.size)
     assertEquals(1, files.textStore.size)
     assertEquals(listOf("refused: NO_ROOM"), errors)
+  }
+
+  // ---- Shared text files while no model is loaded ----
+
+  @Test
+  fun aSharedFileHeldWithoutAModelIsFittedWhenOneLoadsAndNothingIsSent() = runTest {
+    val d = draft()
+    d.startShared(SharedDraft("caption"))
+    d.holdText(a)
+    assertTrue(d.hasHeld())
+    assertTrue(d.texts.value.isEmpty())
+    d.placeHeld(budget = 100)
+    assertFalse(d.hasHeld())
+    assertEquals(1, d.texts.value.size)
+    assertEquals("caption", d.shared.value?.text)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun aFileOnlyShareKeepsTheEarlierDraftAndAddsToIt() = runTest {
+    val d = draft()
+    d.attachTexts(listOf(a), budget = 1_000)
+    val earlier = d.ids().single()
+    d.holdText(b)
+    d.placeHeld(budget = 1_000)
+    assertEquals(2, d.ids().size)
+    assertEquals(earlier, d.ids().first())
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun aHeldFileIsDroppedWhenTheDraftEndsBeforeAModelLoads() = runTest {
+    val d = draft()
+    d.holdText(a)
+    d.clear()
+    assertFalse(d.hasHeld())
+    d.placeHeld(budget = 100)
+    assertTrue(d.texts.value.isEmpty())
+    assertTrue(files.textStore.isEmpty())
+  }
+
+  @Test
+  fun aHeldFileThatFinishesReadingAfterTheDraftEndedIsDropped() = runTest {
+    val d = draft()
+    files.textGate[a] = CompletableDeferred()
+    later { d.holdText(a) }
+    d.startShared(SharedDraft("next share"))
+    files.textGate.getValue(a).complete(Unit)
+    assertFalse(d.hasHeld())
+    assertEquals(0, d.reading.value)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun aHeldFileThatCannotBeReadSaysSoAndIsNotKept() = runTest {
+    val d = draft()
+    files.failing += a
+    d.holdText(a)
+    assertFalse(d.hasHeld())
+    assertEquals(listOf("couldn't: unreadable"), errors)
   }
 }

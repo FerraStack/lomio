@@ -626,6 +626,9 @@
     <string name="err_file_no_room">%1$s не помещается: в контексте модели не осталось места</string>
     <string name="err_file_message_too_large">%1$s не помещается вместе с другими файлами этого сообщения, поэтому не прикреплён. Удалите файл или прикрепите более короткий.</string>
     <string name="err_file_text_too_long">%1$s длиннее %2$d КБ, которые хранятся для одного файла, поэтому изменения не сохранены</string>
+    <string name="err_edit_not_saved">Изменения в %1$s не сохранены.</string>
+    <string name="err_edit_no_room">Изменения в %1$s не сохранены: в контексте модели не осталось места.</string>
+    <string name="err_edit_message_too_large">Изменения в %1$s не сохранены: вместе с другими файлами этого сообщения файл слишком большой для хранения. Удалите файл или сократите этот.</string>
     <string name="chat_edit_file">Просмотр и правка</string>
     <string name="file_edit_hint">Модель читает этот текст, а не весь файл.</string>
     <string name="err_files_limit">Максимум файлов в одном сообщении: %1$d</string>

@@ -1,5 +1,6 @@
 package dev.lomio.ui.chat
 
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.test.assertIsEnabled
@@ -37,7 +38,9 @@ abstract class TextFileEditFrames(private val prefix: String, private val sample
 
   private val model = PickerModel("m1", "Qwen3 1.7B", "Q4_K_M", 1_280_000_000, loaded = true)
   private val notes = ComposerFile("1", "meeting-notes.md", 2_300)
-  private val sampleEdit = ComposerFileEdit("1", "meeting-notes.md", 2_300, truncated = false, text = sample)
+  /** A fresh editor each time, as the view model makes one per open dialog. */
+  private val sampleEdit
+    get() = ComposerFileEdit("1", "meeting-notes.md", 2_300, truncated = false, editor = TextFieldState(sample))
 
   private fun frame(name: String, dark: Boolean, edit: ComposerFileEdit, audit: ComposeContentTestRule.() -> Unit) {
     compose.setContent {
@@ -78,10 +81,17 @@ abstract class TextFileEditFrames(private val prefix: String, private val sample
       compose.onNodeWithText(s(R.string.action_save)).assertIsEnabled()
     }
 
-  private fun refused(dark: Boolean) {
-    val message = s(R.string.err_file_message_too_large, "meeting-notes.md")
-    frame("edit_refused", dark, sampleEdit.copy(error = message)) { dialogIsWhole(error = message) }
-  }
+  /** The dialog with the refusal [message] of a save, which keeps it open. */
+  private fun refusedWith(name: String, dark: Boolean, message: String) =
+    frame(name, dark, sampleEdit.copy(error = message)) { dialogIsWhole(error = message) }
+
+  private fun refused(dark: Boolean) =
+    refusedWith("edit_refused", dark, s(R.string.err_edit_message_too_large, "meeting-notes.md"))
+
+  private fun tooLong(dark: Boolean) =
+    refusedWith("edit_too_long", dark, s(R.string.err_file_text_too_long, "meeting-notes.md", 256))
+
+  private fun noRoom(dark: Boolean) = refusedWith("edit_no_room", dark, s(R.string.err_edit_no_room, "meeting-notes.md"))
 
   @Test fun editingLight() = editing(dark = false)
 
@@ -90,6 +100,14 @@ abstract class TextFileEditFrames(private val prefix: String, private val sample
   @Test fun refusedLight() = refused(dark = false)
 
   @Test fun refusedDark() = refused(dark = true)
+
+  @Test fun tooLongLight() = tooLong(dark = false)
+
+  @Test fun tooLongDark() = tooLong(dark = true)
+
+  @Test fun noRoomLight() = noRoom(dark = false)
+
+  @Test fun noRoomDark() = noRoom(dark = true)
 }
 
 // Phone (Pixel 7 portrait), landscape phone (Pixel 7 turned) and an intermediate window, per language.

@@ -118,7 +118,8 @@ object TextFiles {
    * The text of [bytes]: UTF-8 (with or without a BOM), UTF-16 with a BOM (the BOM is dropped), or
    * Windows-1251 Cyrillic for a file that is not UTF-8. Null when it is not text: malformed for its
    * encoding, or holding NULs or more than a stray control character. A BOM fixes the encoding, so a
-   * BOM-marked file that is malformed is refused rather than read as Windows-1251. [complete] is false
+   * BOM-marked file that is malformed is refused rather than read as Windows-1251, and so is UTF-8 with a
+   * damaged byte, which Windows-1251 would turn into Cyrillic mojibake. [complete] is false
    * when [bytes] is only the front of the file, so a character cut in half at the end is left out
    * instead of counting as malformed.
    */
@@ -132,16 +133,54 @@ object TextFiles {
         // Strict UTF-8 takes precedence: a file that decodes as UTF-8 is UTF-8 even if it would read
         // differently as Windows-1251. Only a file that is not UTF-8 is tried as Windows-1251.
         val utf8 = strictDecode(bytes, 0, Charsets.UTF_8, complete)
-        if (utf8 != null) {
-          utf8.takeIf(::looksLikeText)
-        } else {
-          strictDecode(bytes, 0, WINDOWS_1251, complete)?.takeIf(::looksLikeWindows1251)
+        when {
+          utf8 != null -> utf8.takeIf(::looksLikeText)
+          // UTF-8 with a damaged byte is refused, not read as Windows-1251: that shows the damage as Cyrillic.
+          mostlyUtf8(bytes) -> null
+          else -> strictDecode(bytes, 0, WINDOWS_1251, complete)?.takeIf(::looksLikeWindows1251)
         }
       }
     }
   }
 
+  /** Whether at least half of the high bytes of [bytes] sit in well-formed UTF-8 sequences. */
+  private fun mostlyUtf8(bytes: ByteArray): Boolean {
+    var high = 0
+    var inSequences = 0
+    var i = 0
+    while (i < bytes.size) {
+      val b = bytes[i].toInt() and 0xFF
+      if (b < 0x80) {
+        i++
+        continue
+      }
+      high++
+      val more =
+        when (b) {
+          in 0xC2..0xDF -> 1
+          in 0xE0..0xEF -> 2
+          in 0xF0..0xF4 -> 3
+          else -> 0
+        }
+      val wellFormed = more > 0 && i + more < bytes.size && (1..more).all { (bytes[i + it].toInt() and 0xC0) == 0x80 }
+      if (wellFormed) {
+        high += more
+        inSequences += 1 + more
+        i += 1 + more
+      } else {
+        i++
+      }
+    }
+    return high > 0 && inSequences * 2 >= high
+  }
+
   private val WINDOWS_1251: Charset = Charset.forName("windows-1251")
+
+  /**
+   * Windows-1251 bytes 0x80–0x9F that read as a symbol or a Cyrillic letter Russian and Ukrainian text
+   * does not use (the typographic ones are in [TYPOGRAPHY]). Text with two or more is another encoding, CP866 most of all.
+   */
+  private const val C1_SYMBOLS = "ЂЃѓ†‡‰ЉЊЌЋЏђљњќћџ™"
 
   /** Typographic characters that Russian and Ukrainian text uses beside its letters (and that Windows-1251 has). */
   private const val TYPOGRAPHY = "«»„“”‘’‚‹›–—…№€•·°±§©®µ¶\u00A0"
@@ -149,9 +188,10 @@ object TextFiles {
   /**
    * Whether [text], read as Windows-1251, is Cyrillic text rather than other data. Every byte decodes
    * in that encoding, so the content has to show it: no control characters beyond [looksLikeText]'s
-   * allowance, Cyrillic letters with few other symbols, ASCII text in a long enough file, and almost
-   * no words that mix Latin and Cyrillic letters (what a Latin-1 accent turns into). An ANSI escape
-   * sequence is not part of a word.
+   * allowance, Cyrillic letters with few other symbols, ASCII text in a long enough file, few words
+   * that mix Latin and Cyrillic letters (what a Latin-1 accent turns into), no C1 symbols, and no case
+   * flips inside words (KOI8-R and CP866 text read this way). An ANSI escape sequence and a backslash
+   * escape such as `\n` are not part of a word.
    */
   private fun looksLikeWindows1251(text: String): Boolean {
     if (!looksLikeText(text)) return false
@@ -160,30 +200,49 @@ object TextFiles {
     var ascii = 0
     var words = 0
     var mixed = 0
+    var c1 = 0
+    var flips = 0
     var inEscape = false
     var inWord = false
     var wordLatin = false
     var wordCyrillic = false
     var wordMixed = false
-    for (c in text) {
+    var prevLower = false
+    var i = 0
+    while (i < text.length) {
+      val c = text[i++]
       if (inEscape) {
         // ESC [ parameters, ended by a letter.
         if (c in 'A'..'Z' || c in 'a'..'z') inEscape = false
         inWord = false
+        prevLower = false
         continue
       }
       if (c == '\u001B') {
         inEscape = true
         inWord = false
+        prevLower = false
         continue
       }
-      val latin = c in 'A'..'Z' || c in 'a'..'z'
+      // A backslash escape (\n, \" and the like) is code or the text of a string, not a word.
+      if (c == '\\' && i < text.length && isLatin(text[i])) {
+        ascii += 2
+        i++
+        inWord = false
+        prevLower = false
+        continue
+      }
+      val latin = isLatin(c)
       val cyr = c in 'Ѐ'..'ӿ'
       when {
+        c in C1_SYMBOLS -> c1++
         c < '\u0080' -> ascii++
         cyr -> cyrillic++
         c !in TYPOGRAPHY -> symbols++
       }
+      // A lowercase Cyrillic letter followed by an uppercase one, inside a word: rare in Russian text.
+      if (cyr && prevLower && Character.isUpperCase(c)) flips++
+      prevLower = cyr && Character.isLowerCase(c)
       if (latin || cyr) {
         if (!inWord) {
           inWord = true
@@ -204,8 +263,12 @@ object TextFiles {
     return cyrillic > 0 &&
       symbols * 10 <= cyrillic + symbols &&
       (text.length < 16 || ascii * 20 >= text.length) &&
-      mixed * 100 <= words
+      mixed * 20 <= words &&
+      c1 < 2 &&
+      !(flips >= 2 && flips * 100 > cyrillic)
   }
+
+  private fun isLatin(c: Char) = c in 'A'..'Z' || c in 'a'..'z'
 
   private fun strictDecode(bytes: ByteArray, skip: Int, charset: Charset, complete: Boolean): String? {
     val decoder =
