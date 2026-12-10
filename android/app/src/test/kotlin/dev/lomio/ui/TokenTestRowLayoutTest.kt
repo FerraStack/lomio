@@ -278,7 +278,7 @@ class TokenTestRowLayoutTest {
     val mergedField = compose.onNode(matcher).fetchSemanticsNode()
     val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
     val provider = view.accessibilityNodeProvider
-    diagnoseTraversal(provider, mergedField, "field")
+    diagnoseTraversal(view, provider, mergedField, "field")
     val args =
       Bundle().apply {
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
@@ -297,8 +297,14 @@ class TokenTestRowLayoutTest {
   }
 
   /** Temporary diagnostic: the stages of the delegate's traversal for [node], by reflection, to the test log. */
-  private fun diagnoseTraversal(provider: Any, node: SemanticsNode, tag: String) {
-    val delegate = provider.javaClass.getDeclaredField("this\$0").apply { isAccessible = true }.get(provider)!!
+  private fun diagnoseTraversal(view: View, provider: Any, node: SemanticsNode, tag: String) {
+    val hosts = listOf(provider, view)
+    println("TOKENDUMP diag $tag provider=${provider.javaClass.name} fields=${provider.javaClass.declaredFields.map { "${it.name}:${it.type.simpleName}" }}")
+    val delegate =
+      hosts.firstNotNullOfOrNull { host ->
+        host.javaClass.declaredFields.onEach { it.isAccessible = true }.map { it.get(host) }
+          .firstOrNull { it?.javaClass?.name?.endsWith("AndroidComposeViewAccessibilityDelegateCompat") == true }
+      } ?: error("no accessibility delegate on the provider or the view")
     fun method(name: String, vararg types: Class<*>) = delegate.javaClass.getDeclaredMethod(name, *types).apply { isAccessible = true }
     val intType = Int::class.javaPrimitiveType!!
     val boolType = Boolean::class.javaPrimitiveType!!
@@ -326,7 +332,7 @@ class TokenTestRowLayoutTest {
     val node = compose.onNode(matcher).fetchSemanticsNode()
     val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
     val provider = view.accessibilityNodeProvider
-    diagnoseTraversal(provider, node, "plain")
+    diagnoseTraversal(view, provider, node, "plain")
     val args =
       Bundle().apply {
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
