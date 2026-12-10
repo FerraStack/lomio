@@ -367,8 +367,15 @@ class Smoke:
 
     def import_model(self) -> None:
         self.visit_models()
-        # "Import local file" is an item of the "Add model" menu (ModelsScreen.kt); both labels are Text nodes.
-        self.tap(self.wait("the Add model button", lambda r: find(r, self.screen, text="Add model"), 30))
+        # "Import local file" is an item of the "Add model" menu (ModelsScreen.kt). On the hosted emulator the
+        # extended FAB's label was missing from uiautomator's dump, though the frame showed it: if the label is
+        # not found, tap the FAB where the frame shows it (bottom end, 79% across and 93% down the screen).
+        fab = self.maybe_wait("the Add model button", lambda r: find(r, self.screen, text="Add model"), 20)
+        if fab is not None:
+            self.tap(fab)
+        else:
+            width, height = self.screen
+            self.shell("input", "tap", str(int(width * 0.79)), str(int(height * 0.933)))
         self.tap(self.wait("the Import local file menu item", lambda r: find(r, self.screen, text="Import local file"), 30))
         self.pick_model_file()
         self.wait("the imported model in the Models list", lambda r: find(r, self.screen, pattern=MODEL_ROW), 180)
