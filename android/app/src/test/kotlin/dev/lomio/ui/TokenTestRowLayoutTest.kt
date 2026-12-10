@@ -12,15 +12,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -278,7 +274,10 @@ class TokenTestRowLayoutTest {
     val mergedField = compose.onNode(matcher).fetchSemanticsNode()
     val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
     val provider = view.accessibilityNodeProvider
-    diagnoseTraversal(view, provider, mergedField, "field")
+    // TalkBack is an accessibility tool. The field's password semantics refuse the action for other requests.
+    accessibilityDelegate(view, provider).let { delegate ->
+      delegate.javaClass.getDeclaredField("requestFromAccessibilityToolForTesting").apply { isAccessible = true }.set(delegate, true)
+    }
     val args =
       Bundle().apply {
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
@@ -290,60 +289,25 @@ class TokenTestRowLayoutTest {
       compose.waitForIdle()
     }
     val afterMerged = compose.onNode(matcher).fetchSemanticsNode()
-    println("TOKENDUMP results=$results selection=${afterMerged.config.getOrNull(SemanticsProperties.TextSelectionRange)}")
     assertTrue("next-character actions returned $results", results.all { it })
-    assertEquals(2, afterMerged.config[SemanticsProperties.TextSelectionRange].end)
+    val selection = afterMerged.config[SemanticsProperties.TextSelectionRange]
+    assertEquals("selection after two next-character actions: $selection", 2, selection.end)
     assertFalse(afterMerged.config.contains(SemanticsProperties.ContentDescription))
   }
 
-  /** Temporary diagnostic: the stages of the delegate's traversal for [node], by reflection, to the test log. */
-  private fun diagnoseTraversal(view: View, provider: Any, node: SemanticsNode, tag: String) {
-    val hosts = listOf(provider, view)
-    println("TOKENDUMP diag $tag provider=${provider.javaClass.name} fields=${provider.javaClass.declaredFields.map { "${it.name}:${it.type.simpleName}" }}")
-    val delegate =
-      hosts.firstNotNullOfOrNull { host ->
-        host.javaClass.declaredFields.onEach { it.isAccessible = true }.map { it.get(host) }
-          .firstOrNull { it?.javaClass?.name?.endsWith("AndroidComposeViewAccessibilityDelegateCompat") == true }
-      } ?: error("no accessibility delegate on the provider or the view")
-    fun method(name: String, vararg types: Class<*>) = delegate.javaClass.getDeclaredMethod(name, *types).apply { isAccessible = true }
-    val intType = Int::class.javaPrimitiveType!!
-    val boolType = Boolean::class.javaPrimitiveType!!
-    val text = runCatching { method("getIterableTextForAccessibility", SemanticsNode::class.java).invoke(delegate, node) }
-    val selEnd = runCatching { method("getAccessibilitySelectionEnd", SemanticsNode::class.java).invoke(delegate, node) }
-    val iterator = runCatching { method("getIteratorForGranularity", SemanticsNode::class.java, intType).invoke(delegate, node, 1) }
-    val segmentIterator = Class.forName("androidx.compose.ui.platform.AccessibilityIterators\$TextSegmentIterator")
-    val following = iterator.getOrNull()?.let { runCatching { segmentIterator.getMethod("following", intType).invoke(it, 0) } }
-    val cursor = runCatching { delegate.javaClass.getDeclaredField("accessibilityCursorPosition").apply { isAccessible = true }.get(delegate) }
-    val setSel = runCatching { method("setAccessibilitySelection", SemanticsNode::class.java, intType, intType, boolType).invoke(delegate, node, 0, 1, false) }
-    println("TOKENDUMP diag $tag text=${text.getOrElse { "EXC $it" }} selEnd=${selEnd.getOrElse { "EXC $it" }} iterator=${iterator.getOrElse { "EXC $it" }?.javaClass?.simpleName} following0=${(following?.getOrElse { "EXC $it" } as? IntArray)?.toList() ?: following?.getOrElse { "EXC $it" }} cursor=${cursor.getOrElse { "EXC $it" }} setAccessibilitySelection01=${setSel.getOrElse { "EXC $it" }}")
-  }
-
-  /** Temporary control: a plain BasicTextField, no label and no mask, through the same accessibility path. */
-  @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
-  fun diagPlainFieldMovesByCharacter() {
-    compose.setContent {
-      val state = rememberTextFieldState(sampleToken)
-      BasicTextField(state = state)
-    }
-    compose.waitForIdle()
-    val matcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText)
-    compose.onNode(matcher, useUnmergedTree = true).performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
-    compose.waitForIdle()
-    val node = compose.onNode(matcher).fetchSemanticsNode()
-    val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
-    val provider = view.accessibilityNodeProvider
-    diagnoseTraversal(view, provider, node, "plain")
-    val args =
-      Bundle().apply {
-        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
-        putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, false)
+  /**
+   * The Compose delegate behind the view's accessibility provider. The view keeps it in a field, so it is found by its class.
+   * Its test flag says whether a request comes from an accessibility tool: TalkBack's does, a test's does not.
+   */
+  private fun accessibilityDelegate(view: View, provider: Any): Any {
+    for (host in listOf(provider, view)) {
+      for (field in host.javaClass.declaredFields) {
+        field.isAccessible = true
+        val value = field.get(host)
+        if (value?.javaClass?.name?.endsWith("AndroidComposeViewAccessibilityDelegateCompat") == true) return value
       }
-    val results = mutableListOf<Boolean>()
-    repeat(2) {
-      results += provider.performAction(node.id, AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, args)
-      compose.waitForIdle()
     }
-    println("TOKENDUMP plain results=$results selection=${compose.onNode(matcher).fetchSemanticsNode().config.getOrNull(SemanticsProperties.TextSelectionRange)}")
+    error("no Compose accessibility delegate on the view")
   }
 
   /** The view that serves the semantics tree to accessibility services, found by its class. */
