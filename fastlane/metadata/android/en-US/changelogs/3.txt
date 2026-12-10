@@ -1,2 +1,3 @@
 • Updated engine (llama.cpp): with the same seed, generated text can differ from earlier versions
 • New recommended model: Domyn Edge 4B (text only)
+• Attach text, Markdown, code and CSV files to a message: share them to Lomio, preview and edit them before sending

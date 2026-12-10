@@ -6,6 +6,7 @@ import android.os.Parcel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.lomio.data.DraftText
 import dev.lomio.data.FileRefused
+import dev.lomio.data.SourceText
 import dev.lomio.domain.TextFile
 import dev.lomio.domain.TextFiles
 import dev.lomio.domain.ShareAction
@@ -17,6 +18,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -33,7 +35,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DraftTest {
   /** Stands in for the attachment store; each import waits on its own gate so a test decides when it ends. */
-  private class FakeFiles : DraftFiles {
+  internal class FakeFiles : DraftFiles {
     val types = mutableMapOf<Uri, String?>()
     val importGate = mutableMapOf<Uri, CompletableDeferred<Unit>>()
     val typeGate = mutableMapOf<Uri, CompletableDeferred<Unit>>()
@@ -69,13 +71,19 @@ class DraftTest {
     var textTokens = 40
     var textBody = "x"
     private var nextText = 0
+    private var nextId = 0
 
-    override suspend fun importText(uri: Uri, room: Int): DraftText {
-      rooms += room
+    override suspend fun readText(uri: Uri): SourceText {
       textGate[uri]?.await()
       if (uri in failing) throw IOException("unreadable")
-      val n = ++nextText
-      return DraftText("t$n", TextFile("f$n.txt", 1, textBody), textTokens).also { textStore[it.id] = it }
+      return SourceText("f${++nextText}.txt", 1, textBody, truncated = false)
+    }
+
+    override suspend fun putText(source: SourceText, room: Int): DraftText {
+      rooms += room
+      val id = "t${++nextId}"
+      return DraftText(id, TextFile(source.name, source.sizeBytes, source.text, source.truncated), textTokens)
+        .also { textStore[it.id] = it }
     }
 
     override fun loadText(id: String) = textStore[id]
@@ -86,6 +94,32 @@ class DraftTest {
 
     override fun couldntAttachFile(cause: Exception) =
       if (cause is FileRefused) "refused: ${cause.reason}" else "couldn't: ${cause.message}"
+
+    override fun couldntSaveFile(name: String, cause: Exception) =
+      if (cause is FileRefused) "refused: ${cause.reason}" else "couldn't: ${cause.message}"
+
+    /** What the tokenizer counts an edited text as: one token a character, unless a test says otherwise. */
+    var tokensOf: (String) -> Int? = { it.length }
+    var countGate: CompletableDeferred<Unit>? = null
+    var replaceGate: CompletableDeferred<Unit>? = null
+    var replaceFails = false
+    val counted = mutableListOf<String>()
+
+    override suspend fun countTokens(text: String): Int? {
+      counted += text
+      countGate?.await()
+      return tokensOf(text)
+    }
+
+    /** The ids whose file was written by an edit, in order. */
+    val replaced = mutableListOf<String>()
+
+    override suspend fun replaceText(id: String, file: TextFile, tokens: Int): DraftText {
+      replaceGate?.await()
+      if (replaceFails) throw IOException("disk full")
+      replaced += id
+      return DraftText(id, file, tokens).also { textStore[id] = it }
+    }
   }
 
   private val files = FakeFiles()
@@ -362,12 +396,13 @@ class DraftTest {
 
   @Test
   fun filesTooLargeForOneRowAreRefusedWhateverTheContextHolds() = runTest {
-    // Each newline is two bytes once stored: two such files fit a row, a third does not.
+    // Each newline is two bytes once stored: two such files fit a row, a third does not. That is
+    // the stored-row limit, not the context: it has its own words.
     files.textBody = "\n".repeat(TextFiles.MAX_TEXT_BYTES)
     val d = draft()
     d.attachTexts(listOf(a, b, a), budget = 1_000_000)
     assertEquals(listOf("t1", "t2"), d.ids())
-    assertEquals(listOf("refused: NO_ROOM"), errors)
+    assertEquals(listOf("refused: MESSAGE_TOO_LARGE"), errors)
     assertEquals("the refused one is not left on disk", setOf("t1", "t2"), files.textStore.keys)
     assertTrue(TextFiles.fitOneMessage(d.texts.value.map { it.file }))
   }
@@ -467,6 +502,130 @@ class DraftTest {
   }
 
   @Test
+  fun aSharedFileThatFinishesAfterAnotherShareIsDropped() = runTest {
+    val d = draft()
+    d.startShared(SharedDraft("first"))
+    val gate = CompletableDeferred<Unit>().also { files.textGate[a] = it }
+    later { d.attachTexts(listOf(a), budget = 100) }
+    d.startShared(SharedDraft("second")) // the user shared something else meanwhile
+    gate.complete(Unit)
+    assertEquals(emptyList<String>(), d.ids())
+    assertEquals(emptySet<String>(), files.textStore.keys)
+    assertEquals("second", d.shared.value?.text)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun anEditSavesTheTextWithItsRecountedTokensAndKeepsTheFileAsItWas() = runTest {
+    val d = draft()
+    d.attachTexts(listOf(a), budget = 1_000)
+    val id = d.ids().single()
+    assertNull(d.editText(id, "abc", budget = 1_000))
+    val saved = d.texts.value.single()
+    assertEquals(id, saved.id)
+    assertEquals("abc", saved.file.text)
+    // Name and size stay those of the file; the cost is the new text's own, plus the wrapper.
+    assertEquals("f1.txt", saved.file.name)
+    assertEquals(1L, saved.file.sizeBytes)
+    assertEquals(TextFiles.WRAPPER_TOKENS + 3, saved.tokens)
+    assertEquals(saved, files.textStore[id])
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun anEditThatNoLongerFitsTheBudgetIsRefusedAndTheFileStaysAsItWas() = runTest {
+    val d = draft()
+    d.attachTexts(listOf(a), budget = 1_000)
+    val id = d.ids().single()
+    // 68 characters cost 68 tokens and the wrapper 32: exactly the budget. One more does not fit.
+    assertNull(d.editText(id, "x".repeat(68), budget = 100))
+    assertEquals("refused: NO_ROOM", d.editText(id, "x".repeat(69), budget = 100))
+    assertEquals("x".repeat(68), files.textStore[id]!!.file.text)
+    assertEquals("x".repeat(68), d.texts.value.single().file.text)
+  }
+
+  @Test
+  fun anEditThatOverfillsTheStoredRowIsRefusedAsSuchEvenWithRoomInTheContext() = runTest {
+    // Each quote is escaped to two bytes once stored: two such files fit a row, a third does not.
+    // (Blank text would be refused as empty, so the text is quotes, not newlines.)
+    val d = draft()
+    d.attachTexts(listOf(a, b, a), budget = 10_000_000)
+    val (one, two, three) = d.ids()
+    val big = "\"".repeat(TextFiles.MAX_TEXT_BYTES)
+    assertNull(d.editText(one, big, budget = 10_000_000))
+    assertNull(d.editText(two, big, budget = 10_000_000))
+    assertEquals("refused: MESSAGE_TOO_LARGE", d.editText(three, big, budget = 10_000_000))
+    assertEquals("x", files.textStore[three]!!.file.text)
+    assertTrue(TextFiles.fitOneMessage(d.texts.value.map { it.file }))
+  }
+
+  @Test
+  fun anEditOverTheTextCapOrBlankIsRefusedAndNothingIsWritten() = runTest {
+    val d = draft()
+    d.attachTexts(listOf(a), budget = 1_000)
+    val id = d.ids().single()
+    assertEquals("refused: TEXT_TOO_LONG", d.editText(id, "x".repeat(TextFiles.MAX_TEXT_BYTES + 1), budget = 1_000_000))
+    // Cyrillic letters take two bytes each, so half as many already reach the cap.
+    assertEquals("refused: TEXT_TOO_LONG", d.editText(id, "я".repeat(TextFiles.MAX_TEXT_BYTES / 2 + 1), budget = 1_000_000))
+    assertEquals("refused: EMPTY", d.editText(id, " \n\t ", budget = 1_000))
+    assertEquals("x", files.textStore[id]!!.file.text)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun anEditOfAFileThatIsGoneChangesNothing() = runTest {
+    val d = draft()
+    assertNull(d.editText("missing", "abc", budget = 100))
+    assertEquals(emptyList<String>(), files.counted)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun anEditThatFinishesAfterTheDraftEndedWritesNothing() = runTest {
+    val d = draft()
+    d.attachTexts(listOf(a), budget = 1_000)
+    val id = d.ids().single()
+    files.countGate = CompletableDeferred()
+    var result: String? = "not yet"
+    later { result = d.editText(id, "abc", budget = 1_000) }
+    d.clear() // the user opened another chat while the tokenizer ran
+    files.countGate!!.complete(Unit)
+    assertNull(result)
+    assertEquals(emptyList<String>(), d.ids())
+    assertEquals(emptySet<String>(), files.textStore.keys)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun anEditFailingToWriteKeepsTheFileAndSaysSo() = runTest {
+    val d = draft()
+    d.attachTexts(listOf(a), budget = 1_000)
+    val id = d.ids().single()
+    files.replaceFails = true
+    assertEquals("couldn't: disk full", d.editText(id, "abc", budget = 1_000))
+    assertEquals("x", d.texts.value.single().file.text)
+    assertEquals("x", files.textStore[id]!!.file.text)
+  }
+
+  @Test
+  fun aFileLandingWhileAnEditIsWrittenStaysWithinTheBudget() = runTest {
+    val d = draft()
+    d.attachTexts(listOf(a), budget = 100) // 40 tokens
+    val id = d.ids().single()
+    files.tokensOf = { 58 } // the edit costs 58 + 32 = 90 of the 100
+    files.replaceGate = CompletableDeferred()
+    var edit: String? = "not yet"
+    later { edit = d.editText(id, "edited", budget = 100) } // holds the file lock while it writes
+    // A pick arrives meanwhile: it must see the edited file's 90 tokens, not the 40 it replaced.
+    later { d.attachTexts(listOf(b), budget = 100) }
+    files.replaceGate!!.complete(Unit)
+    assertNull(edit)
+    assertEquals(listOf(id), d.ids())
+    assertEquals(listOf("refused: NO_ROOM"), errors)
+    assertEquals(setOf(id), files.textStore.keys)
+  }
+
+  @Test
   fun aPickThatLandedMeanwhileCountsAgainstTheBudget() = runTest {
     val d = draft()
     files.textTokens = 60
@@ -477,5 +636,65 @@ class DraftTest {
     assertEquals(1, d.texts.value.size)
     assertEquals(1, files.textStore.size)
     assertEquals(listOf("refused: NO_ROOM"), errors)
+  }
+
+  // ---- Shared text files while no model is loaded ----
+
+  @Test
+  fun aSharedFileHeldWithoutAModelIsFittedWhenOneLoadsAndNothingIsSent() = runTest {
+    val d = draft()
+    d.startShared(SharedDraft("caption"))
+    d.holdText(a)
+    assertTrue(d.hasHeld())
+    assertTrue(d.texts.value.isEmpty())
+    d.placeHeld(budget = 100)
+    assertFalse(d.hasHeld())
+    assertEquals(1, d.texts.value.size)
+    assertEquals("caption", d.shared.value?.text)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun aFileOnlyShareKeepsTheEarlierDraftAndAddsToIt() = runTest {
+    val d = draft()
+    d.attachTexts(listOf(a), budget = 1_000)
+    val earlier = d.ids().single()
+    d.holdText(b)
+    d.placeHeld(budget = 1_000)
+    assertEquals(2, d.ids().size)
+    assertEquals(earlier, d.ids().first())
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun aHeldFileIsDroppedWhenTheDraftEndsBeforeAModelLoads() = runTest {
+    val d = draft()
+    d.holdText(a)
+    d.clear()
+    assertFalse(d.hasHeld())
+    d.placeHeld(budget = 100)
+    assertTrue(d.texts.value.isEmpty())
+    assertTrue(files.textStore.isEmpty())
+  }
+
+  @Test
+  fun aHeldFileThatFinishesReadingAfterTheDraftEndedIsDropped() = runTest {
+    val d = draft()
+    files.textGate[a] = CompletableDeferred()
+    later { d.holdText(a) }
+    d.startShared(SharedDraft("next share"))
+    files.textGate.getValue(a).complete(Unit)
+    assertFalse(d.hasHeld())
+    assertEquals(0, d.reading.value)
+    assertEquals(emptyList<String>(), errors)
+  }
+
+  @Test
+  fun aHeldFileThatCannotBeReadSaysSoAndIsNotKept() = runTest {
+    val d = draft()
+    files.failing += a
+    d.holdText(a)
+    assertFalse(d.hasHeld())
+    assertEquals(listOf("couldn't: unreadable"), errors)
   }
 }

@@ -158,6 +158,15 @@ class ShareInEndToEndTest {
   }
 
   @Test
+  fun aSharedMarkdownTextLandsAsADraftThroughItsOwnFilter() {
+    // text/markdown is a type the manifest names beside text/plain: the share reaches the app through
+    // that filter and lands as an unsent draft, with no chat made.
+    start("-a android.intent.action.SEND -t text/markdown -p ${app.packageName} --es android.intent.extra.TEXT '$LINK_TEXT'")
+    compose.waitUntil(15_000) { draftShown(LINK_TEXT) }
+    noChatWasCreated()
+  }
+
+  @Test
   fun selectedTextFromAskLomioLandsAsADraft() {
     start("-a android.intent.action.PROCESS_TEXT -t text/plain -p ${app.packageName} --es android.intent.extra.PROCESS_TEXT '$SELECTION'")
     compose.waitUntil(15_000) { draftShown(SELECTION) }
@@ -204,6 +213,7 @@ class ShareInEndToEndTest {
         "-a android.intent.action.SEND -t application/pdf --es android.intent.extra.TEXT 'wrong type'",
         "-a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file:///data/local/tmp/e2e-model.gguf",
         "-a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM http://example.org/a.png",
+        "-a android.intent.action.SEND -t text/csv --eu android.intent.extra.STREAM file:///data/local/tmp/e2e-model.gguf",
         "-a android.intent.action.SEND -t text/plain --ei android.intent.extra.TEXT 42",
         "-a android.intent.action.PROCESS_TEXT",
       )

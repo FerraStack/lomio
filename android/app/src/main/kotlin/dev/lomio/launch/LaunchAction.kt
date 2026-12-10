@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import dev.lomio.MainActivity
+import dev.lomio.domain.TextFiles
 
 /** What a launcher shortcut, the Quick Settings tile or another app's share asks the app to do. */
 sealed interface LaunchAction {
@@ -19,7 +20,8 @@ sealed interface LaunchAction {
 /**
  * Content shared from another app (Share sheet, or "Ask Lomio" in the text-selection menu). Always
  * untrusted: [text] is already cleaned and capped, [image] is a `content://` URI whose MIME type
- * the intent declared as an image (it is checked again when read).
+ * the intent declared as an image, and [file] one whose declared type is a text type. Both are
+ * checked again when they are read; nothing here is sent.
  */
 data class SharedContent(
   val text: String?,
@@ -27,6 +29,7 @@ data class SharedContent(
   val truncated: Boolean = false,
   val originalChars: Int = text?.length ?: 0,
   val image: Uri? = null,
+  val file: Uri? = null,
 )
 
 /** Intents for [LaunchAction]s, and the parsing of them in [MainActivity]. */
@@ -80,24 +83,30 @@ object LaunchIntents {
       .getOrNull()
   }
 
-  /** A new chat with a draft, from `ACTION_SEND` or `ACTION_PROCESS_TEXT`; null when nothing usable arrived. */
+  /**
+   * A new chat with a draft, from `ACTION_SEND` or `ACTION_PROCESS_TEXT`; null when nothing usable arrived.
+   * [stream] is an image when the share declares an image type, and a text file when it declares a
+   * text type (a share's text then becomes the message's draft beside the file). Each must be a
+   * `content://` URI, or it is ignored.
+   */
   fun parseShare(action: String?, type: String?, text: CharSequence?, stream: Uri?): LaunchAction.NewChat? {
     if (action != Intent.ACTION_SEND && action != Intent.ACTION_PROCESS_TEXT) return null
     val mime = type?.substringBefore(';')?.trim()?.lowercase()
-    val isText = mime == "text/plain"
     val isImage = action == Intent.ACTION_SEND && mime != null && mime.startsWith("image/") && mime.length > "image/".length
+    val isText = mime != null && TextFiles.isSupportedType("", mime)
     if (!isText && !isImage) return null
-    val image = stream?.takeIf { isImage && it.isSafeImageUri() }
+    val image = stream?.takeIf { isImage && it.isSafeContentUri() }
+    val file = stream?.takeIf { action == Intent.ACTION_SEND && isText && !isImage && it.isSafeContentUri() }
     val cleaned = text?.let { cleanSharedText(it) }
-    if (cleaned == null && image == null) return null
+    if (cleaned == null && image == null && file == null) return null
     return LaunchAction.NewChat(
       ask = false,
-      shared = SharedContent(cleaned?.text, cleaned?.truncated ?: false, cleaned?.originalChars ?: 0, image),
+      shared = SharedContent(cleaned?.text, cleaned?.truncated ?: false, cleaned?.originalChars ?: 0, image, file),
     )
   }
 
   /** Only a `content://` URI with an authority: the system's grant is the only way in. */
-  private fun Uri.isSafeImageUri(): Boolean = scheme.equals("content", ignoreCase = true) && !authority.isNullOrEmpty()
+  private fun Uri.isSafeContentUri(): Boolean = scheme.equals("content", ignoreCase = true) && !authority.isNullOrEmpty()
 
   @Suppress("DEPRECATION")
   private fun streamOf(intent: Intent): Uri? =
