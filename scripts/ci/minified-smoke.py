@@ -5,8 +5,10 @@ verify-apk: checks the smoke APK before anything is installed: applicationId, no
   signed with the disposable debug key, only the x86_64 native libraries, and minified by R8.
 run: installs that APK, pushes a tiny GGUF to Downloads, and drives the real UI with uiautomator:
   onboarding, Settings and Models (twice), an import through the system picker, loading the model,
-  and a real chat whose reply finishes with a tok/s line (the native engine ran through JNI).
-  It fails on a crash of the app process, a timed-out wait, or a missing reply. Every wait is bounded.
+  and a real chat: the reply is cut with Stop after its first words, and the driver requires text between
+  the prompt and the stats line, a token count in bounds, and no "Generation failed" note.
+  It fails on a crash of the app process (its PID is pinned per launch), a timed-out wait, a missing or
+  unreadable logcat, or a logcat that does not show the app starting. Every wait is bounded.
 
 Standard library only. The model is the CI tiny GGUF that scripts/ci/emulator-e2e.sh fetched.
 """
@@ -33,9 +35,18 @@ PROMPT = "Once upon a time"
 ABI_DIR = "x86_64"
 DUMP_PATH = "/data/local/tmp/smoke-window.xml"  # uiautomator's dump file on the device
 MIN_RENAMED_NAMES = 100  # R8 renames far more than this in the app; fewer means no minification
+EDIT_FIELD = "android.widget.EditText"
+STATS = re.compile(r"(\d+) tok · ([\d.]+) tok/s · TTFT \d+ ms")  # message_stats in strings.xml
+FAILED_NOTE = "Generation failed"  # message_failed: the reply ended in ERROR
+COMPOSER_HINT = "Message"  # chat_message_hint: the composer's placeholder, not reply text
+MIN_REPLY_TOKENS = 4  # the reply must have produced at least this many tokens
+MAX_REPLY_TOKENS = 256  # Stop cuts the reply within seconds: this bound holds at any speed the emulator reaches
+STREAM_HEAD_S = 2  # seconds of streamed text before Stop is pressed
 
 _BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
-_CRASH = re.compile(r"FATAL EXCEPTION|Fatal signal \d+|Process: dev\.lomio\.smoke|\(dev\.lomio\.smoke")
+_START = re.compile(r"Start proc (\d+):dev\.lomio\.smoke/")  # ActivityManager, one per launch
+_CRASH = re.compile(
+    r"FATAL EXCEPTION|ANR in dev\.lomio\.smoke|Fatal signal \d+|Process: dev\.lomio\.smoke|\(dev\.lomio\.smoke")
 _DEBUGGABLE = re.compile(r"android:debuggable\([^)]*\)=\(type 0x12\)0xffffffff")
 _SECRET = re.compile(r"(?i)(token|password|secret|authorization)([=:]\s*)(?:(?:bearer|basic)\s+)?\S+")
 
@@ -159,6 +170,83 @@ def first_match(*nodes: ET.Element | None) -> ET.Element | None:
     return next((node for node in nodes if node is not None), None)
 
 
+def app_started(log: str) -> bool:
+    """True when logcat shows the app's process starting. An empty or unreadable log proves nothing."""
+    return _START.search(log) is not None
+
+
+def process_problem(expected_pid: str, current_pid: str) -> str | None:
+    """Why the app is not the process that was launched, or None. A restart is a failure unless launch() ran."""
+    if not current_pid:
+        return "stopped"
+    if current_pid != expected_pid:
+        return f"restarted (pid {expected_pid} became {current_pid})"
+    return None
+
+
+def prompt_bubble(root: ET.Element) -> ET.Element | None:
+    """The sent prompt: the same text as the composer's field before Send, but a TextView, not the field."""
+    for node in root.iter("node"):
+        if node.get("text") == PROMPT and node.get("class") != EDIT_FIELD:
+            return node
+    return None
+
+
+def stats_node(root: ET.Element) -> ET.Element | None:
+    """The reply's stats line. The app shows it only after the reply has stopped streaming."""
+    for node in root.iter("node"):
+        if STATS.search(node.get("text", "")):
+            return node
+    return None
+
+
+def stats_tokens(text: str) -> int | None:
+    match = STATS.search(text)
+    return int(match.group(1)) if match else None
+
+
+def reply_nodes(root: ET.Element, screen: tuple[int, int], prompt: ET.Element,
+                stats: ET.Element | None) -> list[ET.Element]:
+    """Text laid out below the prompt bubble and above the stats line: the reply's text.
+
+    Footer buttons are icon-only (no text), so the only text between prompt and stats is the reply and the
+    app's own notes, which are excluded here. The composer's placeholder is excluded by its text.
+    """
+    top = center(prompt)[1]
+    bottom = center(stats)[1] if stats is not None else None
+    found = []
+    for node in root.iter("node"):
+        text = node.get("text", "").strip()
+        if not text or node.get("class") == EDIT_FIELD or not on_screen(node, screen):
+            continue
+        if text in {PROMPT, FAILED_NOTE, COMPOSER_HINT, "Stop", "Send"} or STATS.search(text):
+            continue
+        y = center(node)[1]
+        if y > top and (bottom is None or y < bottom):
+            found.append(node)
+    return found
+
+
+def reply_problem(root: ET.Element, screen: tuple[int, int]) -> str | None:
+    """Why the finished chat is not a usable reply, or None. Pure: the unit tests feed it dumps."""
+    if find(root, screen, text=FAILED_NOTE) is not None:
+        return f"the app reported '{FAILED_NOTE}'"
+    prompt = prompt_bubble(root)
+    stats = stats_node(root)
+    if prompt is None:
+        return "the prompt is not on screen"
+    if stats is None:
+        return "the stats line (tok/s) is not on screen"
+    tokens = stats_tokens(stats.get("text", ""))
+    if tokens is None or tokens < MIN_REPLY_TOKENS:
+        return f"the reply has {tokens} tokens; at least {MIN_REPLY_TOKENS} expected"
+    if tokens > MAX_REPLY_TOKENS:
+        return f"the reply has {tokens} tokens; Stop should have cut it at {MAX_REPLY_TOKENS} or fewer"
+    if not reply_nodes(root, screen, prompt, stats):
+        return "no reply text between the prompt and the stats line"
+    return None
+
+
 def poll(what: str, probe, timeout_s: float, fetch, check=lambda: None, *, clock=time.monotonic,
          sleep=time.sleep, interval_s: float = 2.0):
     deadline = clock() + timeout_s
@@ -229,6 +317,7 @@ class Smoke:
         self.model = model
         self.frames = 0
         self.expect_running = False
+        self.app_pid = ""  # pinned by launch(); any other PID while the app should run is a failure
         self.screen: tuple[int, int] = (0, 0)
         self.steps: list[dict] = []
         (out / "frames").mkdir(parents=True, exist_ok=True)
@@ -242,15 +331,23 @@ class Smoke:
         return self.adb("shell", *args, timeout=timeout, check=check)
 
     def logcat(self) -> str:
-        return self.shell("logcat", "-d", "-v", "time", timeout=120, check=False)
+        # check=True: an unreadable log raises instead of reading as "no crash" and an empty log.
+        return self.shell("logcat", "-d", "-v", "time", timeout=120)
 
     def pid(self) -> str:
         return self.shell("pidof", "-s", PACKAGE, timeout=30, check=False).strip()
 
     def assert_running(self, what: str) -> None:
-        if self.expect_running and not self.pid():
+        if not self.expect_running:
+            return
+        problem = process_problem(self.app_pid, self.pid())
+        if problem is None:
+            return
+        try:
             crashes = "; ".join(crash_lines(self.logcat())[:5]) or "no crash line in logcat"
-            raise SmokeFailure(f"{PACKAGE} stopped while waiting for {what}: {crashes}")
+        except (subprocess.SubprocessError, OSError) as log_error:
+            crashes = f"logcat could not be read: {log_error}"
+        raise SmokeFailure(f"{PACKAGE} {problem} while waiting for {what}: {crashes}")
 
     def dump(self) -> ET.Element:
         # Written to a device file and read back: the dump to /dev/tty gave no XML on the hosted emulator. The
@@ -314,7 +411,7 @@ class Smoke:
 
     def launch(self) -> None:
         self.shell("am", "start", "-W", "-n", f"{PACKAGE}/{ACTIVITY}")
-        poll(f"{PACKAGE} to start", lambda _: True if self.pid() else None, 60, fetch=lambda: None)
+        self.app_pid = poll(f"{PACKAGE} to start", lambda _: self.pid() or None, 60, fetch=lambda: None)
         self.expect_running = True
 
     # traversal -------------------------------------------------------------------------------
@@ -349,11 +446,14 @@ class Smoke:
         self.wait("the chat after onboarding", lambda r: find(r, self.screen, desc="Open menu"), 60)
         self.frame("chat-first-screen")
 
-    def visit_settings(self, round_: int) -> None:
+    def visit_settings(self, round_: int, heading_s: float = 30) -> None:
         self.open_menu()
         # The drawer's label is a Text; clickable is on its parent row, so the text alone is matched.
         self.tap(self.wait("the Settings drawer item", lambda r: find(r, self.screen, text="Settings"), 30))
-        time.sleep(3)
+        # Only the Settings screen has the "Appearance" section heading. The drawer's own "Settings" label is
+        # on the chat screen too, so waiting for it would pass a tap that never opened Settings.
+        self.wait("the Settings screen (its Appearance heading)",
+                  lambda r: find(r, self.screen, text="Appearance"), heading_s)
         self.assert_running("the Settings screen")
         self.frame(f"settings-{round_}")
         self.back()
@@ -416,9 +516,34 @@ class Smoke:
         self.shell("input", "text", prompt_for_shell(PROMPT))
         time.sleep(1)
         self.tap(self.wait("the Send button", lambda r: find(r, self.screen, desc="Send"), 30))
-        self.wait("the reply's tok/s line", lambda r: find(r, self.screen, contains="tok/s"), timeout_s=420)
+
+        def streaming(root: ET.Element) -> ET.Element | None:
+            if find(root, self.screen, text=FAILED_NOTE) is not None:
+                raise SmokeFailure(f"the reply failed: '{FAILED_NOTE}' is on screen")
+            prompt = prompt_bubble(root)
+            if prompt is None:
+                return None
+            words = reply_nodes(root, self.screen, prompt, stats_node(root))
+            return words[0] if words else None
+
+        self.wait("the first words of the reply", streaming, timeout_s=420)
+        time.sleep(STREAM_HEAD_S)
+        # Stop cuts the reply after a few seconds of text, so the length does not depend on the runner's speed.
+        stop = self.maybe_wait("the Stop button", lambda r: find(r, self.screen, desc="Stop"), 5)
+        if stop is not None:
+            self.tap(stop)
+
+        def finished(root: ET.Element) -> ET.Element | None:
+            if find(root, self.screen, text=FAILED_NOTE) is not None:
+                raise SmokeFailure(f"the reply failed: '{FAILED_NOTE}' is on screen")
+            return root if stats_node(root) is not None else None
+
+        root = self.wait("the reply's tok/s line", finished, timeout_s=120)
         self.frame("chat-reply")
         self.assert_running("the finished reply")
+        problem = reply_problem(root, self.screen)
+        if problem is not None:
+            raise SmokeFailure(f"the chat did not finish with a usable reply: {problem}")
 
 
 def run_smoke(args: argparse.Namespace) -> int:
@@ -431,7 +556,7 @@ def run_smoke(args: argparse.Namespace) -> int:
         smoke.prepare(apk)
         smoke.step("launch the smoke app", smoke.launch)
         smoke.run_traversal()
-        crashes = crash_lines(smoke.logcat())
+        crashes = crash_lines(smoke.logcat())  # raises when the log cannot be read: a failed run, not a clean one
         if crashes:
             raise SmokeFailure("crash lines in logcat: " + "; ".join(crashes[:5]))
         summary["result"] = "pass"
@@ -448,7 +573,12 @@ def run_smoke(args: argparse.Namespace) -> int:
         except (subprocess.SubprocessError, OSError) as log_error:
             log = f"logcat could not be read: {log_error}"
         (out / "logcat.txt").write_text(redact(log))
-        summary.update(steps=smoke.steps, frames=smoke.frames, crash_lines=crash_lines(log)[:20])
+        summary.update(steps=smoke.steps, frames=smoke.frames, app_started=app_started(log),
+                       crash_lines=crash_lines(log)[:20])
+        # The verdict is settled before summary.json is written, so the file and the exit code agree.
+        if summary["result"] == "pass" and not summary["app_started"]:
+            summary["result"] = "fail"
+            summary["failure"] = f"logcat does not show {PACKAGE} starting, so the run cannot prove the app ran"
         (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({"result": summary["result"], "steps": len(smoke.steps)}))
     return 0 if summary["result"] == "pass" else 1

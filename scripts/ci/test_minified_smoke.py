@@ -1,10 +1,14 @@
 """Unit tests for scripts/ci/minified-smoke.py: the pure checks, with no emulator and no clock."""
 
+import argparse
 import importlib.util
+import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -203,6 +207,158 @@ class PollTest(unittest.TestCase):
         with self.assertRaises(MODULE.SmokeFailure):
             MODULE.poll("x", lambda _: None, 60, fetch=lambda: None, check=stopped, clock=clock, sleep=clock.sleep)
         self.assertEqual(0.0, clock.now)
+
+
+EDIT = "android.widget.EditText"
+PROMPT_AT = "[100,280][980,320]"
+REPLY_AT = "[100,480][980,520]"
+STATS_AT = "[100,700][980,740]"
+
+
+def chat_dump(*, reply=None, stats=None, failed=False, extra=()):
+    """A chat dump with the prompt bubble above the reply, the stats line below it, and the composer at the bottom."""
+    nodes = [node(text=MODULE.PROMPT, bounds=PROMPT_AT)]
+    if reply is not None:
+        nodes.append(node(text=reply, bounds=REPLY_AT))
+    if failed:
+        nodes.append(node(text=MODULE.FAILED_NOTE, bounds="[100,560][980,600]"))
+    if stats is not None:
+        nodes.append(node(text=stats, bounds=STATS_AT))
+    nodes.append(node(**{"class": EDIT}, text="", bounds="[0,2200][1080,2400]"))
+    nodes.extend(extra)
+    return hierarchy(*nodes)
+
+
+class ChatReplyTest(unittest.TestCase):
+    def test_a_stats_line_alone_is_not_a_reply(self):
+        # The old check passed on this dump: only "0 tok" and no text.
+        problem = MODULE.reply_problem(chat_dump(stats="0 tok \u00b7 0.0 tok/s \u00b7 TTFT 0 ms"), SCREEN)
+        self.assertIsNotNone(problem)
+        self.assertIn("0 tokens", problem)
+
+    def test_a_reply_with_text_and_enough_tokens_passes(self):
+        dump = chat_dump(reply="Once upon a time, a cat sat.", stats="12 tok \u00b7 9.5 tok/s \u00b7 TTFT 900 ms")
+        self.assertIsNone(MODULE.reply_problem(dump, SCREEN))
+
+    def test_a_failed_reply_is_refused_even_with_text_and_tokens(self):
+        dump = chat_dump(reply="Once upon", stats="12 tok \u00b7 9.5 tok/s \u00b7 TTFT 900 ms", failed=True)
+        self.assertIn("Generation failed", MODULE.reply_problem(dump, SCREEN))
+
+    def test_a_reply_cut_by_stop_must_stay_within_the_bound(self):
+        dump = chat_dump(reply="Once upon", stats="1000 tok \u00b7 13.1 tok/s \u00b7 TTFT 900 ms")
+        self.assertIn("Stop should have cut it", MODULE.reply_problem(dump, SCREEN))
+
+    def test_too_few_tokens_are_refused(self):
+        dump = chat_dump(reply="Once", stats="2 tok \u00b7 5.0 tok/s \u00b7 TTFT 900 ms")
+        self.assertIn("at least", MODULE.reply_problem(dump, SCREEN))
+
+    def test_the_composer_hint_is_not_reply_text(self):
+        hint = node(text=MODULE.COMPOSER_HINT, bounds="[100,600][300,640]")
+        dump = chat_dump(stats="12 tok \u00b7 9.5 tok/s \u00b7 TTFT 900 ms", extra=(hint,))
+        self.assertIn("no reply text", MODULE.reply_problem(dump, SCREEN))
+
+    def test_the_prompt_in_the_composer_is_not_the_sent_prompt(self):
+        in_field = node(**{"class": EDIT}, text=MODULE.PROMPT, bounds="[0,2200][1080,2400]")
+        self.assertIsNone(MODULE.prompt_bubble(hierarchy(in_field)))
+        self.assertIsNotNone(MODULE.prompt_bubble(chat_dump()))
+
+    def test_stats_tokens_read_the_count_and_fail_without_it(self):
+        self.assertEqual(7, MODULE.stats_tokens("7 tok \u00b7 1.0 tok/s \u00b7 TTFT 3 ms"))
+        self.assertIsNone(MODULE.stats_tokens("Stopped"))
+
+
+class ProcessAndLogTest(unittest.TestCase):
+    def test_only_a_start_line_for_our_process_proves_the_app_ran(self):
+        self.assertFalse(MODULE.app_started(""))
+        self.assertFalse(MODULE.app_started("I ActivityManager: Start proc 2546:com.other.app/u0a1 for x"))
+        self.assertTrue(MODULE.app_started("05-01 I ActivityManager: Start proc 2546:dev.lomio.smoke/u0a1 for x"))
+
+    def test_a_pinned_pid_must_stay_the_same(self):
+        self.assertEqual("stopped", MODULE.process_problem("2546", ""))
+        self.assertIsNone(MODULE.process_problem("2546", "2546"))
+        self.assertIn("restarted", MODULE.process_problem("2546", "5000"))
+
+    def test_an_anr_without_an_activity_name_is_a_crash(self):
+        log = "E ActivityManager(  556): ANR in dev.lomio.smoke\nE ActivityManager(  556): PID: 2546"
+        self.assertEqual(["E ActivityManager(  556): ANR in dev.lomio.smoke"], MODULE.crash_lines(log))
+        self.assertEqual([], MODULE.crash_lines("E ActivityManager: ANR in com.other.app"))
+
+
+class SettingsVisitTest(unittest.TestCase):
+    def smoke(self, directory, dump):
+        smoke = MODULE.Smoke(Path(directory), Path("model.gguf"))
+        smoke.screen = SCREEN
+        smoke.shell = lambda *args, **kwargs: ""
+        smoke.framed = []
+        smoke.frame = lambda name: smoke.framed.append(name)
+        smoke.dump = dump
+        return smoke
+
+    def test_a_tap_that_never_opens_settings_fails_the_visit(self):
+        # The drawer is still open: its "Settings" label is on the chat screen too.
+        drawer = hierarchy(node(content_desc="Open menu", bounds="[0,100][100,200]"),
+                           node(text="Settings", bounds="[0,500][600,600]"))
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(MODULE.SmokeFailure):
+                self.smoke(directory, lambda: drawer).visit_settings(1, heading_s=0)
+
+    def test_the_settings_heading_proves_the_visit(self):
+        # The drawer item is tapped first, then the Settings screen's heading must be on screen.
+        screen = hierarchy(node(content_desc="Open menu", bounds="[0,100][100,200]"),
+                           node(text="Settings", bounds="[0,500][600,600]"),
+                           node(text="Appearance", bounds="[0,300][600,340]"))
+        with tempfile.TemporaryDirectory() as directory:
+            smoke = self.smoke(directory, lambda: screen)
+            smoke.visit_settings(1, heading_s=0)
+            self.assertEqual(["settings-1"], smoke.framed)
+
+
+class RunVerdictTest(unittest.TestCase):
+    """run_smoke with the device stubbed: the verdict depends on a readable log that shows the app starting."""
+
+    def run_with(self, logcat_text):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "apk").mkdir()
+            (root / "apk" / "app-smoke.apk").write_bytes(b"x")
+
+            def shell(smoke, *args, **kwargs):
+                if args[:1] == ("logcat",):
+                    if logcat_text is None:
+                        raise subprocess.CalledProcessError(1, ["adb", "shell", "logcat"])
+                    return logcat_text
+                return ""
+
+            patches = [
+                mock.patch.object(MODULE.Smoke, "shell", shell),
+                mock.patch.object(MODULE.Smoke, "prepare", lambda smoke, apk: None),
+                mock.patch.object(MODULE.Smoke, "launch", lambda smoke: None),
+                mock.patch.object(MODULE.Smoke, "run_traversal", lambda smoke: None),
+                mock.patch.object(MODULE.Smoke, "frame", lambda smoke, name: None),
+                mock.patch.object(MODULE.Smoke, "dump", lambda smoke: ET.Element("hierarchy")),
+            ]
+            for patch in patches:
+                patch.start()
+            try:
+                code = MODULE.run_smoke(argparse.Namespace(apk_dir=str(root / "apk"), model=str(root / "m.gguf"),
+                                                           out=str(root / "out")))
+            finally:
+                for patch in patches:
+                    patch.stop()
+            return code, json.loads((root / "out" / "summary.json").read_text())
+
+    def test_a_log_showing_the_app_starting_and_no_crash_passes(self):
+        code, summary = self.run_with("I ActivityManager: Start proc 2546:dev.lomio.smoke/u0a1 for activity")
+        self.assertEqual((0, "pass"), (code, summary["result"]))
+
+    def test_an_unreadable_logcat_fails_the_run(self):
+        code, summary = self.run_with(None)
+        self.assertEqual((1, "fail"), (code, summary["result"]))
+
+    def test_an_empty_logcat_fails_the_run_because_no_start_line_is_shown(self):
+        code, summary = self.run_with("")
+        self.assertEqual(1, code)
+        self.assertIn("does not show", summary["failure"])
 
 
 if __name__ == "__main__":

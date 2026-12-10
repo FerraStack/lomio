@@ -104,10 +104,17 @@ if [ "${E2E_MINIFIED:-0}" = 1 ]; then
   python3 -I -B scripts/ci/minified-smoke.py run --apk-dir "${E2E_SMOKE_APK_DIR:?}" --model "$MODEL" --out "$OUT/minified"
   status=$?
   set -e
-  # The driver saved the full logcat; a crash of the smoke process fails the job even if the UI passed.
-  if grep -A3 "FATAL EXCEPTION" "$OUT/minified/logcat.txt" | grep -q "Process: dev.lomio.smoke" \
-    || grep -qE "Fatal signal [0-9]+.*\(dev\.lomio\.smoke" "$OUT/minified/logcat.txt"; then
-    echo "::error::crash of dev.lomio.smoke found in logcat"
+  # The driver saved the full logcat. A missing, empty or unreadable file must fail the job, not pass it.
+  log="$OUT/minified/logcat.txt"
+  if [ ! -s "$log" ] || ! grep -qE "Start proc [0-9]+:dev\.lomio\.smoke/" "$log"; then
+    echo "::error::$log does not show dev.lomio.smoke starting (missing, empty or unreadable)"
+    status=1
+  fi
+  # A crash of the smoke process, or an ANR of it (with or without an activity name), fails the job.
+  if grep -A3 "FATAL EXCEPTION" "$log" | grep -q "Process: dev.lomio.smoke" \
+    || grep -qE "ANR in dev\.lomio\.smoke" "$log" \
+    || grep -qE "Fatal signal [0-9]+.*\(dev\.lomio\.smoke" "$log"; then
+    echo "::error::crash or ANR of dev.lomio.smoke found in logcat"
     status=1
   fi
   exit $status
