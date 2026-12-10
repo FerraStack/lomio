@@ -531,11 +531,12 @@ class DraftTest {
 
   @Test
   fun anEditThatOverfillsTheStoredRowIsRefusedAsSuchEvenWithRoomInTheContext() = runTest {
-    // Each newline is two bytes once stored: two such files fit a row, a third does not.
+    // Each quote is escaped to two bytes once stored: two such files fit a row, a third does not.
+    // (Blank text would be refused as empty, so the text is quotes, not newlines.)
     val d = draft()
     d.attachTexts(listOf(a, b, a), budget = 10_000_000)
     val (one, two, three) = d.ids()
-    val big = "\n".repeat(TextFiles.MAX_TEXT_BYTES)
+    val big = "\"".repeat(TextFiles.MAX_TEXT_BYTES)
     assertNull(d.editText(one, big, budget = 10_000_000))
     assertNull(d.editText(two, big, budget = 10_000_000))
     assertEquals("refused: MESSAGE_TOO_LARGE", d.editText(three, big, budget = 10_000_000))

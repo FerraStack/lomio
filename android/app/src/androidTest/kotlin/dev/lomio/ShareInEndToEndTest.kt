@@ -213,6 +213,7 @@ class ShareInEndToEndTest {
         "-a android.intent.action.SEND -t application/pdf --es android.intent.extra.TEXT 'wrong type'",
         "-a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM file:///data/local/tmp/e2e-model.gguf",
         "-a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM http://example.org/a.png",
+        "-a android.intent.action.SEND -t text/csv --eu android.intent.extra.STREAM file:///data/local/tmp/e2e-model.gguf",
         "-a android.intent.action.SEND -t text/plain --ei android.intent.extra.TEXT 42",
         "-a android.intent.action.PROCESS_TEXT",
       )
