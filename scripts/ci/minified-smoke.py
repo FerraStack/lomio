@@ -351,7 +351,8 @@ class Smoke:
 
     def visit_settings(self, round_: int) -> None:
         self.open_menu()
-        self.tap(self.wait("the Settings drawer item", lambda r: find(r, self.screen, text="Settings", clickable=True), 30))
+        # The drawer's label is a Text; clickable is on its parent row, so the text alone is matched.
+        self.tap(self.wait("the Settings drawer item", lambda r: find(r, self.screen, text="Settings"), 30))
         time.sleep(3)
         self.assert_running("the Settings screen")
         self.frame(f"settings-{round_}")
@@ -360,7 +361,7 @@ class Smoke:
 
     def visit_models(self) -> None:
         self.open_menu()
-        self.tap(self.wait("the Models drawer item", lambda r: find(r, self.screen, text="Models", clickable=True), 30))
+        self.tap(self.wait("the Models drawer item", lambda r: find(r, self.screen, text="Models"), 30))
         self.wait("the Models screen", lambda r: find(r, self.screen, text="Import local file"), 60)
         self.frame("models")
 
