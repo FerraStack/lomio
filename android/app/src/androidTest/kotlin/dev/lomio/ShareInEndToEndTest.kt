@@ -495,7 +495,10 @@ class ShareInEndToEndTest {
   /** The Selected semantics of the Translate chip, read now, with no wait for Compose to settle. */
   private fun chipState(): String {
     val nodes = compose.onAllNodesWithText("Translate").fetchSemanticsNodes()
-    return if (nodes.isEmpty()) "absent" else "selected=${nodes.first().config.getOrNull(SemanticsProperties.Selected)}"
+    if (nodes.isEmpty()) return "absent"
+    val config = nodes.first().config
+    val selected = try { config[SemanticsProperties.Selected] } catch (e: Exception) { "no-property" }
+    return "selected=$selected"
   }
 
   /** Polls for [windowMs] and logs only the moments the screen or the view model changed. */
