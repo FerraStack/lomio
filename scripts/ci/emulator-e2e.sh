@@ -95,6 +95,31 @@ dismiss_anr() {
   fi
 }
 
+# CI's minified smoke (E2E_MINIFIED=1, job minified-smoke): the R8 build with its own application ID, driven
+# through the UI by scripts/ci/minified-smoke.py instead of the instrumentation tests below. The same emulator,
+# ANR and logcat checks apply. The debug path below is unchanged.
+if [ "${E2E_MINIFIED:-0}" = 1 ]; then
+  ensure_no_anr_dialog "before the smoke"
+  set +e
+  python3 -I -B scripts/ci/minified-smoke.py run --apk-dir "${E2E_SMOKE_APK_DIR:?}" --model "$MODEL" --out "$OUT/minified"
+  status=$?
+  set -e
+  # The driver saved the full logcat. A missing, empty or unreadable file must fail the job, not pass it.
+  log="$OUT/minified/logcat.txt"
+  if [ ! -s "$log" ] || ! grep -qE "Start proc [0-9]+:dev\.lomio\.smoke/" "$log"; then
+    echo "::error::$log does not show dev.lomio.smoke starting (missing, empty or unreadable)"
+    status=1
+  fi
+  # A crash of the smoke process, or an ANR of it (with or without an activity name), fails the job.
+  if grep -A3 "FATAL EXCEPTION" "$log" | grep -q "Process: dev.lomio.smoke" \
+    || grep -qE "ANR in dev\.lomio\.smoke" "$log" \
+    || grep -qE "Fatal signal [0-9]+.*\(dev\.lomio\.smoke" "$log"; then
+    echo "::error::crash or ANR of dev.lomio.smoke found in logcat"
+    status=1
+  fi
+  exit $status
+fi
+
 adb install -r "$APK"
 adb install -r "$TEST_APK"
 

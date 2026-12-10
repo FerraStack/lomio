@@ -46,6 +46,22 @@ android {
       // Debug stays unfiltered: CI's emulator needs x86_64.
       ndk { abiFilters += "arm64-v8a" }
     }
+    // CI only (.github/workflows/ci.yml, job minified-smoke): the release build's R8 and resource shrinking and rules,
+    // with a throwaway debug signature, its own application ID, and the x86_64 ABI the hosted emulator runs. Only this
+    // build type replaces the arm64 filter above; release and debug APKs are unchanged. Build it with -Plomio.abis=x86_64.
+    create("smoke") {
+      initWith(getByName("release"))
+      // :llama has no smoke build type; its release variant is the one to link against.
+      matchingFallbacks += listOf("release")
+      applicationIdSuffix = ".smoke"
+      versionNameSuffix = "-smoke"
+      manifestPlaceholders["appLabel"] = "Lomio (smoke)"
+      signingConfig = signingConfigs.getByName("debug")
+      ndk {
+        abiFilters.clear()
+        abiFilters += "x86_64"
+      }
+    }
   }
 
   compileOptions {
