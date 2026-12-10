@@ -16,7 +16,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -220,6 +222,11 @@ class TokenTestRowLayoutTest {
     val headerLines = compose.onNodeWithText(section, useUnmergedTree = true).fetchSemanticsNode().textLines()
     val labelLines = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().textLines()
     val fieldLines = fieldNode.textLines()
+    if (at == "en 360dp 1.3x filled light") {
+      dumpField("layout", fieldNode)
+      println("TOKENDUMP layout field lines ${fieldLines.map { "${it.full} '${it.text}'" }}")
+      println("TOKENDUMP layout label lines ${labelLines.map { "${it.full}" }} header ${headerLines.map { "${it.full}" }}")
+    }
     val found = mutableListOf<String>()
     if (headerLines.isEmpty() || labelLines.isEmpty()) found += "$at: no laid-out text for the header or the label"
     (headerLines + labelLines).filter { it.hidden || !it.whole }.forEach { found += "$at: a line is cut or off screen: ${it.describe()}" }
@@ -263,24 +270,38 @@ class TokenTestRowLayoutTest {
       }
     }
     compose.waitForIdle()
-    val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password), useUnmergedTree = true)
+    val matcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)
+    val field = compose.onNode(matcher, useUnmergedTree = true)
     field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
     compose.waitForIdle()
-    val id = field.fetchSemanticsNode().id
+    val unmergedField = field.fetchSemanticsNode()
+    val mergedField = compose.onNode(matcher).fetchSemanticsNode()
+    dumpField("movement-unmerged", unmergedField)
+    dumpField("movement-merged", mergedField)
     val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
     val provider = view.accessibilityNodeProvider
+    println("TOKENDUMP infos merged=${provider.createAccessibilityNodeInfo(mergedField.id) != null} unmerged=${provider.createAccessibilityNodeInfo(unmergedField.id) != null} ids=${mergedField.id}/${unmergedField.id}")
     val args =
       Bundle().apply {
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
         putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, false)
       }
+    val results = mutableListOf<Boolean>()
     repeat(2) {
-      assertTrue("a next-character action moved nothing", provider.performAction(id, AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, args))
+      results += provider.performAction(mergedField.id, AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, args)
       compose.waitForIdle()
     }
-    val node = field.fetchSemanticsNode()
-    assertEquals(2, node.config[SemanticsProperties.TextSelectionRange].end)
-    assertFalse(node.config.contains(SemanticsProperties.ContentDescription))
+    val afterMerged = compose.onNode(matcher).fetchSemanticsNode()
+    println("TOKENDUMP results=$results selection=${afterMerged.config.getOrNull(SemanticsProperties.TextSelectionRange)}")
+    assertTrue("next-character actions returned $results", results.all { it })
+    assertEquals(2, afterMerged.config[SemanticsProperties.TextSelectionRange].end)
+    assertFalse(afterMerged.config.contains(SemanticsProperties.ContentDescription))
+  }
+
+  /** Temporary diagnostic: the semantics subtree, to the test log. */
+  private fun dumpField(tag: String, node: SemanticsNode, depth: Int = 0) {
+    println("TOKENDUMP $tag ${"  ".repeat(depth)}id=${node.id} bounds=${node.boundsInRoot} pos=${node.positionInRoot} size=${node.size} merge=${node.config.isMergingSemanticsOfDescendants} cfg=${node.config.toString().take(400)}")
+    node.children.forEach { dumpField(tag, it, depth + 1) }
   }
 
   /** The view that serves the semantics tree to accessibility services, found by its class. */
