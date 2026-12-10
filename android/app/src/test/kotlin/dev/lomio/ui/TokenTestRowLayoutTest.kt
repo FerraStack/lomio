@@ -289,6 +289,10 @@ class TokenTestRowLayoutTest {
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
         putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, false)
       }
+    val nodes = delegateMethod("getCurrentSemanticsNodes").invoke(delegate)
+    val inMap = nodes.javaClass.getMethod("get", intType).invoke(nodes, mergedField.id) != null
+    val helper = runCatching { delegateMethod("performActionHelper", intType, intType, Bundle::class.java).invoke(delegate, mergedField.id, AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, args) }
+    println("TOKENDUMP wrapper=${provider.javaClass.superclass?.name} inMap=$inMap helper=${helper.getOrElse { "EXC $it" }} viewId=${mergedField.id} unmergedId=${compose.onNode(matcher, useUnmergedTree = true).fetchSemanticsNode().id}")
     val results = mutableListOf<Boolean>()
     repeat(2) {
       results += provider.performAction(mergedField.id, AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, args)
