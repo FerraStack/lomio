@@ -275,9 +275,15 @@ class TokenTestRowLayoutTest {
     val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
     val provider = view.accessibilityNodeProvider
     // TalkBack is an accessibility tool. The field's password semantics refuse the action for other requests.
-    accessibilityDelegate(view, provider).let { delegate ->
-      delegate.javaClass.getDeclaredField("requestFromAccessibilityToolForTesting").apply { isAccessible = true }.set(delegate, true)
-    }
+    val delegate = accessibilityDelegate(view, provider)
+    val flagField = delegate.javaClass.getDeclaredField("requestFromAccessibilityToolForTesting").apply { isAccessible = true }
+    flagField.set(delegate, true)
+    fun delegateMethod(name: String, vararg types: Class<*>) = delegate.javaClass.getDeclaredMethod(name, *types).apply { isAccessible = true }
+    val intType = Int::class.javaPrimitiveType!!
+    val boolType = Boolean::class.javaPrimitiveType!!
+    val sensitive = if (mergedField.config.contains(SemanticsProperties.IsSensitiveData)) mergedField.config[SemanticsProperties.IsSensitiveData] else "absent"
+    val traverse = runCatching { delegateMethod("traverseAtGranularity", androidx.compose.ui.semantics.SemanticsNode::class.java, intType, boolType, boolType).invoke(delegate, mergedField, 1, true, false) }
+    println("TOKENDUMP flag=${flagField.get(delegate)} tool=${delegateMethod("isRequestFromAccessibilityTool").invoke(delegate)} sensitive=$sensitive traverse=${traverse.getOrElse { "EXC $it" }} selection=${compose.onNode(matcher).fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]}")
     val args =
       Bundle().apply {
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
