@@ -1,6 +1,11 @@
 package dev.lomio.ui
 
 import android.content.Context
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -12,9 +17,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
@@ -33,6 +38,7 @@ import dev.lomio.ui.settings.TokenCheckState
 import dev.lomio.ui.theme.LomioTheme
 import java.net.UnknownHostException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -47,7 +53,8 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TokenTestRowLayoutTest {
-  @get:Rule val compose = createComposeRule()
+  // The activity, for the view that serves the accessibility tree (see tokenFieldMovesByCharacter).
+  @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
   private val ctx: Context = ApplicationProvider.getApplicationContext()
 
@@ -57,6 +64,9 @@ class TokenTestRowLayoutTest {
   private var filled by mutableStateOf(true)
 
   private val sampleToken = "hf_example"
+
+  /** The obfuscation character of the masked token: what a filled field shows, and only that. */
+  private val MASK = '•'
 
   private val unreachable =
     TokenCheckState.Done(TokenCheck.Unreachable(UnknownHostException("Unable to resolve host \"huggingface.co\"")))
@@ -191,7 +201,7 @@ class TokenTestRowLayoutTest {
           compose.waitForIdle()
           val state = if (isFilled) "filled" else "empty"
           val mode = if (isDark) "dark" else "light"
-          failures += labelProblems(label, section, "$language ${width}dp ${scale}x $state $mode")
+          failures += labelProblems(label, section, "$language ${width}dp ${scale}x $state $mode", isFilled)
           // After the audit, so a failing run still leaves the frame to look at.
           compose.onRoot().captureRoboImage("build/outputs/roborazzi/token_label_${language}_${width}dp_${scale}x_${state}_$mode.png")
         }
@@ -201,15 +211,14 @@ class TokenTestRowLayoutTest {
   }
 
   /** What is wrong with the token label on screen now (after scrolling the field into view), or nothing. */
-  private fun labelProblems(label: String, section: String, at: String): List<String> {
+  private fun labelProblems(label: String, section: String, at: String, filled: Boolean): List<String> {
     // The token field is the one with a password mask; the Chat prompt field is also an editable text.
     val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password), useUnmergedTree = true)
     field.performScrollTo()
     compose.waitForIdle()
     val fieldNode = field.fetchSemanticsNode()
     val headerLines = compose.onNodeWithText(section, useUnmergedTree = true).fetchSemanticsNode().textLines()
-    val labelNode = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode()
-    val labelLines = labelNode.textLines()
+    val labelLines = compose.onNodeWithText(label, useUnmergedTree = true).fetchSemanticsNode().textLines()
     val fieldLines = fieldNode.textLines()
     val found = mutableListOf<String>()
     if (headerLines.isEmpty() || labelLines.isEmpty()) found += "$at: no laid-out text for the header or the label"
@@ -224,15 +233,63 @@ class TokenTestRowLayoutTest {
         }
       }
     }
-    if (labelLines.isNotEmpty() && labelLines.maxOf { it.full.bottom } > fieldNode.boundsInRoot.top + LINE_TOLERANCE_PX) {
-      found += "$at: the label is not above the field"
+    // The label sits above the text it names.
+    if (labelLines.isNotEmpty() && fieldLines.isNotEmpty() && labelLines.maxOf { it.full.bottom } > fieldLines.minOf { it.full.top } + LINE_TOLERANCE_PX) {
+      found += "$at: the label is not above the field text"
     }
-    val fieldName = fieldNode.config.getOrNull(SemanticsProperties.ContentDescription)
-    if (fieldName != listOf(label)) found += "$at: the field is named $fieldName, not the label"
+    // The text is masked: a filled field shows dots only, an empty one shows nothing.
+    val shown = fieldLines.joinToString("") { it.text }
+    if (filled && shown.isEmpty()) found += "$at: the filled field shows no text"
+    if (filled && !shown.all { it == MASK }) found += "$at: the filled field shows text that is not masked: \"$shown\""
+    if (!filled && shown.isNotEmpty()) found += "$at: the empty field shows \"$shown\""
+    // The field is editable and named by its own text, not by a content description, which replaces the text for TalkBack.
+    if (fieldNode.config.contains(SemanticsProperties.ContentDescription)) found += "$at: the field has a content description"
     if (!fieldNode.config.contains(SemanticsActions.SetText)) found += "$at: the field cannot be edited by accessibility services"
     if (fieldNode.config.contains(SemanticsProperties.HideFromAccessibility)) found += "$at: the field is hidden from accessibility"
-    if (!labelNode.config.contains(SemanticsProperties.HideFromAccessibility)) found += "$at: the label is spoken as well as the field's name"
+    // The label is announced once, as part of the field: the only merged node with that text is the field.
+    val announced = compose.onAllNodes(hasText(label)).fetchSemanticsNodes()
+    if (announced.size != 1 || !announced.single().config.contains(SemanticsActions.SetText)) {
+      found += "$at: the label is not announced once, with the field (${announced.size} nodes)"
+    }
     return found
+  }
+
+  /** TalkBack moves by character over the token text: from the start, two next-character actions leave the selection at 2. */
+  @Test @Config(qualifiers = "w360dp-h640dp-xhdpi")
+  fun tokenFieldMovesByCharacter() {
+    compose.setContent {
+      LomioTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+        SettingsScreen(AppSettings(hfToken = sampleToken), {}, {})
+      }
+    }
+    compose.waitForIdle()
+    val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password), useUnmergedTree = true)
+    field.performSemanticsAction(SemanticsActions.SetSelection) { it(0, 0, true) }
+    compose.waitForIdle()
+    val id = field.fetchSemanticsNode().id
+    val view = requireNotNull(compose.activity.window.decorView.findView("androidx.compose.ui.platform.AndroidComposeView")) { "no Compose view in the window" }
+    val provider = view.accessibilityNodeProvider
+    val args =
+      Bundle().apply {
+        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT, AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER)
+        putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, false)
+      }
+    repeat(2) {
+      assertTrue("a next-character action moved nothing", provider.performAction(id, AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, args))
+      compose.waitForIdle()
+    }
+    val node = field.fetchSemanticsNode()
+    assertEquals(2, node.config[SemanticsProperties.TextSelectionRange].end)
+    assertFalse(node.config.contains(SemanticsProperties.ContentDescription))
+  }
+
+  /** The view that serves the semantics tree to accessibility services, found by its class. */
+  private fun View.findView(className: String): View? {
+    if (javaClass.name == className) return this
+    if (this is ViewGroup) {
+      for (i in 0 until childCount) getChildAt(i).findView(className)?.let { return it }
+    }
+    return null
   }
 
   private fun Rect.overlapsBy(other: Rect): Boolean =
