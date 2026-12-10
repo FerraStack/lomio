@@ -1,8 +1,12 @@
-# Lomio launcher icon: Ember Glow
+# Lomio launcher icon
 
-A chat bubble with three dots, in a light-violet to violet gradient (`#E2C8FF` to `#9054FF`)
-on a deep violet tile (`#27144A` to `#10091F`, with a soft `#9054FF` glow at the upper left).
+A faceted orange origami "L" whose foot crosses over a faceted violet aperture ring. The ring
+holds an orange keyhole with a small dark four-point star, on a near-black tile (`#050407`).
 Adaptive icon, 108 dp canvas, artwork inside the 66 dp safe circle.
+
+Colours: L `#FFA20A`, `#FA6604`, `#DD400A`, foot `#FA4B00` to `#FD8A0F` (two-stop gradient),
+foot facet `#FFA020`, `#E85A10`; ring blades `#E551F9`, `#C040F5`, `#8D0EFD`, `#730FE2`;
+keyhole `#FFB020` to `#FF6A00` (two-stop gradient); star `#793110`.
 
 | File | What it is |
 | --- | --- |
@@ -13,11 +17,16 @@ Adaptive icon, 108 dp canvas, artwork inside the 66 dp safe circle.
 
 ## Provenance
 
-The SVG layers, `icon.svg` and `icon-512.png` are taken unchanged from the approved
-Ember Glow logo proposal (December 2026, direction 2, Lomio mark). They are not
-generated in this repository. `preview.png` is the proposal's mask preview stacked over its
-48 px legibility preview (enlarged 2x with nearest-neighbour sampling, centred on the mask
-preview's ground colour). Replace the files by copying new proposal output over them.
+The mark is the operator-supplied logo (December 2026), traced as flat vectors in this
+repository. The glow and soft highlight lines of the artwork are not drawn: a VectorDrawable
+cannot carry them. Facets are flat fills or two-stop linear gradients. The ring is a flat
+annulus between a 12-sided outline and an octagonal opening, split into six sector blades.
+`icon-512.png` and `preview.png` are rendered from `icon.svg` with the commands in this
+section; `preview.png` shows the 512 px icon under three masks plus 48 px checks.
+
+```
+rsvg-convert -w 512 -h 512 $TMPDIR/window.svg -o branding/icon/icon-512.png   # window.svg: icon.svg with viewBox="18 18 72 72"
+```
 
 ## Store listing
 
