@@ -80,7 +80,7 @@ jobs:
       - name: Install NDK and CMake
         run: sdkmanager --install "ndk;30.0.16248370" "cmake;3.31.6" > /dev/null
 
-      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+      - uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
         with:
           key: llama-${{ hashFiles('.gitmodules', 'android/llama/src/main/cpp/**', 'android/llama/build.gradle.kts') }}
           restore-keys: llama-
@@ -268,7 +268,7 @@ jobs:
       - name: Install NDK and CMake
         run: sdkmanager --install "ndk;30.0.16248370" "cmake;3.31.6" > /dev/null
 
-      - uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2.26
+      - uses: hendrikmuhs/ccache-action@c8eb9d11a6190c4bad1cf7dbe822b648672895ae # v1.2.27
         with:
           key: llama-${{ hashFiles('.gitmodules', 'android/llama/src/main/cpp/**', 'android/llama/build.gradle.kts') }}
           restore-keys: llama-
