@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
@@ -441,11 +442,19 @@ class ShareInEndToEndTest {
     compose.waitUntil(15_000) { draftShown(caption) && attachedImages() > 0 }
     compose.onNodeWithText("Translate").performClick()
     compose.waitUntil(5_000) { draftShown("Translate this.", substring = true) }
+    val beforeEdit = draftText()
     val field = field()
-    field.performTextInputSelection(TextRange(draftText().length))
+    // Focus before setting the selection: performTextInput clicks an unfocused field to focus it,
+    // which moves the caret onto the tapped line and can split the instruction prefix.
+    field.performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitUntil(5_000) { runCatching { field.assertIsFocused() }.isSuccess }
+    field.performTextInputSelection(TextRange(beforeEdit.length))
     field.performTextInput("\n\nmy own edit")
-    compose.waitUntil(5_000) { draftShown("my own edit", substring = true) }
-    return draftText()
+    val expected = "$beforeEdit\n\nmy own edit"
+    compose.waitUntil(5_000) { draftShown(expected) }
+    assertEquals("edit appended at the end of the draft", expected, draftText())
+    compose.onNodeWithText("Translate").assertIsSelected()
+    return expected
   }
 
   private fun assertTheWholeDraft(expected: String) {
