@@ -128,6 +128,7 @@ class ModelsActions(
   val onSettings: (String) -> Unit = {},
   val onMessageShown: () -> Unit = {},
   val onStorage: () -> Unit = {},
+  val onPocketPal: (dev.lomio.data.transfer.HubModel) -> Unit = { onOpenRepo(it.repo) },
 )
 
 /** Stable handle for the Add model button, whatever language its label is in. */
@@ -138,6 +139,14 @@ const val MODELS_ADD_TAG = "models-add"
 @Composable
 fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifier = Modifier) {
   var fabMenu by remember { mutableStateOf(false) }
+  var importing by rememberSaveable { mutableStateOf(false) }
+  if (importing) {
+    PocketPalImport(
+      onGguf = { importing = false; actions.onImport() },
+      onLookup = { importing = false; actions.onPocketPal(it) },
+      onClose = { importing = false },
+    )
+  }
   var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
   state.models.firstOrNull { it.id == deletingId }?.let { m ->
     DeleteModelDialog(m, onConfirm = { deletingId = null; actions.onDelete(m.id) }, onDismiss = { deletingId = null })
@@ -183,6 +192,11 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
               text = { Text(stringResource(R.string.models_import)) },
               leadingIcon = { Icon(Icons.Outlined.FileOpen, null) },
               onClick = { fabMenu = false; actions.onImport() },
+            )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.pocket_import)) },
+              leadingIcon = { Icon(Icons.Outlined.Download, null) },
+              onClick = { fabMenu = false; importing = true },
             )
           }
           ExtendedFloatingActionButton(

@@ -566,6 +566,48 @@ class UiAuditTest {
 
   @Test fun searchInFlightShowsNoCountOrStaleHitsDark() = searchTransition(dark = true)
 
+  @Test
+  fun pocketPalRequiresAChoiceAndOpensOnlyTheRequestedHubFile() {
+    var selected: dev.lomio.data.transfer.HubModel? = null
+    var imports = 0
+    setContent(dark = false) {
+      ModelsScreen(ModelsUiState(), ModelsActions(onPocketPal = { selected = it }, onImport = { imports++ }))
+    }
+    compose.onNodeWithTag(MODELS_ADD_TAG).performClick()
+    compose.onNodeWithText("From PocketPal AI").performClick()
+    compose.onNode(hasSetTextAction()).performTextInput("owner/model/a-Q4_0.gguf")
+    assertEquals(null, selected)
+    compose.onNodeWithText("Find model").performClick()
+    assertEquals("owner/model/a-Q4_0.gguf", selected?.label)
+    assertEquals(0, imports)
+    compose.onNodeWithTag(MODELS_ADD_TAG).performClick()
+    compose.onNodeWithText("From PocketPal AI").performClick()
+    compose.onNodeWithText("Choose a GGUF file").performScrollTo().performClick()
+    assertEquals(1, imports)
+  }
+
+  @Test
+  fun manualPaletteWinsOverWallpaperAndCanUseBlackSurfaces() {
+    val state = mutableStateOf(AppSettings())
+    setContent(dark = true) { SettingsScreen(state.value, { change -> state.value = change(state.value) }, {}) }
+    compose.onNodeWithText("Iris").performScrollTo().performClick()
+    compose.onNodeWithText("Black background").performScrollTo().performClick()
+    compose.runOnIdle {
+      assertEquals(dev.lomio.data.settings.Palette.IRIS, state.value.palette)
+      assertEquals(false, state.value.dynamicColor)
+      assertEquals(true, state.value.blackBackground)
+    }
+  }
+
+  @Test
+  fun aboutIncludesOfflineCredits() {
+    setContent(dark = true) { AboutScreen("1.3.0", onOpenDrawer = {}) }
+    compose.onNodeWithText("PocketPal AI on GitHub ↗").performScrollTo().assertIsDisplayed()
+    compose.onNodeWithText("Credits and licenses").performScrollTo().performClick()
+    compose.onNodeWithText("2024 Asghar Ghorbani", substring = true).assertExists()
+    compose.onNodeWithText("The ggml authors", substring = true).assertExists()
+  }
+
   // UI-13: show the licence and source lines at the bottom on a short screen.
   private fun aboutLargeFont(dark: Boolean) {
     setContent(dark, fontScale = 2f) { AboutScreen("1.0.0", onOpenDrawer = {}) }

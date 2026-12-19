@@ -201,7 +201,7 @@
     <string name="load_kv_global_note">Модели, которые не могут использовать q8_0, остаются на f16.</string>
     <string name="load_cache_gpu_note">Пока включено ускорение на GPU, flash attention работает в режиме «Авто», а кэш — f16. Ваш выбор вернётся, когда ускорение будет выключено.</string>
     <string name="about_tagline">Общайтесь с локальными языковыми моделями. Всё работает на телефоне: без аккаунта, аналитики и облака.</string>
-    <string name="about_licenses">Инференс: llama.cpp v0.9.0 (MIT). Приложение: Apache-2.0.</string>
+    <string name="about_licenses">Инференс: llama.cpp (MIT). Приложение: Apache-2.0.</string>
     <string name="about_source">Исходный код и баг-трекер: github.com/FerraStack/lomio</string>
     <string name="bench_title">Тест скорости</string>
     <string name="bench_fast">Быстрый (pp128/tg32)</string>
@@ -643,4 +643,25 @@
     <string name="err_files_limit">Максимум файлов в одном сообщении: %1$d</string>
     <string name="err_file_unreadable">Не удалось прочитать %1$s</string>
     <string name="err_attach_file">Не удалось прикрепить файл</string>
+    <string name="about_inspiration">Lomio — самостоятельное приложение. На дизайн чата и библиотеки моделей повлиял PocketPal AI Асгара Горбани и его команды.</string>
+    <string name="about_pocketpal">PocketPal AI на GitHub ↗</string>
+    <string name="about_notices">Авторы и лицензии</string>
+    <string name="theme_palette">Палитра</string>
+    <string name="theme_lagoon">Лагуна</string>
+    <string name="theme_iris">Ирис</string>
+    <string name="theme_ember">Янтарь</string>
+    <string name="theme_grove">Хвоя</string>
+    <string name="theme_oled">Чёрный фон</string>
+    <string name="theme_oled_hint">В тёмном режиме фон будет полностью чёрным, даже с цветами обоев.</string>
+    <string name="pocket_import">Из PocketPal AI</string>
+    <string name="pocket_files">Если исходный GGUF остался на телефоне, добавьте его без повторной загрузки. Android закрывает доступ к личным файлам PocketPal.</string>
+    <string name="pocket_gguf">Выбрать файл GGUF</string>
+    <string name="pocket_hub">Или экспортируйте профиль Pal с моделью из PocketPal либо вставьте ссылку Hugging Face. Из JSON нужны только названия репозитория и файла. Перед скачиванием проверьте файл и размер.</string>
+    <string name="pocket_pal">Выбрать JSON профиля Pal</string>
+    <string name="pocket_bad">Модели не найдены. Выберите экспорт профиля Pal до 4 МБ. В архиве чата весов нет. Для локальной модели нужен GGUF.</string>
+    <string name="pocket_link">Ссылка или ID модели</string>
+    <string name="pocket_bad_link">Нужна ссылка huggingface.co на репозиторий или GGUF в ветке main.</string>
+    <string name="pocket_find">Найти модель</string>
+    <string name="pocket_match">PocketPal · имя файла совпало</string>
+    <string name="pocket_miss">Файла %1$s здесь нет. Проверьте репозиторий и квантование.</string>
 </resources>

@@ -73,6 +73,7 @@ data class HfUiState(
   /** The open repo's vision projector (mmproj), downloaded with whichever quant is picked. */
   val projector: HfFile? = null,
   val filesLoading: Boolean = false,
+  val requested: String? = null,
 )
 
 class HfActions(
@@ -184,7 +185,13 @@ private fun SearchPane(state: HfUiState, actions: HfActions) {
 private fun RepoPane(state: HfUiState, actions: HfActions) {
   if (state.filesLoading) return Centered { CircularProgressIndicator() }
   if (state.repoError != null) return Centered { Text(state.repoError, color = MaterialTheme.colorScheme.error) }
+  val match = state.requested?.let { path ->
+    state.files.find { it.file.path == path || it.file.parts.any { part -> part.path == path } }
+  }
   LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+    if (state.requested != null && match == null) item {
+      Text(stringResource(R.string.pocket_miss, state.requested), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+    }
     item {
       Text(
         stringResource(R.string.hf_files_title),
@@ -208,13 +215,16 @@ private fun RepoPane(state: HfUiState, actions: HfActions) {
       }
     }
     // Projector files aren't models on their own; they come along with a model file.
-    items(state.files.filter { !it.file.isProjector }, key = { it.file.path }) { row ->
+    items(state.files.filter { !it.file.isProjector }.sortedBy { it !== match }, key = { it.file.path }) { row ->
       val f = row.file
       Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
+          if (row === match) {
+            Text(stringResource(R.string.pocket_match), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+          }
           Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-              f.fileName,
+              if (row === match) f.path else f.fileName,
               style = MaterialTheme.typography.bodyMedium,
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,

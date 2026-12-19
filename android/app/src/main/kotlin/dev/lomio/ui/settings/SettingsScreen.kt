@@ -158,8 +158,14 @@ fun SettingsScreen(
           }
         }
       }
-      SwitchRow(stringResource(R.string.settings_dynamic_color), stringResource(R.string.settings_dynamic_color_sub), settings.dynamicColor) { v ->
-        onChange { it.copy(dynamicColor = v) }
+      PaletteChoices(settings, onChange)
+      if (android.os.Build.VERSION.SDK_INT >= 31) {
+        SwitchRow(stringResource(R.string.settings_dynamic_color), stringResource(R.string.settings_dynamic_color_sub), settings.dynamicColor) { v ->
+          onChange { it.copy(dynamicColor = v) }
+        }
+      }
+      SwitchRow(stringResource(R.string.theme_oled), stringResource(R.string.theme_oled_hint), settings.blackBackground) { v ->
+        onChange { it.copy(blackBackground = v) }
       }
 
       Section(stringResource(R.string.settings_chat))

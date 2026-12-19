@@ -36,6 +36,19 @@ class SecretSettingsTest {
   private val token = "hf_SECRETsecret123"
 
   @Test
+  fun paletteIsPersistentAndFutureUnknownNamesFallBackSafely() = runTest {
+    val store = PreferenceDataStoreFactory.create(scope = backgroundScope) { File(tmp.root, "colors.preferences_pb") }
+    val repo = SettingsRepository(store, FakeBox())
+    repo.update { it.copy(palette = dev.lomio.data.settings.Palette.EMBER, blackBackground = true, dynamicColor = false) }
+    val restored = SettingsRepository(store, FakeBox()).current()
+    assertEquals(dev.lomio.data.settings.Palette.EMBER, restored.palette)
+    assertEquals(true, restored.blackBackground)
+    assertFalse(restored.dynamicColor)
+    store.edit { it[stringPreferencesKey("palette")] = "NEWER_APP" }
+    assertEquals(dev.lomio.data.settings.Palette.LAGOON, repo.current().palette)
+  }
+
+  @Test
   fun tokenIsStoredSealedAndReadBack() = runTest {
     val file = File(tmp.root, "s.preferences_pb")
     val store = PreferenceDataStoreFactory.create(scope = backgroundScope) { file }

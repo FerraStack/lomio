@@ -165,6 +165,7 @@ fun LomioRoot(
   val screen = backStack.lastOrNull() ?: Screen.CHAT
   // The open Hugging Face repo and its search are saved here and reloaded after process death.
   val hfRoute = rememberHfRoute(modelsVm.browser, screen)
+  var requestedFile by rememberSaveable { mutableStateOf<String?>(null) }
   val drawer = rememberDrawerState(DrawerValue.Closed)
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
@@ -431,11 +432,18 @@ fun LomioRoot(
             ModelsActions(
               onOpenDrawer = { openDrawer() },
               onSearchHf = {
+                requestedFile = null
                 hfRoute.back()
                 hfRoute.startSearch()
                 navigate(Screen.HF_SEARCH)
               },
+              onPocketPal = { target ->
+                requestedFile = target.file?.let { "${target.repo}/$it" }
+                hfRoute.openRepo(target.repo)
+                navigate(Screen.HF_SEARCH)
+              },
               onOpenRepo = { repo ->
+                requestedFile = null
                 hfRoute.openRepo(repo)
                 navigate(Screen.HF_SEARCH)
               },
@@ -458,7 +466,9 @@ fun LomioRoot(
       Screen.HF_SEARCH -> {
         val state by hfRoute.state.collectAsStateWithLifecycle()
         HfSearchScreen(
-          state = state,
+          state = state.copy(requested = state.repo?.let { repo ->
+            requestedFile?.takeIf { it.startsWith("$repo/") }?.removePrefix("$repo/")
+          }),
           actions =
             hfRoute.actions(
               onExit = { backStack.popScreen() },

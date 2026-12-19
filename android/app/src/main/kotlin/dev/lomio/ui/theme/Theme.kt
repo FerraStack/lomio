@@ -10,6 +10,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import dev.lomio.data.settings.Palette
 import dev.lomio.data.settings.ThemeMode
 
 // One accent color (RESEARCH.md §9): Material 3 tonal scheme from teal seed #006A6A. Every
@@ -104,6 +105,8 @@ fun resolveDarkTheme(themeMode: ThemeMode, systemDark: Boolean): Boolean =
 fun LomioTheme(
   themeMode: ThemeMode = ThemeMode.SYSTEM,
   dynamicColor: Boolean = true,
+  palette: Palette = Palette.LAGOON,
+  blackBackground: Boolean = false,
   content: @Composable () -> Unit,
 ) {
   val dark = resolveDarkTheme(themeMode, isSystemInDarkTheme())
@@ -113,8 +116,7 @@ fun LomioTheme(
         val ctx = LocalContext.current
         if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
       }
-      dark -> DarkScheme
-      else -> LightScheme
+      else -> palette.scheme(dark)
     }
-  MaterialTheme(colorScheme = colors, content = content)
+  MaterialTheme(colorScheme = colors.withBlackBackground(dark && blackBackground), content = content)
 }

@@ -202,7 +202,7 @@
     <string name="load_kv_global_note">Models that can’t use q8_0 keep f16.</string>
     <string name="load_cache_gpu_note">While GPU acceleration is on, flash attention is Auto and the cache is f16. Your choice returns when GPU acceleration is off.</string>
     <string name="about_tagline">Chat with local language models. Everything runs on your phone: no account, no analytics, no cloud.</string>
-    <string name="about_licenses">Inference: llama.cpp v0.9.0 (MIT). App: Apache-2.0.</string>
+    <string name="about_licenses">Inference: llama.cpp (MIT). App: Apache-2.0.</string>
     <string name="about_source">Source and issues: github.com/FerraStack/lomio</string>
     <string name="bench_title">Benchmark</string>
     <string name="bench_fast">Fast (pp128/tg32)</string>
@@ -613,4 +613,25 @@
     <string name="err_files_limit">Most files in one message: %1$d</string>
     <string name="err_file_unreadable">Couldn\'t read %1$s</string>
     <string name="err_attach_file">Couldn\'t attach the file</string>
+    <string name="about_inspiration">Lomio is an independent app. PocketPal AI by Asghar Ghorbani and contributors inspired the chat and model library.</string>
+    <string name="about_pocketpal">PocketPal AI on GitHub ↗</string>
+    <string name="about_notices">Credits and licenses</string>
+    <string name="theme_palette">Color palette</string>
+    <string name="theme_lagoon">Lagoon</string>
+    <string name="theme_iris">Iris</string>
+    <string name="theme_ember">Ember</string>
+    <string name="theme_grove">Grove</string>
+    <string name="theme_oled">Black background</string>
+    <string name="theme_oled_hint">Use pure black in dark mode, including with wallpaper colors.</string>
+    <string name="pocket_import">From PocketPal AI</string>
+    <string name="pocket_files">Still have the original GGUF? Import it without downloading again. Android keeps PocketPal’s private files separate.</string>
+    <string name="pocket_gguf">Choose a GGUF file</string>
+    <string name="pocket_hub">Otherwise export a Pal with a model from PocketPal, or paste a Hugging Face link. Only model references are read. Review the file and size before downloading.</string>
+    <string name="pocket_pal">Choose Pal JSON</string>
+    <string name="pocket_bad">No Hub models found. Use a Pal export up to 4 MB, not a chat backup. Local models need the GGUF file.</string>
+    <string name="pocket_link">Link or model ID</string>
+    <string name="pocket_bad_link">Use a huggingface.co link to a repository or GGUF on main.</string>
+    <string name="pocket_find">Find model</string>
+    <string name="pocket_match">PocketPal · matching file name</string>
+    <string name="pocket_miss">No file named %1$s here. Check the repository and quantization.</string>
 </resources>

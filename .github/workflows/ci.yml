@@ -111,6 +111,10 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           unzip -l $apk | grep '\.so$'
           unzip -l $apk | grep -q 'lib/arm64-v8a/liblomio_jni.so'
+          unzip -p "$apk" assets/licenses/Lomio.txt | cmp - ../NOTICE
+          unzip -p "$apk" assets/licenses/Apache-2.0.txt | cmp - ../LICENSE
+          unzip -p "$apk" assets/licenses/llama.cpp-MIT.txt | cmp - llama/llama.cpp/LICENSE
+          unzip -p "$apk" assets/licenses/PocketPal-AI-MIT.txt | grep -F '2024 Asghar Ghorbani'
           # The OpenCL stub is link-time only; the device's driver must be the one loaded.
           if unzip -l $apk | grep -q 'libOpenCL\.so'; then echo "::error::libOpenCL.so stub packaged"; exit 1; fi
           bash ../scripts/ci/check-so-alignment.sh $apk

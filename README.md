@@ -69,8 +69,9 @@ Chat with local language models on your Android phone. Lomio is a clean "ChatGPT
 models": download GGUF models from Hugging Face (or import your own), chat with streaming
 replies, keep your history on the device. No account, no analytics, no cloud.
 
-It follows the interface of [PocketPal AI](https://github.com/a-ghorbani/pocketpal-ai), without
-personas ("Pals"), the marketplace, voice and other extras.
+Lomio is an independent Kotlin and Compose app inspired by the chat and model library
+in [PocketPal AI](https://github.com/a-ghorbani/pocketpal-ai) by Asghar Ghorbani and contributors.
+The two projects have separate codebases and maintainers. See **About** for credits and licenses.
 
 <details>
 <summary><b>More screenshots</b></summary>
@@ -162,6 +163,26 @@ personas ("Pals"), the marketplace, voice and other extras.
   width on wide and landscape screens.
 
 Not done yet: a vision projector for imported (local) models, importing split GGUF files. Screenshots of every screen are also posted by CI on each pull request.
+
+## Moving models from PocketPal AI
+
+Open **Models → Add model → From PocketPal AI**. Pick the original single-file GGUF from
+shared storage to copy it into Lomio without another download. Android does not expose
+[another app's private files](https://developer.android.com/about/versions/11/privacy/storage)
+through the picker. Keep PocketPal installed until you have checked the model in Lomio.
+
+If PocketPal downloaded the only copy, export a Pal configured with that model and choose
+the JSON here. You can also paste an HTTPS huggingface.co link on main or
+`owner/repo/path/model.gguf`. Lomio reads the model references in
+[the Pal export](https://github.com/a-ghorbani/pocketpal-ai/blob/main/src/utils/exportUtils.ts),
+ignores local paths, prompts and credentials, and asks which repository to open.
+Only a request to Hugging Face for the selected repository is needed. Check the highlighted
+path, quantization, model license and size before tapping Download. File names can match
+even after a revision changes. Chat exports do not contain model weights.
+
+Under **Settings → Appearance**, choose system, light or dark, then Lagoon, Iris,
+Ember or Grove. Picking a palette overrides wallpaper colors. The black background
+option applies only in dark mode.
 
 ## Local API server
 
@@ -368,4 +389,7 @@ lives in `fastlane/metadata/android/` (en-US, ru, uk). See [docs/RELEASING.md](d
 
 ## License
 
-Apache-2.0. llama.cpp is MIT. Some UI behaviour is modelled on PocketPal AI (MIT).
+[Apache-2.0](LICENSE) for Lomio. [NOTICE](NOTICE) identifies the upstream projects.
+The APK includes [license texts](android/app/src/main/assets/licenses) for the inference
+engine, the PocketPal AI reference and other components. Model weights are separate downloads.
+Check each model card for its terms before sharing or redistributing a model.
