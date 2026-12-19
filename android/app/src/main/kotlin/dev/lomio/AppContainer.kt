@@ -135,7 +135,8 @@ class AppContainer(context: Context) : DownloadDeps {
     object : ModelsDeps {
       override val models get() = this@AppContainer.models
       override val hfClient get() = this@AppContainer.hfClient
-      override val recommended get() = this@AppContainer.recommended
+      // Coding downloads are optional and never change first-run selection.
+      override val recommended = this@AppContainer.recommended + RecommendedCatalog.load(appContext, coding = true)
       override val memory get() = this@AppContainer.memory
       override val text get() = this@AppContainer.text
       override val activeModelId get() = modelManager.activeModelId

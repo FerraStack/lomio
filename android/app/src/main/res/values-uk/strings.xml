@@ -676,4 +676,7 @@
     <string name="gguf_export_unavailable">Не вдалося відкрити модель або вікно вибору файлу.</string>
     <string name="gguf_export_failed">Не вдалося зберегти повну копію. Перевір вільне місце й вибери папку з доступом на запис.</string>
     <string name="gguf_export_cancelled">Копіювання скасовано. Модель у Lomio залишилася без змін.</string>
+    <string name="models_general">Загальні</string>
+    <string name="models_coding">Для коду</string>
+    <string name="models_coding_note">Щоб використовувати моделі у Ferride, дозволь доступ у розділі «Налаштування → Ferride» і відкрий Local Chat у редакторі. Перевіряй зміни перед застосуванням.</string>
 </resources>

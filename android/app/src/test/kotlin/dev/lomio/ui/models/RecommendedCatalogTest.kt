@@ -59,6 +59,20 @@ class RecommendedCatalogTest {
   }
 
   @Test
+  fun codingCatalogIsSeparateFromOnboardingAndPinsTheDownloads() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val library = RecommendedCatalog.load(context, coding = true)
+    assertEquals(listOf(491_400_064L, 1_117_320_768L, 4_431_390_720L), library.map { it.sizeBytes })
+    assertTrue(RecommendedCatalog.load(context).none { it.coding || it.repo in library.map { item -> item.repo } })
+    for (entry in library) {
+      assertTrue(entry.coding && !entry.preselect && !entry.vision)
+      assertEquals(setOf("en", "ru", "uk"), entry.descriptions.keys)
+      assertEquals(entry.revision, entry.toHfFile().revision)
+      assertEquals(entry.sha256, entry.toHfFile().sha256)
+    }
+  }
+
+  @Test
   fun bundledAssetIsPackagedInTheApp() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals(bundled, context.assets.open(RecommendedCatalog.ASSET).bufferedReader().use { it.readText() })

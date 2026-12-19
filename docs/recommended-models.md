@@ -39,7 +39,21 @@ re-read from that revision's source on 2026-12-08; the list itself was chosen on
 
 The pinned revision covers the chosen list.
 
-## Chosen list (8 entries)
+## Optional coding list
+
+The Models screen also offers a **For coding** filter. The three text-only
+[Qwen2.5 Coder](https://github.com/QwenLM/Qwen2.5-Coder) Instruct entries in
+`android/app/src/main/assets/coding_models.json` use the `qwen2` architecture,
+supported by the pinned `src/llama-arch.cpp`. They never enter onboarding.
+The catalog checker also verifies these single files against their Hub revisions.
+
+| Publisher model | Quantization | Bytes | Suggested RAM | License |
+|---|---|---:|---:|---|
+| [0.5B](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF) | Q4_K_M | 491,400,064 | 3 GB | Apache-2.0 |
+| [1.5B](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF) | Q4_K_M | 1,117,320,768 | 4 GB | Apache-2.0 |
+| [7B](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF) | Q4_0 | 4,431,390,720 | 12 GB | Apache-2.0 |
+
+## General list (8 entries)
 
 Q4_0 is preferred for models of 3B and up because ARM kernels repack it. LFM3 uses a
 quantization-aware Q4_0 build. Bonsai uses the upstream-compatible Q2_0 packing for its ternary

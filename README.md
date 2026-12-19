@@ -194,6 +194,11 @@ option applies only in dark mode.
 
 ## Coding with Ferride
 
+Use a model already in the library or select **Models → For coding** for a
+pinned Qwen2.5 Coder download. The three sizes are optional and leave the
+first-run model choice unchanged. The small version is useful for trying
+a short edit. Review generated code before using it.
+
 Enable **Settings → Ferride** to let the editor list and load downloaded models
 and generate replies through a bound Android service. Leave the HTTP API off if
 you only need Ferride. The model stays in Lomio. The service checks Android's

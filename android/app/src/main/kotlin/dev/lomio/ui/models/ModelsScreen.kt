@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -136,10 +137,11 @@ class ModelsActions(
 const val MODELS_ADD_TAG = "models-add"
 
 /** Models screen per RESEARCH.md §9.2. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifier = Modifier) {
   var fabMenu by remember { mutableStateOf(false) }
+  var coding by rememberSaveable { mutableStateOf(false) }
   var importing by rememberSaveable { mutableStateOf(false) }
   if (importing) {
     PocketPalImport(
@@ -242,8 +244,27 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       }
       items(state.models, key = { it.id }) { ModelCard(it, actions, onDeleteReady = { id -> deletingId = id }) }
       if (state.recommended.isNotEmpty()) {
-        item { SectionTitle(stringResource(R.string.models_recommended)) }
-        items(state.recommended, key = { it.model.repo + "/" + it.model.file }) { RecommendedCard(it, actions) }
+        val hasCoding = state.recommended.any { it.model.coding }
+        val showCoding = hasCoding && (coding || state.recommended.all { it.model.coding })
+        item {
+          Column {
+            SectionTitle(stringResource(R.string.models_recommended))
+            if (hasCoding && state.recommended.any { !it.model.coding }) {
+              FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !showCoding, onClick = { coding = false }, label = { Text(stringResource(R.string.models_general)) })
+                FilterChip(selected = showCoding, onClick = { coding = true }, label = { Text(stringResource(R.string.models_coding)) })
+              }
+            }
+            if (showCoding) Text(
+              stringResource(R.string.models_coding_note),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+          }
+        }
+        items(state.recommended.filter { it.model.coding == showCoding }, key = { it.model.repo + "/" + it.model.file }) {
+          RecommendedCard(it, actions)
+        }
       }
     }
     }

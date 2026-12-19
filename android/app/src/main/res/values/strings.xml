@@ -646,4 +646,7 @@
     <string name="gguf_export_unavailable">Cannot open the model or file picker.</string>
     <string name="gguf_export_failed">Could not save a complete copy. Check available space and choose a writable folder.</string>
     <string name="gguf_export_cancelled">Copy cancelled. The model in Lomio is unchanged.</string>
+    <string name="models_general">General</string>
+    <string name="models_coding">For coding</string>
+    <string name="models_coding_note">To use these models in Ferride, allow access in Settings → Ferride, then open Local Chat in the editor. Review changes before applying them.</string>
 </resources>

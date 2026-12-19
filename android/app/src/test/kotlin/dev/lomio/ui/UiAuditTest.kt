@@ -396,6 +396,25 @@ class UiAuditTest {
       fit = Fit.FITS,
     )
 
+  @Test
+  fun modelSuggestionsSwitchToCodingWithoutStartingADownload() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val entries = RECOMMENDED.take(1) + dev.lomio.ui.models.RecommendedCatalog.load(context, coding = true)
+    val requests = mutableListOf<String>()
+    val catalog = ModelsUiState(recommended = entries.map { RecommendedCardState(it, Fit.FITS, false) })
+    setContent(true) {
+      ModelsScreen(catalog, ModelsActions(onDownloadRecommended = { requests += it.title }))
+    }
+    compose.onNodeWithText(entries.first().title).assertExists()
+    compose.onNodeWithText("For coding").performClick()
+    compose.onNodeWithText("Qwen2.5 Coder 0.5B").assertIsDisplayed()
+    compose.onNodeWithText(entries.first().title).assertDoesNotExist()
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/models_for_coding_dark.png")
+    assertTrue(requests.isEmpty())
+    compose.onNodeWithText("General").performClick()
+    compose.onNodeWithText(entries.first().title).assertExists()
+  }
+
   @OptIn(ExperimentalRoborazziApi::class)
   @Test
   fun exportIsUnderModelDetailsAndNeedsAnExplicitFileChoice() {

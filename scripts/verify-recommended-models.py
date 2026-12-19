@@ -22,7 +22,8 @@ def get(url):
 
 def main():
     bad = 0
-    for m in json.loads(CATALOG.read_text(encoding="utf-8"))["models"]:
+    files = [CATALOG, CATALOG.with_name("coding_models.json")]
+    for m in (model for asset in files for model in json.loads(asset.read_text(encoding="utf-8"))["models"]):
         entries = [m] + ([m["projector"]] if "projector" in m else [])
         split = [e["file"] for e in entries if SPLIT_GGUF.search(e["file"])]
         if split:
