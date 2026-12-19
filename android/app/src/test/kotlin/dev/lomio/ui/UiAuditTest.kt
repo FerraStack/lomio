@@ -837,7 +837,7 @@ class UiAuditTest {
     // An open popup is a second root: the first one is the activity window.
     val window = compose.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().boundsInRoot
     val button = onScreen(compose.onNodeWithTag(MODELS_ADD_TAG))
-    val items = listOf("Search Hugging Face", "Import local file").map { onScreen(compose.onNodeWithText(it)) }
+    val items = listOf("Search Hugging Face", "Import local file", "From PocketPal AI").map { onScreen(compose.onNodeWithText(it)) }
     val menu = Whole(items.minOf { it.left }, items.minOf { it.top }, items.maxOf { it.right }, items.maxOf { it.bottom })
     val centre = (button.left + button.right) / 2
     assertTrue("the menu ($menu) does not reach over the button ($button)", menu.left <= centre && menu.right >= centre)

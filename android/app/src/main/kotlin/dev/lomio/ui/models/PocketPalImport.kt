@@ -7,7 +7,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Scaffold
+import androidx.compose.ui.Alignment
+import dev.lomio.ui.components.listScreenInsets
+import dev.lomio.ui.components.readableWidth
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -54,11 +63,14 @@ internal fun PocketPalImport(onGguf: () -> Unit, onLookup: (HubModel) -> Unit, o
     }
   }
   val target = remember(value) { PocketPalModels.reference(value) }
-  AlertDialog(
-    onDismissRequest = onClose,
-    title = { Text(stringResource(R.string.pocket_import)) },
-    text = {
-      Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+  BackHandler(onBack = onClose)
+  Scaffold(contentWindowInsets = listScreenInsets) { insets ->
+    Column(Modifier.fillMaxSize().padding(insets).imePadding().readableWidth(600.dp).padding(16.dp)) {
+      Text(stringResource(R.string.pocket_import), style = MaterialTheme.typography.headlineSmall)
+      Column(
+        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
         Text(stringResource(R.string.pocket_files), style = MaterialTheme.typography.bodyMedium)
         OutlinedButton(onClick = onGguf, modifier = Modifier.fillMaxWidth()) {
           Text(stringResource(R.string.pocket_gguf))
@@ -83,10 +95,16 @@ internal fun PocketPalImport(onGguf: () -> Unit, onLookup: (HubModel) -> Unit, o
           Text(stringResource(R.string.pocket_bad_link), color = MaterialTheme.colorScheme.error)
         }
       }
-    },
-    confirmButton = {
-      TextButton(enabled = target != null, onClick = { target?.let(onLookup) }) { Text(stringResource(R.string.pocket_find)) }
-    },
-    dismissButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.action_cancel)) } },
-  )
+      Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        TextButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.action_cancel)) }
+        Button(enabled = target != null, onClick = { target?.let(onLookup) }, modifier = Modifier.weight(1.5f)) {
+          Text(stringResource(R.string.pocket_find))
+        }
+      }
+    }
+  }
 }

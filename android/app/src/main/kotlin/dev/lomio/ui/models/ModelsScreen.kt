@@ -146,6 +146,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       onLookup = { importing = false; actions.onPocketPal(it) },
       onClose = { importing = false },
     )
+    return
   }
   var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
   state.models.firstOrNull { it.id == deletingId }?.let { m ->
