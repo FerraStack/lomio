@@ -9,7 +9,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -20,6 +22,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.text.TextRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import dev.lomio.domain.ShareAction
@@ -99,6 +103,26 @@ class ShareInChatTest {
     field().performTextInput("val x = 1")
     field().assertTextContains("mistakes.\n\nval x = 1", substring = true)
     assertEquals(emptyList<String>(), sent)
+  }
+
+  @Test
+  fun insertingANewlineExpandsTheSameFieldWithoutMovingTheCaretOrSending() {
+    show(loaded(null))
+    val send = compose.onNodeWithContentDescription("Send")
+    field().performClick().performTextInput("ab")
+    val compact = rectOf(field())
+    assertTrue(compact.right <= rectOf(send).left + 0.5f)
+    field().performTextInputSelection(TextRange(1))
+    field().performTextInput("\n")
+    field().assertIsFocused().performTextInput("x")
+    field().assertTextEquals("a\nxb")
+    assertTrue(rectOf(field()).width > compact.width)
+    assertAbove("buttons below the code", rectOf(field()), rectOf(send))
+    assertTrue(sent.isEmpty())
+    send.performClick()
+    assertEquals(listOf("a\nxb"), sent)
+    assertEquals("", field().fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+    assertEquals(compact.width, rectOf(field()).width, 0.5f)
   }
 
   @Test

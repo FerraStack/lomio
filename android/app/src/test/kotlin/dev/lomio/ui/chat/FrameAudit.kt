@@ -26,7 +26,7 @@ internal fun assertAbove(what: String, upper: Rect, lower: Rect) {
 }
 
 /**
- * A box that scrolls its own content (the message field: its text runs on past six lines and
+ * A box that scrolls its own content (the message field: its text runs past the visible lines and
  * scrolls) is whole when the box is: inside the window and not cut by an ancestor. Its text is
  * not audited line by line, since the lines beyond the box are the scrolled-away part, not a cut.
  */
