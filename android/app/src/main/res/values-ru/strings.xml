@@ -39,6 +39,12 @@
     <string name="chat_load_to_chat">Загрузите модель, чтобы общаться</string>
     <string name="chat_load_named">Загрузить %1$s</string>
     <string name="chat_choose_another">Выбрать другую</string>
+    <string name="chat_starter_code">Разобрать код</string>
+    <string name="chat_starter_draft">Улучшить текст</string>
+    <string name="chat_starter_compare">Сравнить варианты</string>
+    <string name="chat_starter_code_prompt">Объясни, как работает этот код и где в нём могут быть ошибки.</string>
+    <string name="chat_starter_draft_prompt">Сделай текст понятнее, сохрани мой стиль.</string>
+    <string name="chat_starter_compare_prompt">Сравни эти варианты и объясни, когда какой выбрать.</string>
     <string name="chat_empty_prompt">Чем помочь?</string>
     <string name="chat_delete_message_title">Удалить сообщение?</string>
     <string name="chat_delete_reply_title">Удалить ответ?</string>

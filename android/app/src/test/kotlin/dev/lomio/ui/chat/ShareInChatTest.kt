@@ -91,6 +91,17 @@ class ShareInChatTest {
   private fun field() = compose.onNode(hasSetTextAction())
 
   @Test
+  fun startersOnlyPrepareAnEditableDraft() {
+    show(loaded(null))
+    compose.onNodeWithText("Explain code").performClick()
+    field().assertTextContains("Walk me through this code and point out any mistakes.", substring = true)
+    compose.onNodeWithText("Improve a draft").assertDoesNotExist()
+    field().performTextInput("val x = 1")
+    field().assertTextContains("mistakes.\n\nval x = 1", substring = true)
+    assertEquals(emptyList<String>(), sent)
+  }
+
+  @Test
   fun theDraftWaitsInTheFieldAndIsNotSent() {
     val draft = SharedDraft(EN_TEXT)
     show(loaded(draft))

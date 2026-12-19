@@ -6,6 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -152,7 +157,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
     snackbarHost = { SnackbarHost(snackbar) },
     topBar = {
       TopAppBar(
-        title = { Text(stringResource(R.string.models_title)) },
+        title = { Text(stringResource(R.string.models_title), fontWeight = FontWeight.SemiBold) },
         navigationIcon = { DrawerMenuButton(actions.onOpenDrawer) },
         actions = {
           IconButton(onClick = actions.onSearchHf) { Icon(Icons.Outlined.Search, stringResource(R.string.models_search_hf)) }
@@ -198,7 +203,19 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       verticalArrangement = Arrangement.spacedBy(12.dp),
       modifier = Modifier.fillMaxSize(),
     ) {
-      item { SectionTitle(stringResource(R.string.models_on_device)) }
+      item {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          SectionTitle(stringResource(R.string.models_on_device))
+          Spacer(Modifier.weight(1f))
+          val readyBytes = state.models.filter { it.state == ModelState.READY }.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+          if (readyBytes > 0L) {
+            Text(
+              Format.bytes(readyBytes), color = MaterialTheme.colorScheme.onSurfaceVariant,
+              style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp),
+            )
+          }
+        }
+      }
       if (state.models.isEmpty()) {
         item {
           Text(
@@ -341,22 +358,44 @@ private fun DeleteModelDialog(m: ModelCardState, onConfirm: () -> Unit, onDismis
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelCard(m: ModelCardState, actions: ModelsActions, onDeleteReady: ((String) -> Unit)? = null) {
-  var expanded by remember { mutableStateOf(false) }
-  OutlinedCard(Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Column {
+  var expanded by rememberSaveable(m.id) { mutableStateOf(false) }
+  val scheme = MaterialTheme.colorScheme
+  val active = m.loaded && m.state == ModelState.READY
+  OutlinedCard(
+    onClick = { expanded = !expanded },
+    shape = RoundedCornerShape(20.dp),
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.outlinedCardColors(
+      containerColor = if (active) scheme.surfaceContainer else scheme.surfaceContainerLow,
+    ),
+    border = BorderStroke(1.dp, if (active) scheme.primary else scheme.outlineVariant.copy(alpha = 0.4f)),
+  ) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (active) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Icon(Icons.Outlined.CheckCircle, null, Modifier.size(16.dp), tint = scheme.primary)
+            Text(stringResource(R.string.chat_picker_loaded), color = scheme.primary, style = MaterialTheme.typography.labelMedium)
+          }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text(
             m.name,
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f),
           )
           if (m.vision) {
             Spacer(Modifier.size(8.dp))
             VisionBadge()
           }
+          Spacer(Modifier.size(6.dp))
+          Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
         }
         Text(m.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
@@ -419,8 +458,12 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions, onDeleteReady: ((String
           Row(verticalAlignment = Alignment.CenterVertically) {
             when {
               m.loading -> OutlinedButton(onClick = {}, enabled = false) { Text(stringResource(R.string.state_loading)) }
-              m.loaded -> OutlinedButton(onClick = actions.onUnload) { Text(stringResource(R.string.action_unload)) }
-              else -> Button(onClick = { actions.onLoad(m.id) }) { Text(stringResource(R.string.action_load)) }
+              m.loaded -> OutlinedButton(onClick = actions.onUnload, shape = RoundedCornerShape(13.dp)) {
+                Text(stringResource(R.string.action_unload))
+              }
+              else -> Button(onClick = { actions.onLoad(m.id) }, shape = RoundedCornerShape(13.dp)) {
+                Text(stringResource(R.string.action_load))
+              }
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { actions.onSettings(m.id) }) { Icon(Icons.Outlined.Tune, stringResource(R.string.models_settings_named, m.name)) }

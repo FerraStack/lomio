@@ -129,7 +129,8 @@ fun UserMessage(message: UiMessage, actions: MessageActions, modifier: Modifier 
           }
           if (message.content.isNotEmpty() || (message.images.isEmpty() && message.files.isEmpty())) {
             Surface(
-              color = MaterialTheme.colorScheme.secondaryContainer,
+              color = MaterialTheme.colorScheme.primaryContainer,
+              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
               shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
               modifier =
                 Modifier.widthIn(max = bubbleMaxWidth)
@@ -361,17 +362,18 @@ private fun ReasoningBlock(text: String, streaming: Boolean) {
   var expanded by rememberSaveable(streaming) { mutableStateOf(streaming) }
   val toggleDescription = stringResource(if (expanded) R.string.message_hide_reasoning else R.string.message_show_reasoning)
   Surface(
-    color = MaterialTheme.colorScheme.surfaceContainer,
-    shape = RoundedCornerShape(12.dp),
-    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(16.dp),
+    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
   ) {
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Column {
       Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
-          Modifier.fillMaxWidth()
+          Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .clickable { expanded = !expanded }
-            .semantics { contentDescription = toggleDescription },
+            .semantics { contentDescription = toggleDescription }
+            .padding(horizontal = 14.dp, vertical = 8.dp),
       ) {
         Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.size(8.dp))
@@ -387,7 +389,7 @@ private fun ReasoningBlock(text: String, streaming: Boolean) {
           text,
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(top = 6.dp),
+          modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
         )
       }
     }
@@ -452,9 +454,8 @@ private fun StatsLine(stats: GenerationStats, modifier: Modifier = Modifier) {
     stringResource(R.string.message_stats, stats.generatedTokens, stats.genTokensPerSec, stats.timeToFirstTokenMs),
     style = MaterialTheme.typography.labelSmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis,
-    modifier = modifier.padding(start = 4.dp),
+    modifier = modifier.clip(RoundedCornerShape(8.dp))
+      .background(MaterialTheme.colorScheme.surfaceContainerLow).padding(horizontal = 8.dp, vertical = 4.dp),
   )
 }
 

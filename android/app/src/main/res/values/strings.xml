@@ -40,6 +40,12 @@
     <string name="chat_load_to_chat">Load a model to chat</string>
     <string name="chat_load_named">Load %1$s</string>
     <string name="chat_choose_another">Choose another</string>
+    <string name="chat_starter_code">Explain code</string>
+    <string name="chat_starter_draft">Improve a draft</string>
+    <string name="chat_starter_compare">Compare options</string>
+    <string name="chat_starter_code_prompt">Walk me through this code and point out any mistakes.</string>
+    <string name="chat_starter_draft_prompt">Rewrite this draft for clarity, keeping my tone.</string>
+    <string name="chat_starter_compare_prompt">Compare these options and explain when to choose each one.</string>
     <string name="chat_empty_prompt">How can I help?</string>
     <string name="chat_delete_message_title">Delete message?</string>
     <string name="chat_delete_reply_title">Delete reply?</string>

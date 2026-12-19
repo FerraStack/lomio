@@ -154,6 +154,10 @@ class ScreenshotTest {
         ),
     )
 
+  @Test fun chatStartersDark() = shoot("chat_starters", dark = true) {
+    ChatScreen(chat.copy(messages = emptyList(), isGenerating = false, title = "New chat", downloadedModels = listOf(model)), ChatActions())
+  }
+
   @Test fun chatLight() = shoot("chat", dark = false) { ChatScreen(chat, ChatActions()) }
 
   @Test fun chatDark() = shoot("chat", dark = true) { ChatScreen(chat, ChatActions()) }
