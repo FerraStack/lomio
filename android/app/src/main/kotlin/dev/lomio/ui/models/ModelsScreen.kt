@@ -120,6 +120,7 @@ class ModelsActions(
   val onOpenRepo: (String) -> Unit = {},
   val onDownloadRecommended: (RecommendedModel) -> Unit = {},
   val onImport: () -> Unit = {},
+  val onExport: (String) -> Unit = {},
   val onLoad: (String) -> Unit = {},
   val onUnload: () -> Unit = {},
   val onDelete: (String) -> Unit = {},
@@ -490,6 +491,12 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions, onDeleteReady: ((String
       }
       if (expanded) {
         Column {
+          if (m.state == ModelState.READY && m.filePath != null) {
+            OutlinedButton(onClick = { actions.onExport(m.id) }, modifier = Modifier.fillMaxWidth()) {
+              Text(stringResource(R.string.gguf_export))
+            }
+            Spacer(Modifier.size(8.dp))
+          }
           listOfNotNull(
               m.arch?.let { stringResource(R.string.models_arch, it) },
               m.layers?.let { stringResource(R.string.models_layers, it) },

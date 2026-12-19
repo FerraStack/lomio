@@ -180,6 +180,14 @@ Only a request to Hugging Face for the selected repository is needed. Check the 
 path, quantization, model license and size before tapping Download. File names can match
 even after a revision changes. Chat exports do not contain model weights.
 
+To save the original weights again, open **Models**, expand an installed model
+and tap **Export GGUF**. Pick the destination with the Android file picker.
+Use a local folder to avoid uploading the model to a cloud provider. For a split
+model, save each shard under its original name in the same folder. A vision
+projector is listed separately. Check the model license before redistributing
+any files. Lomio copies the GGUF without converting it. Loading support in
+another app depends on its engine version and available memory.
+
 Under **Settings → Appearance**, choose system, light or dark, then Lagoon, Iris,
 Ember or Grove. Picking a palette overrides wallpaper colors. The black background
 option applies only in dark mode.

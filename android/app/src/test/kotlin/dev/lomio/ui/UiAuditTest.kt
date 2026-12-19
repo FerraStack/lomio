@@ -397,6 +397,30 @@ class UiAuditTest {
     )
 
   @OptIn(ExperimentalRoborazziApi::class)
+  @Test
+  fun exportIsUnderModelDetailsAndNeedsAnExplicitFileChoice() {
+    val requested = mutableListOf<String>()
+    val selected = mutableListOf<Int>()
+    val file = dev.lomio.data.transfer.ExportPart(java.io.File("tiny.gguf"), 12345678, null, false)
+    val model = readyModel.copy(filePath = "tiny.gguf")
+    val opened = androidx.compose.runtime.mutableStateOf(false)
+    setContent(true) {
+      ModelsScreen(ModelsUiState(models = listOf(model)), ModelsActions(onExport = { requested += it; opened.value = true }))
+      if (opened.value) dev.lomio.ui.models.ModelExportDialog(
+        dev.lomio.ui.models.ModelExportState(model.id, listOf(file)), {},
+      ) { selected += it }
+    }
+    compose.onNodeWithText("Export GGUF").assertDoesNotExist()
+    compose.onNodeWithText(model.name).performClick()
+    compose.onNodeWithText("Export GGUF").performClick()
+    assertEquals(listOf(model.id), requested)
+    assertTrue(selected.isEmpty())
+    captureScreenRoboImage("build/outputs/roborazzi/models_export_gguf.png")
+    compose.onNodeWithText("tiny.gguf").performClick()
+    assertEquals(listOf(0), selected)
+  }
+
+  @OptIn(ExperimentalRoborazziApi::class)
   private fun deleteModel(dark: Boolean) {
     val deleted = mutableListOf<String>()
     setContent(dark) { ModelsScreen(ModelsUiState(models = listOf(readyModel)), ModelsActions(onDelete = { deleted += it })) }

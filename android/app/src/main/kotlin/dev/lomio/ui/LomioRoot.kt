@@ -229,6 +229,7 @@ fun LomioRoot(
     onDispose { view.keepScreenOn = false }
   }
 
+  dev.lomio.ui.models.ModelExportHost(modelsVm.export)
   val importLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
       uri?.let { modelsVm.import(it) }
@@ -455,6 +456,7 @@ fun LomioRoot(
               onLoad = { modelsVm.load(it) },
               onUnload = { modelsVm.unload() },
               onDelete = { modelsVm.delete(it) },
+              onExport = modelsVm.export::open,
               onPause = { modelsVm.pause(it) },
               onResume = { modelsVm.resume(it) },
               onSettings = ::openModelSettings,

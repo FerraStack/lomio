@@ -636,4 +636,14 @@
     <string name="pocket_miss">No file named %1$s here. Check the repository and quantization.</string>
     <string name="editor_access">Allow Ferride to use local models</string>
     <string name="editor_access_note">Ferride can list and load downloaded models and ask them questions on this phone. Only a chat you link in Ferride appears here. Turning this off unlinks it and keeps the copy in Lomio.</string>
+    <string name="gguf_export">Export GGUF</string>
+    <string name="gguf_export_hint">Choose a file to save a copy. Use a local folder to keep it on this device. Check the model license before sharing.</string>
+    <string name="gguf_export_many">Save each part in the same folder with its original name. Include the projector for images.</string>
+    <string name="gguf_export_save">Save · %1$s</string>
+    <string name="gguf_export_projector">Save vision projector · %1$s</string>
+    <string name="gguf_export_progress">Copying %1$s of %2$s</string>
+    <string name="gguf_export_saved">Saved · %1$s</string>
+    <string name="gguf_export_unavailable">Cannot open the model or file picker.</string>
+    <string name="gguf_export_failed">Could not save a complete copy. Check available space and choose a writable folder.</string>
+    <string name="gguf_export_cancelled">Copy cancelled. The model in Lomio is unchanged.</string>
 </resources>
