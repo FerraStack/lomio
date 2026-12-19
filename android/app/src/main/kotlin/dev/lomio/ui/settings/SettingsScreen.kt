@@ -168,6 +168,11 @@ fun SettingsScreen(
         onChange { it.copy(blackBackground = v) }
       }
 
+      Section("Ferride")
+      SwitchRow(stringResource(R.string.editor_access), stringResource(R.string.editor_access_note), settings.editorAccess) { v ->
+        onChange { it.copy(editorAccess = v) }
+      }
+
       Section(stringResource(R.string.settings_chat))
       LocalTextField(
         initial = systemPromptText(settings.systemPrompt),
@@ -230,10 +235,6 @@ fun SettingsScreen(
       TokenTestRow(enabled = settings.hfToken.isNotBlank(), state = tokenCheck, onTest = onTestToken)
       Spacer(Modifier.size(24.dp))
 
-      Section("Ferride")
-      SwitchRow(stringResource(R.string.editor_access), stringResource(R.string.editor_access_note), settings.editorAccess) { v ->
-        onChange { it.copy(editorAccess = v) }
-      }
       apiServer?.let { ApiServerSection(it, apiServerActions) }
       NavigationBarSpace()
     }

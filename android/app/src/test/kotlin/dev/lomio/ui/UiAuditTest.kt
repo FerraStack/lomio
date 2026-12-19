@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
@@ -616,7 +617,7 @@ class UiAuditTest {
     setContent(dark = false) {
       ModelsScreen(ModelsUiState(), ModelsActions(onPocketPal = { selected = it }, onImport = { imports++ }))
     }
-    compose.onNodeWithTag(MODELS_ADD_TAG).performClick()
+    compose.onNodeWithTag(MODELS_ADD_TAG).assertContentDescriptionEquals("Add model").performClick()
     compose.onNodeWithText("From PocketPal AI").performClick()
     compose.onNode(hasSetTextAction()).performTextInput("owner/model/a-Q4_0.gguf")
     assertEquals(null, selected)

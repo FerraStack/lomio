@@ -208,7 +208,10 @@ certificates.
 
 Only text you explicitly send from Ferride is used. Chats stay in the editor's
 memory until you choose to link one. The last linked conversation can be resumed
-from the editor. Linking a different conversation replaces that association and
+from the editor. Ferride checks for new messages when you return to a linked
+chat. If both apps edited it, save a separate copy to keep both versions.
+Stopping further saves leaves the existing conversation in Lomio.
+Linking a different conversation replaces that association and
 keeps the old conversation in Lomio. Only complete text turns are shared. Images,
 file attachments, reasoning and unrelated conversations are excluded. Switching off
 access forgets the association. It never deletes your conversations.

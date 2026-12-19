@@ -45,8 +45,9 @@ import kotlinx.coroutines.withContext
 internal fun PocketPalImport(onGguf: () -> Unit, onLookup: (HubModel) -> Unit, onClose: () -> Unit) {
   val resolver = LocalContext.current.contentResolver
   val scope = rememberCoroutineScope()
-  var value by remember { mutableStateOf("") }
-  var targets by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+  var value by rememberSaveable { mutableStateOf("") }
+  // Large Pal collections can exceed Android’s saved-state transaction limit.
+  var targets by remember { mutableStateOf(emptyList<String>()) }
   var reading by remember { mutableStateOf(false) }
   var error by rememberSaveable { mutableStateOf(false) }
   val pickPal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -56,7 +57,7 @@ internal fun PocketPalImport(onGguf: () -> Unit, onLookup: (HubModel) -> Unit, o
         val found = withContext(Dispatchers.IO) {
           runCatching { resolver.openInputStream(uri)?.use(PocketPalModels::read) }.getOrNull().orEmpty()
         }
-        targets = ArrayList(found.map { it.label })
+        targets = found.map { it.label }
         error = found.isEmpty()
         reading = false
       }

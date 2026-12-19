@@ -203,11 +203,12 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
               onClick = { fabMenu = false; importing = true },
             )
           }
+          val addModelLabel = stringResource(R.string.models_add)
           ExtendedFloatingActionButton(
             onClick = { fabMenu = true },
             icon = { Icon(Icons.Outlined.Add, null) },
-            text = { Text(stringResource(R.string.models_add)) },
-            modifier = Modifier.testTag(MODELS_ADD_TAG),
+            text = { Text(addModelLabel) },
+            modifier = Modifier.testTag(MODELS_ADD_TAG).semantics { contentDescription = addModelLabel },
           )
         }
       }
