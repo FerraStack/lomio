@@ -184,6 +184,22 @@ Under **Settings → Appearance**, choose system, light or dark, then Lagoon, Ir
 Ember or Grove. Picking a palette overrides wallpaper colors. The black background
 option applies only in dark mode.
 
+## Coding with Ferride
+
+Enable **Settings → Ferride** to let the editor list and load downloaded models
+and generate replies through a bound Android service. Leave the HTTP API off if
+you only need Ferride. The model stays in Lomio. The service checks Android's
+sender UID, package and signing certificate on every request. Debug installations
+must use the same debug key. The released apps recognize each other's production
+certificates.
+
+Only text you explicitly send from Ferride is used. Chats stay in the editor's
+memory until you choose to link one. The last linked conversation can be resumed
+from the editor. Linking a different conversation replaces that association and
+keeps the old conversation in Lomio. Only complete text turns are shared. Images,
+file attachments, reasoning and unrelated conversations are excluded. Switching off
+access forgets the association. It never deletes your conversations.
+
 ## Local API server
 
 Settings → **Local API server** turns on an OpenAI-compatible HTTP server so other apps can use

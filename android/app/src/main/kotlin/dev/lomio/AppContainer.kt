@@ -119,10 +119,13 @@ class AppContainer(context: Context) : DownloadDeps {
     )
   val modelManager = ModelManager(engine, models, settings, crashGuard, memory, engineText)
   val chatService = ChatService(engine, modelManager, chats, models, settings, scope, engineText)
+  @Volatile internal var editorGenerating = false
+  internal val localBackend =
+    EngineApiBackend(engine, { modelManager.activeModelId.value }, models, settings, { chatService.isBusy })
   val apiServer =
     ApiServerController(
       appContext,
-      ApiServer(EngineApiBackend(engine, { modelManager.activeModelId.value }, models, settings, { chatService.isBusy })),
+      ApiServer(localBackend),
       ApiServerSettingsRepository(appContext.apiServerStore),
       scope,
     )

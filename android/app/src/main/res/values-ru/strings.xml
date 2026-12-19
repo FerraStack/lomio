@@ -664,4 +664,6 @@
     <string name="pocket_find">Найти модель</string>
     <string name="pocket_match">PocketPal · имя файла совпало</string>
     <string name="pocket_miss">Файла %1$s здесь нет. Проверьте репозиторий и квантование.</string>
+    <string name="editor_access">Разрешить Ferride доступ к моделям</string>
+    <string name="editor_access_note">Ferride сможет выбирать и запускать скачанные модели на этом телефоне. Здесь появится только тот чат, который вы свяжете в Ferride. При отключении связь пропадёт, а чат останется в Lomio.</string>
 </resources>

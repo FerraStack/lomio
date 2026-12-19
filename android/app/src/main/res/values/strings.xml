@@ -634,4 +634,6 @@
     <string name="pocket_find">Find model</string>
     <string name="pocket_match">PocketPal · matching file name</string>
     <string name="pocket_miss">No file named %1$s here. Check the repository and quantization.</string>
+    <string name="editor_access">Allow Ferride to use local models</string>
+    <string name="editor_access_note">Ferride can list and load downloaded models and ask them questions on this phone. Only a chat you link in Ferride appears here. Turning this off unlinks it and keeps the copy in Lomio.</string>
 </resources>

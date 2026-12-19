@@ -39,6 +39,9 @@ data class AppSettings(
   val gpuLayers: Int = 99,
   val palette: Palette = Palette.LAGOON,
   val blackBackground: Boolean = false,
+  val editorAccess: Boolean = false,
+  /** Only the last conversation explicitly linked by the editor can be resumed there. */
+  internal val editorLink: String? = null,
 ) {
   companion object {
     const val DEFAULT_SYSTEM_PROMPT = "You are a helpful, concise assistant."
@@ -72,6 +75,8 @@ class SettingsRepository(
       prefs[DYNAMIC_COLOR] = next.dynamicColor
       prefs[PALETTE] = next.palette.name
       prefs[BLACK_BACKGROUND] = next.blackBackground
+      prefs[EDITOR_ACCESS] = next.editorAccess
+      if (next.editorAccess && next.editorLink != null) prefs[EDITOR_LINK] = next.editorLink else prefs.remove(EDITOR_LINK)
       prefs[SYSTEM_PROMPT] = next.systemPrompt
       prefs[SHOW_STATS] = next.showStats
       prefs[KEEP_SCREEN_ON] = next.keepScreenOn
@@ -100,6 +105,8 @@ class SettingsRepository(
       dynamicColor = p[DYNAMIC_COLOR] ?: d.dynamicColor,
       palette = Palette.entries.firstOrNull { it.name == p[PALETTE] } ?: d.palette,
       blackBackground = p[BLACK_BACKGROUND] ?: d.blackBackground,
+      editorAccess = p[EDITOR_ACCESS] ?: false,
+      editorLink = p[EDITOR_LINK]?.takeIf { p[EDITOR_ACCESS] == true },
       systemPrompt = p[SYSTEM_PROMPT] ?: d.systemPrompt,
       showStats = p[SHOW_STATS] ?: d.showStats,
       keepScreenOn = p[KEEP_SCREEN_ON] ?: d.keepScreenOn,
@@ -120,6 +127,8 @@ class SettingsRepository(
     val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
     val PALETTE = stringPreferencesKey("palette")
     val BLACK_BACKGROUND = booleanPreferencesKey("black_background")
+    val EDITOR_ACCESS = booleanPreferencesKey("ferride_access")
+    val EDITOR_LINK = stringPreferencesKey("ferride_link")
     val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
     val SHOW_STATS = booleanPreferencesKey("show_stats")
     val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")

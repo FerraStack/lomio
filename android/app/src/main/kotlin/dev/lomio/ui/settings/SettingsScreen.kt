@@ -230,6 +230,10 @@ fun SettingsScreen(
       TokenTestRow(enabled = settings.hfToken.isNotBlank(), state = tokenCheck, onTest = onTestToken)
       Spacer(Modifier.size(24.dp))
 
+      Section("Ferride")
+      SwitchRow(stringResource(R.string.editor_access), stringResource(R.string.editor_access_note), settings.editorAccess) { v ->
+        onChange { it.copy(editorAccess = v) }
+      }
       apiServer?.let { ApiServerSection(it, apiServerActions) }
       NavigationBarSpace()
     }

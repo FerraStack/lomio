@@ -49,6 +49,18 @@ class SecretSettingsTest {
   }
 
   @Test
+  fun turningEditorAccessOffForgetsTheLink() = runTest {
+    val store = PreferenceDataStoreFactory.create(scope = backgroundScope) { File(tmp.root, "editor.preferences_pb") }
+    val repo = SettingsRepository(store, FakeBox())
+    assertFalse(repo.current().editorAccess)
+    repo.update { it.copy(editorAccess = true, editorLink = "linked") }
+    assertEquals("linked", repo.current().editorLink)
+    repo.update { it.copy(editorAccess = false) }
+    repo.update { it.copy(editorAccess = true) }
+    assertNull(repo.current().editorLink)
+  }
+
+  @Test
   fun tokenIsStoredSealedAndReadBack() = runTest {
     val file = File(tmp.root, "s.preferences_pb")
     val store = PreferenceDataStoreFactory.create(scope = backgroundScope) { file }

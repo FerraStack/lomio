@@ -11,6 +11,11 @@
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
+    <queries>
+        <package android:name="dev.ferride" />
+        <package android:name="dev.ferride.debug" />
+    </queries>
+
     <application
         android:name=".LomioApp"
         android:allowBackup="false"
@@ -74,6 +79,13 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Different release certificates, including on Android 11. The service checks the OS
+             sender UID and the signing certificate on every call, plus the opt-in in Settings. -->
+        <service
+            android:name=".bridge.EditorService"
+            android:exported="true"
+            tools:ignore="ExportedService" />
 
         <!-- "Ask Lomio" in the text-selection menu. An alias, so the menu entry has its own label
              while the launcher keeps "Lomio". -->
