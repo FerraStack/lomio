@@ -890,52 +890,6 @@ fun ChatGenerationSheet(
   }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ModelPickerSheet(
-  models: List<PickerModel>,
-  onPick: (String) -> Unit,
-  onManage: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-      Text(
-        stringResource(R.string.chat_picker_title),
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-      )
-      if (models.isEmpty()) {
-        Text(
-          stringResource(R.string.chat_picker_empty),
-          modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      models.forEach { m ->
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onPick(m.id) }.padding(horizontal = 24.dp, vertical = 12.dp),
-        ) {
-          Column(Modifier.weight(1f)) {
-            Text(m.name, style = MaterialTheme.typography.bodyLarge)
-            val visionLabel = stringResource(R.string.vision_badge)
-            Text(
-              listOfNotNull(m.quant, Format.bytes(m.sizeBytes), visionLabel.takeIf { m.vision }).joinToString(" · "),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          if (m.loaded) {
-            Text(stringResource(R.string.chat_picker_loaded), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-          }
-        }
-      }
-      TextButton(onClick = onManage, modifier = Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.chat_manage_models)) }
-    }
-  }
-}
-
 /** Most images per message (the Photo Picker enforces it too). */
 private const val MAX_PICK = 4
 

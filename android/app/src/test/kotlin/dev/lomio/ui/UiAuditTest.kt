@@ -424,9 +424,35 @@ class UiAuditTest {
     if (compose.onAllNodes(expand).fetchSemanticsNodes().isNotEmpty()) {
       compose.onNode(expand).performSemanticsAction(SemanticsActions.Expand)
     }
-    compose.onNodeWithText("Manage models").performScrollTo()
+    compose.onNodeWithText("Manage models").assertIsDisplayed()
+    compose.onNodeWithText("Model 00").assertIsDisplayed()
+    compose.onNodeWithTag("chat_picker_search").assertIsDisplayed()
+    captureScreenRoboImage("build/outputs/roborazzi/chat_model_picker_open_${suffix(dark)}.png")
+    compose.onNodeWithTag("chat_picker_models").performScrollToNode(hasText("Model 15"))
+    compose.onNodeWithText("Model 15").assertIsDisplayed()
     compose.onNodeWithText("Manage models").assertIsDisplayed()
     captureScreenRoboImage("build/outputs/roborazzi/chat_model_picker_many_${suffix(dark)}.png")
+  }
+
+  @Test
+  fun filteringThePickerDoesNotChangeTheModelUntilATap() {
+    val picked = mutableListOf<String>()
+    val models = List(8) {
+      PickerModel("m$it", "Local $it", if (it == 6) "Q8_0" else "Q4_K_M", 500_000_000L, loaded = it == 7)
+    }
+    setContent(dark = true) {
+      ChatScreen(chat(reply).copy(downloadedModels = models), ChatActions(onLoadModel = { picked += it }))
+    }
+    compose.onNodeWithContentDescription("Choose model").performClick()
+    compose.onNodeWithTag("chat_picker_search").performTextInput("missing")
+    compose.onNodeWithText("No matching models").assertIsDisplayed()
+    compose.onNodeWithContentDescription("Clear search").performClick()
+    compose.onNodeWithText("Local 7").assertIsDisplayed()
+    compose.onNodeWithTag("chat_picker_search").performTextInput("q8")
+    compose.onNodeWithText("Local 7").assertDoesNotExist()
+    assertTrue(picked.isEmpty())
+    compose.onNodeWithText("Local 6").performClick()
+    assertEquals(listOf("m6"), picked)
   }
 
   @Test fun modelPickerScrollsWithManyModelsLight() = modelPicker(dark = false)

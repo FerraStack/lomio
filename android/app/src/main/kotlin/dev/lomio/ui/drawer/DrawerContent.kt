@@ -44,7 +44,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Button
+import dev.lomio.ui.components.LomioMark
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.outlined.Close
@@ -149,19 +150,21 @@ fun DrawerContent(
     LazyColumn(state = listState, modifier = Modifier.imePadding().padding(horizontal = 12.dp).testTag("drawer_viewport")) {
       if (!searching) {
         item(key = "new-chat") {
-          FilledTonalButton(
-            onClick = actions.onNewChat,
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
-          ) {
-            Icon(Icons.Outlined.Add, null)
-            Spacer(Modifier.size(8.dp))
-            Text(stringResource(R.string.chat_new))
+          Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            LomioMark(Modifier.size(44.dp))
+            Spacer(Modifier.size(12.dp))
+            Button(onClick = actions.onNewChat, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) {
+              Icon(Icons.Outlined.Add, null)
+              Spacer(Modifier.size(8.dp))
+              Text(stringResource(R.string.chat_new))
+            }
           }
         }
         items(Destination.entries, key = { "destination-${it.name}" }) { d ->
           NavigationDrawerItem(
             label = { Text(stringResource(d.label)) },
             icon = { Icon(d.icon, null) },
+            shape = RoundedCornerShape(14.dp),
             selected = d == current,
             onClick = { actions.onNavigate(d) },
           )
@@ -182,7 +185,7 @@ fun DrawerContent(
               }
             },
             singleLine = true,
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) actions.onOpenSearch(query) }),
             modifier = Modifier.fillMaxWidth().testTag("drawer_search_input"),
@@ -287,10 +290,10 @@ private fun HistoryRow(
   Box {
     Surface(
       color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0f),
-      shape = RoundedCornerShape(28.dp),
+      shape = RoundedCornerShape(14.dp),
       modifier =
         Modifier.fillMaxWidth()
-          .clip(RoundedCornerShape(28.dp))
+          .clip(RoundedCornerShape(14.dp))
           .combinedClickable(
             onClick = onOpen,
             onLongClick = { menu = true },

@@ -59,6 +59,8 @@
     <string name="chat_message_hint">Повідомлення</string>
     <string name="chat_stop">Зупинити</string>
     <string name="chat_send">Надіслати</string>
+    <string name="chat_picker_search">Пошук за назвою або квантуванням</string>
+    <string name="chat_picker_no_match">Таких моделей немає</string>
     <string name="chat_picker_title">Оберіть модель</string>
     <string name="chat_picker_empty">Ще немає завантажених моделей.</string>
     <string name="chat_picker_loaded">Завантажено</string>
@@ -588,6 +590,7 @@
     <string name="onboarding_offline_body">Після одноразового завантаження моделі інтернет не потрібен.</string>
     <string name="onboarding_open_title">Відкриті моделі</string>
     <string name="onboarding_open_body">Почніть з невеликої, інші можна додати з Hugging Face пізніше.</string>
+    <string name="onboarding_explore">Відкрити без завантаження</string>
     <string name="onboarding_get_started">Почати</string>
     <string name="onboarding_pick_title">Оберіть першу модель</string>
     <string name="onboarding_ram_gb">%1$d ГБ</string>
