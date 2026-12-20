@@ -6,6 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -115,6 +121,7 @@ class ModelsActions(
   val onOpenRepo: (String) -> Unit = {},
   val onDownloadRecommended: (RecommendedModel) -> Unit = {},
   val onImport: () -> Unit = {},
+  val onExport: (String) -> Unit = {},
   val onLoad: (String) -> Unit = {},
   val onUnload: () -> Unit = {},
   val onDelete: (String) -> Unit = {},
@@ -123,16 +130,27 @@ class ModelsActions(
   val onSettings: (String) -> Unit = {},
   val onMessageShown: () -> Unit = {},
   val onStorage: () -> Unit = {},
+  val onPocketPal: (dev.lomio.data.transfer.HubModel) -> Unit = { onOpenRepo(it.repo) },
 )
 
 /** Stable handle for the Add model button, whatever language its label is in. */
 const val MODELS_ADD_TAG = "models-add"
 
 /** Models screen per RESEARCH.md §9.2. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifier = Modifier) {
   var fabMenu by remember { mutableStateOf(false) }
+  var coding by rememberSaveable { mutableStateOf(false) }
+  var importing by rememberSaveable { mutableStateOf(false) }
+  if (importing) {
+    PocketPalImport(
+      onGguf = { importing = false; actions.onImport() },
+      onLookup = { importing = false; actions.onPocketPal(it) },
+      onClose = { importing = false },
+    )
+    return
+  }
   var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
   state.models.firstOrNull { it.id == deletingId }?.let { m ->
     DeleteModelDialog(m, onConfirm = { deletingId = null; actions.onDelete(m.id) }, onDismiss = { deletingId = null })
@@ -152,7 +170,7 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
     snackbarHost = { SnackbarHost(snackbar) },
     topBar = {
       TopAppBar(
-        title = { Text(stringResource(R.string.models_title)) },
+        title = { Text(stringResource(R.string.models_title), fontWeight = FontWeight.SemiBold) },
         navigationIcon = { DrawerMenuButton(actions.onOpenDrawer) },
         actions = {
           IconButton(onClick = actions.onSearchHf) { Icon(Icons.Outlined.Search, stringResource(R.string.models_search_hf)) }
@@ -179,12 +197,18 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
               leadingIcon = { Icon(Icons.Outlined.FileOpen, null) },
               onClick = { fabMenu = false; actions.onImport() },
             )
+            DropdownMenuItem(
+              text = { Text(stringResource(R.string.pocket_import)) },
+              leadingIcon = { Icon(Icons.Outlined.Download, null) },
+              onClick = { fabMenu = false; importing = true },
+            )
           }
+          val addModelLabel = stringResource(R.string.models_add)
           ExtendedFloatingActionButton(
             onClick = { fabMenu = true },
             icon = { Icon(Icons.Outlined.Add, null) },
-            text = { Text(stringResource(R.string.models_add)) },
-            modifier = Modifier.testTag(MODELS_ADD_TAG),
+            text = { Text(addModelLabel) },
+            modifier = Modifier.testTag(MODELS_ADD_TAG).semantics { contentDescription = addModelLabel },
           )
         }
       }
@@ -198,7 +222,19 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       verticalArrangement = Arrangement.spacedBy(12.dp),
       modifier = Modifier.fillMaxSize(),
     ) {
-      item { SectionTitle(stringResource(R.string.models_on_device)) }
+      item {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+          SectionTitle(stringResource(R.string.models_on_device))
+          Spacer(Modifier.weight(1f))
+          val readyBytes = state.models.filter { it.state == ModelState.READY }.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+          if (readyBytes > 0L) {
+            Text(
+              Format.bytes(readyBytes), color = MaterialTheme.colorScheme.onSurfaceVariant,
+              style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp),
+            )
+          }
+        }
+      }
       if (state.models.isEmpty()) {
         item {
           Text(
@@ -209,8 +245,27 @@ fun ModelsScreen(state: ModelsUiState, actions: ModelsActions, modifier: Modifie
       }
       items(state.models, key = { it.id }) { ModelCard(it, actions, onDeleteReady = { id -> deletingId = id }) }
       if (state.recommended.isNotEmpty()) {
-        item { SectionTitle(stringResource(R.string.models_recommended)) }
-        items(state.recommended, key = { it.model.repo + "/" + it.model.file }) { RecommendedCard(it, actions) }
+        val hasCoding = state.recommended.any { it.model.coding }
+        val showCoding = hasCoding && (coding || state.recommended.all { it.model.coding })
+        item {
+          Column {
+            SectionTitle(stringResource(R.string.models_recommended))
+            if (hasCoding && state.recommended.any { !it.model.coding }) {
+              FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = !showCoding, onClick = { coding = false }, label = { Text(stringResource(R.string.models_general)) })
+                FilterChip(selected = showCoding, onClick = { coding = true }, label = { Text(stringResource(R.string.models_coding)) })
+              }
+            }
+            if (showCoding) Text(
+              stringResource(R.string.models_coding_note),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              style = MaterialTheme.typography.bodyMedium,
+            )
+          }
+        }
+        items(state.recommended.filter { it.model.coding == showCoding }, key = { it.model.repo + "/" + it.model.file }) {
+          RecommendedCard(it, actions)
+        }
       }
     }
     }
@@ -341,22 +396,44 @@ private fun DeleteModelDialog(m: ModelCardState, onConfirm: () -> Unit, onDismis
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelCard(m: ModelCardState, actions: ModelsActions, onDeleteReady: ((String) -> Unit)? = null) {
-  var expanded by remember { mutableStateOf(false) }
-  OutlinedCard(Modifier.fillMaxWidth().clickable { expanded = !expanded }) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Column {
+  var expanded by rememberSaveable(m.id) { mutableStateOf(false) }
+  val scheme = MaterialTheme.colorScheme
+  val active = m.loaded && m.state == ModelState.READY
+  OutlinedCard(
+    onClick = { expanded = !expanded },
+    shape = RoundedCornerShape(20.dp),
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.outlinedCardColors(
+      containerColor = if (active) scheme.surfaceContainer else scheme.surfaceContainerLow,
+    ),
+    border = BorderStroke(1.dp, if (active) scheme.primary else scheme.outlineVariant.copy(alpha = 0.4f)),
+  ) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (active) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Icon(Icons.Outlined.CheckCircle, null, Modifier.size(16.dp), tint = scheme.primary)
+            Text(stringResource(R.string.chat_picker_loaded), color = scheme.primary, style = MaterialTheme.typography.labelMedium)
+          }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
           Text(
             m.name,
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f),
           )
           if (m.vision) {
             Spacer(Modifier.size(8.dp))
             VisionBadge()
           }
+          Spacer(Modifier.size(6.dp))
+          Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, Modifier.size(20.dp), tint = scheme.onSurfaceVariant)
         }
         Text(m.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
@@ -419,8 +496,12 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions, onDeleteReady: ((String
           Row(verticalAlignment = Alignment.CenterVertically) {
             when {
               m.loading -> OutlinedButton(onClick = {}, enabled = false) { Text(stringResource(R.string.state_loading)) }
-              m.loaded -> OutlinedButton(onClick = actions.onUnload) { Text(stringResource(R.string.action_unload)) }
-              else -> Button(onClick = { actions.onLoad(m.id) }) { Text(stringResource(R.string.action_load)) }
+              m.loaded -> OutlinedButton(onClick = actions.onUnload, shape = RoundedCornerShape(13.dp)) {
+                Text(stringResource(R.string.action_unload))
+              }
+              else -> Button(onClick = { actions.onLoad(m.id) }, shape = RoundedCornerShape(13.dp)) {
+                Text(stringResource(R.string.action_load))
+              }
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { actions.onSettings(m.id) }) { Icon(Icons.Outlined.Tune, stringResource(R.string.models_settings_named, m.name)) }
@@ -432,6 +513,12 @@ fun ModelCard(m: ModelCardState, actions: ModelsActions, onDeleteReady: ((String
       }
       if (expanded) {
         Column {
+          if (m.state == ModelState.READY && m.filePath != null) {
+            OutlinedButton(onClick = { actions.onExport(m.id) }, modifier = Modifier.fillMaxWidth()) {
+              Text(stringResource(R.string.gguf_export))
+            }
+            Spacer(Modifier.size(8.dp))
+          }
           listOfNotNull(
               m.arch?.let { stringResource(R.string.models_arch, it) },
               m.layers?.let { stringResource(R.string.models_layers, it) },

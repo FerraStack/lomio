@@ -38,6 +38,26 @@ class OnboardingFlowTest {
 
   @Test
   @Config(qualifiers = "+en-rUS")
+  fun welcomeCanOpenTheAppWithoutChoosingOrDownloadingAModel() {
+    var skipped = 0
+    compose.setContent {
+      LomioTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+        OnboardingScreen(
+          OnboardingUiState(),
+          OnboardingActions(
+            onNext = { error("Unexpected model selection") },
+            onDownload = { error("Unexpected download") },
+            onSkip = { skipped++ },
+          ),
+        )
+      }
+    }
+    compose.onNodeWithText("Explore without downloading").performClick()
+    assertEquals(1, skipped)
+  }
+
+  @Test
+  @Config(qualifiers = "+en-rUS")
   fun downloadProgressIncludesThePartlyDownloadedProjector() {
     val model = RECOMMENDED.single { it.title == "Qwen3.5 2B" }
     val projector = requireNotNull(model.projector)

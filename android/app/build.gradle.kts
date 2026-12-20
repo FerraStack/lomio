@@ -15,8 +15,8 @@ android {
     applicationId = "dev.lomio"
     minSdk = libs.versions.minSdk.get().toInt()
     targetSdk = libs.versions.targetSdk.get().toInt()
-    versionCode = 3
-    versionName = "1.2.0"
+    versionCode = 4
+    versionName = "1.3.0"
     // The launcher label; the debug build type replaces it.
     manifestPlaceholders["appLabel"] = "@string/app_name"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -85,7 +85,10 @@ android {
 
   testOptions {
     unitTests.isIncludeAndroidResources = true
-    unitTests.all { it.maxHeapSize = "2g" }
+    unitTests.all {
+      it.maxHeapSize = "2g"
+      if (System.getenv("GITHUB_ACTIONS") == "true") it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    }
   }
 }
 

@@ -1,0 +1,4 @@
+• Choose from four palettes and system, light or dark themes. Dark mode can use a pure black background.
+• Use the original GGUF from PocketPal AI, or open a Pal export to find the matching download. Export a GGUF from your library.
+• Let Ferride use your local models and continue a linked chat in either app. Access is off by default.
+• Find coding models faster, search downloaded models and keep your draft when you switch screens.

@@ -1,5 +1,6 @@
 package dev.lomio.ui.chat
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.lomio.R
 import dev.lomio.data.settings.ThemeMode
 import dev.lomio.domain.ShareAction
+import dev.lomio.launch.LaunchAction
 import dev.lomio.launch.LaunchIntents
 import dev.lomio.ui.assertFrameIsClean
 import dev.lomio.ui.assertWhollyVisible
@@ -139,7 +141,16 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
     val fieldRect = rectOf(field())
     val sendRect = rectOf(send())
     assertAbove("chips above the message field", chips, fieldRect)
-    assertTrue("the message field runs into Send: $fieldRect / $sendRect", fieldRect.right <= sendRect.left + 0.5f)
+    // Each shared paragraph here needs the wide layout. Both attachment controls and
+    // Send must be below the editor, and the editor must span all three controls.
+    val attach = onNodeWithContentDescription(s(R.string.chat_attach_file))
+    val photo = onNodeWithContentDescription(s(R.string.chat_attach_image))
+    attach.assertWhollyVisible("Attach file")
+    photo.assertWhollyVisible("Attach image")
+    assertAbove("message field above Send", fieldRect, sendRect)
+    assertAbove("message field above Attach file", fieldRect, rectOf(attach))
+    assertAbove("message field above Attach image", fieldRect, rectOf(photo))
+    assertTrue("the draft should use the whole row", fieldRect.left <= rectOf(attach).left && fieldRect.right >= sendRect.right)
     return chips to fieldRect
   }
 
@@ -148,6 +159,21 @@ abstract class ShareInFrames(private val prefix: String, private val sentence: S
   @Test fun chipsLight() = frame("share_chips", false, loaded(SharedDraft(short))) { firstScreenControls() }
 
   @Test fun chipsDark() = frame("share_chips", true, loaded(SharedDraft(short))) { firstScreenControls() }
+
+  @Test
+  fun codeSelectionInTheComposer() {
+    val code = "Explain this code:\n\nfn word_counts() {}"
+    val intent = Intent(Intent.ACTION_SEND).setPackage(app.packageName)
+      .setType("text/plain").putExtra(Intent.EXTRA_TEXT, code)
+    val action = LaunchIntents.parse(intent) as LaunchAction.NewChat
+    val content = requireNotNull(action.shared)
+    assertTrue(!action.ask && !content.truncated && content.file == null && content.image == null)
+    val draft = SharedDraft(requireNotNull(content.text), content.truncated)
+    frame("share_code", true, loaded(draft)) {
+      firstScreenControls()
+      assertEquals(code, draft.text)
+    }
+  }
 
   private fun selected(dark: Boolean) {
     val draft = SharedDraft(short)

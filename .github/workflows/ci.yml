@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      verify_catalog:
+        description: Verify the pinned general and coding downloads against Hugging Face
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -27,6 +32,17 @@ jobs:
         run: python3 -I -B scripts/ci/test_audit_llama_gguf.py
       - name: Compare GgufHeader.kt with the pinned llama.cpp
         run: python3 -I -B scripts/ci/audit-llama-gguf.py
+
+  catalog:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_catalog
+    name: Model catalog · sizes and SHA-256
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/verify-recommended-models.py
 
   icon:
     name: Icon verifier (tests + render check)
@@ -111,6 +127,10 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           unzip -l $apk | grep '\.so$'
           unzip -l $apk | grep -q 'lib/arm64-v8a/liblomio_jni.so'
+          unzip -p "$apk" assets/licenses/Lomio.txt | cmp - ../NOTICE
+          unzip -p "$apk" assets/licenses/Apache-2.0.txt | cmp - ../LICENSE
+          unzip -p "$apk" assets/licenses/llama.cpp-MIT.txt | cmp - llama/llama.cpp/LICENSE
+          unzip -p "$apk" assets/licenses/PocketPal-AI-MIT.txt | grep -F '2024 Asghar Ghorbani'
           # The OpenCL stub is link-time only; the device's driver must be the one loaded.
           if unzip -l $apk | grep -q 'libOpenCL\.so'; then echo "::error::libOpenCL.so stub packaged"; exit 1; fi
           bash ../scripts/ci/check-so-alignment.sh $apk

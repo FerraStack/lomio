@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
@@ -396,6 +397,49 @@ class UiAuditTest {
       fit = Fit.FITS,
     )
 
+  @Test
+  fun modelSuggestionsSwitchToCodingWithoutStartingADownload() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    val entries = RECOMMENDED.take(1) + dev.lomio.ui.models.RecommendedCatalog.load(context, coding = true)
+    val requests = mutableListOf<String>()
+    val catalog = ModelsUiState(recommended = entries.map { RecommendedCardState(it, Fit.FITS, false) })
+    setContent(true) {
+      ModelsScreen(catalog, ModelsActions(onDownloadRecommended = { requests += it.title }))
+    }
+    compose.onNodeWithText(entries.first().title).assertExists()
+    compose.onNodeWithText("For coding").performClick()
+    compose.onNodeWithText("Qwen2.5 Coder 0.5B").assertIsDisplayed()
+    compose.onNodeWithText(entries.first().title).assertDoesNotExist()
+    compose.onRoot().captureRoboImage("build/outputs/roborazzi/models_for_coding_dark.png")
+    assertTrue(requests.isEmpty())
+    compose.onNodeWithText("General").performClick()
+    compose.onNodeWithText(entries.first().title).assertExists()
+  }
+
+  @OptIn(ExperimentalRoborazziApi::class)
+  @Test
+  fun exportIsUnderModelDetailsAndNeedsAnExplicitFileChoice() {
+    val requested = mutableListOf<String>()
+    val selected = mutableListOf<Int>()
+    val file = dev.lomio.data.transfer.ExportPart(java.io.File("tiny.gguf"), 12345678, null, false)
+    val model = readyModel.copy(filePath = "tiny.gguf")
+    val opened = androidx.compose.runtime.mutableStateOf(false)
+    setContent(true) {
+      ModelsScreen(ModelsUiState(models = listOf(model)), ModelsActions(onExport = { requested += it; opened.value = true }))
+      if (opened.value) dev.lomio.ui.models.ModelExportDialog(
+        dev.lomio.ui.models.ModelExportState(model.id, listOf(file)), {},
+      ) { selected += it }
+    }
+    compose.onNodeWithText("Export GGUF").assertDoesNotExist()
+    compose.onNodeWithText(model.name).performClick()
+    compose.onNodeWithText("Export GGUF").performClick()
+    assertEquals(listOf(model.id), requested)
+    assertTrue(selected.isEmpty())
+    captureScreenRoboImage("build/outputs/roborazzi/models_export_gguf.png")
+    compose.onNodeWithText("tiny.gguf").performClick()
+    assertEquals(listOf(0), selected)
+  }
+
   @OptIn(ExperimentalRoborazziApi::class)
   private fun deleteModel(dark: Boolean) {
     val deleted = mutableListOf<String>()
@@ -424,9 +468,35 @@ class UiAuditTest {
     if (compose.onAllNodes(expand).fetchSemanticsNodes().isNotEmpty()) {
       compose.onNode(expand).performSemanticsAction(SemanticsActions.Expand)
     }
-    compose.onNodeWithText("Manage models").performScrollTo()
+    compose.onNodeWithText("Manage models").assertIsDisplayed()
+    compose.onNodeWithText("Model 00").assertIsDisplayed()
+    compose.onNodeWithTag("chat_picker_search").assertIsDisplayed()
+    captureScreenRoboImage("build/outputs/roborazzi/chat_model_picker_open_${suffix(dark)}.png")
+    compose.onNodeWithTag("chat_picker_models").performScrollToNode(hasText("Model 15"))
+    compose.onNodeWithText("Model 15").assertIsDisplayed()
     compose.onNodeWithText("Manage models").assertIsDisplayed()
     captureScreenRoboImage("build/outputs/roborazzi/chat_model_picker_many_${suffix(dark)}.png")
+  }
+
+  @Test
+  fun filteringThePickerDoesNotChangeTheModelUntilATap() {
+    val picked = mutableListOf<String>()
+    val models = List(8) {
+      PickerModel("m$it", "Local $it", if (it == 6) "Q8_0" else "Q4_K_M", 500_000_000L, loaded = it == 7)
+    }
+    setContent(dark = true) {
+      ChatScreen(chat(reply).copy(downloadedModels = models), ChatActions(onLoadModel = { picked += it }))
+    }
+    compose.onNodeWithContentDescription("Choose model").performClick()
+    compose.onNodeWithTag("chat_picker_search").performTextInput("missing")
+    compose.onNodeWithText("No matching models").assertIsDisplayed()
+    compose.onNodeWithContentDescription("Clear search").performClick()
+    compose.onNodeWithText("Local 7").assertIsDisplayed()
+    compose.onNodeWithTag("chat_picker_search").performTextInput("q8")
+    compose.onNodeWithText("Local 7").assertDoesNotExist()
+    assertTrue(picked.isEmpty())
+    compose.onNodeWithText("Local 6").performClick()
+    assertEquals(listOf("m6"), picked)
   }
 
   @Test fun modelPickerScrollsWithManyModelsLight() = modelPicker(dark = false)
@@ -539,6 +609,48 @@ class UiAuditTest {
   @Test fun searchInFlightShowsNoCountOrStaleHitsLight() = searchTransition(dark = false)
 
   @Test fun searchInFlightShowsNoCountOrStaleHitsDark() = searchTransition(dark = true)
+
+  @Test
+  fun pocketPalRequiresAChoiceAndOpensOnlyTheRequestedHubFile() {
+    var selected: dev.lomio.data.transfer.HubModel? = null
+    var imports = 0
+    setContent(dark = false) {
+      ModelsScreen(ModelsUiState(), ModelsActions(onPocketPal = { selected = it }, onImport = { imports++ }))
+    }
+    compose.onNodeWithTag(MODELS_ADD_TAG).assertContentDescriptionEquals("Add model").performClick()
+    compose.onNodeWithText("From PocketPal AI").performClick()
+    compose.onNode(hasSetTextAction()).performTextInput("owner/model/a-Q4_0.gguf")
+    assertEquals(null, selected)
+    compose.onNodeWithText("Find model").performClick()
+    assertEquals("owner/model/a-Q4_0.gguf", selected?.label)
+    assertEquals(0, imports)
+    compose.onNodeWithTag(MODELS_ADD_TAG).performClick()
+    compose.onNodeWithText("From PocketPal AI").performClick()
+    compose.onNodeWithText("Choose a GGUF file").performScrollTo().performClick()
+    assertEquals(1, imports)
+  }
+
+  @Test
+  fun manualPaletteWinsOverWallpaperAndCanUseBlackSurfaces() {
+    val state = mutableStateOf(AppSettings())
+    setContent(dark = true) { SettingsScreen(state.value, { change -> state.value = change(state.value) }, {}) }
+    compose.onNodeWithText("Iris").performScrollTo().performClick()
+    compose.onNodeWithText("Black background").performScrollTo().performClick()
+    compose.runOnIdle {
+      assertEquals(dev.lomio.data.settings.Palette.IRIS, state.value.palette)
+      assertEquals(false, state.value.dynamicColor)
+      assertEquals(true, state.value.blackBackground)
+    }
+  }
+
+  @Test
+  fun aboutIncludesOfflineCredits() {
+    setContent(dark = true) { AboutScreen("1.3.0", onOpenDrawer = {}) }
+    compose.onNodeWithText("PocketPal AI on GitHub ↗").performScrollTo().assertIsDisplayed()
+    compose.onNodeWithText("Credits and licenses").performScrollTo().performClick()
+    compose.onNodeWithText("2024 Asghar Ghorbani", substring = true).assertExists()
+    compose.onNodeWithText("The ggml authors", substring = true).assertExists()
+  }
 
   // UI-13: show the licence and source lines at the bottom on a short screen.
   private fun aboutLargeFont(dark: Boolean) {
@@ -769,7 +881,7 @@ class UiAuditTest {
     // An open popup is a second root: the first one is the activity window.
     val window = compose.onAllNodes(isRoot()).onFirst().fetchSemanticsNode().boundsInRoot
     val button = onScreen(compose.onNodeWithTag(MODELS_ADD_TAG))
-    val items = listOf("Search Hugging Face", "Import local file").map { onScreen(compose.onNodeWithText(it)) }
+    val items = listOf("Search Hugging Face", "Import local file", "From PocketPal AI").map { onScreen(compose.onNodeWithText(it)) }
     val menu = Whole(items.minOf { it.left }, items.minOf { it.top }, items.maxOf { it.right }, items.maxOf { it.bottom })
     val centre = (button.left + button.right) / 2
     assertTrue("the menu ($menu) does not reach over the button ($button)", menu.left <= centre && menu.right >= centre)

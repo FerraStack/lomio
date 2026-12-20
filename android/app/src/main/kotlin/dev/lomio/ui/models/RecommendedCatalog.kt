@@ -39,6 +39,7 @@ data class RecommendedModel(
   val descriptions: Map<String, String> = mapOf("en" to ""),
   /** False: listed and downloadable, but first-run setup never picks it for the user. */
   val preselect: Boolean = true,
+  val coding: Boolean = false,
 ) {
   val vision: Boolean
     get() = projector != null
@@ -65,6 +66,7 @@ data class RecommendedModel(
 /** Reads the bundled starter list. Pure parsing lives in [parse] so it can be tested on its own. */
 object RecommendedCatalog {
   const val ASSET = "recommended_models.json"
+  const val CODING = "coding_models.json"
 
   @Serializable private class FileDto(val file: String, val sizeBytes: Long, val sha256: String)
 
@@ -133,8 +135,12 @@ object RecommendedCatalog {
    * The list bundled in the APK. A broken file (caught by the unit test, so only a bad build) hides
    * the starter list instead of crashing the app.
    */
-  fun load(context: Context): List<RecommendedModel> =
-    runCatching { parse(context.assets.open(ASSET).bufferedReader().use { it.readText() }) }
+  fun load(context: Context, coding: Boolean = false): List<RecommendedModel> =
+    runCatching {
+      val name = if (coding) CODING else ASSET
+      val entries = parse(context.assets.open(name).bufferedReader().use { it.readText() })
+      if (coding) entries.map { it.copy(coding = true, preselect = false) } else entries
+    }
       .onFailure { Log.e("RecommendedCatalog", "cannot read $ASSET", it) }
       .getOrDefault(emptyList())
 }

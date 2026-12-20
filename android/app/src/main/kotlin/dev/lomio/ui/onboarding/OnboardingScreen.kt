@@ -43,6 +43,9 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.font.FontWeight
+import dev.lomio.ui.components.LomioMark
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -157,60 +160,53 @@ private fun StepDots(step: OnboardingStep) {
 
 @Composable
 private fun ColumnScope.Welcome(actions: OnboardingActions) {
+  val colors = MaterialTheme.colorScheme
   Column(
-    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-    horizontalAlignment = Alignment.CenterHorizontally,
+    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
     verticalArrangement = Arrangement.Center,
   ) {
-    Mark()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+      LomioMark(Modifier.size(60.dp))
+      Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    }
     Spacer(Modifier.height(28.dp))
     Text(
       stringResource(R.string.onboarding_title),
       style = MaterialTheme.typography.headlineMedium,
-      textAlign = TextAlign.Center,
+      fontWeight = FontWeight.SemiBold,
       modifier = Modifier.semantics { heading() },
     )
     Text(
       stringResource(R.string.onboarding_subtitle),
       style = MaterialTheme.typography.bodyLarge,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.Center,
+      color = colors.onSurfaceVariant,
       modifier = Modifier.padding(top = 8.dp),
     )
-    Spacer(Modifier.height(32.dp))
-    Feature(Icons.Outlined.Lock, stringResource(R.string.onboarding_private_title), stringResource(R.string.onboarding_private_body))
-    Feature(Icons.Outlined.CloudOff, stringResource(R.string.onboarding_offline_title), stringResource(R.string.onboarding_offline_body))
-    Feature(Icons.Outlined.AutoAwesome, stringResource(R.string.onboarding_open_title), stringResource(R.string.onboarding_open_body))
+    Spacer(Modifier.height(24.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.surfaceContainerLow).padding(horizontal = 16.dp)) {
+      Feature(Icons.Outlined.Lock, stringResource(R.string.onboarding_private_title), stringResource(R.string.onboarding_private_body))
+      HorizontalDivider(Modifier.padding(start = 34.dp), color = colors.outlineVariant)
+      Feature(Icons.Outlined.CloudOff, stringResource(R.string.onboarding_offline_title), stringResource(R.string.onboarding_offline_body))
+      HorizontalDivider(Modifier.padding(start = 34.dp), color = colors.outlineVariant)
+      Feature(Icons.Outlined.AutoAwesome, stringResource(R.string.onboarding_open_title), stringResource(R.string.onboarding_open_body))
+    }
   }
-  Button(onClick = actions.onNext, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.onboarding_get_started)) }
-  Spacer(Modifier.height(24.dp))
-}
-
-@Composable
-private fun Mark() {
-  Box(
-    contentAlignment = Alignment.Center,
-    modifier =
-      Modifier.size(112.dp)
-        .clip(RoundedCornerShape(32.dp))
-        .background(MaterialTheme.colorScheme.primaryContainer),
-  ) {
-    Icon(Icons.Outlined.AutoAwesome, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+  Button(onClick = actions.onNext, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp)) {
+    Text(stringResource(R.string.onboarding_get_started))
+  }
+  TextButton(onClick = actions.onSkip, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    Text(stringResource(R.string.onboarding_explore), textAlign = TextAlign.Center)
   }
 }
 
 @Composable
 private fun Feature(icon: ImageVector, title: String, body: String) {
-  Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.Top) {
-    Box(
-      contentAlignment = Alignment.Center,
-      modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
-    ) {
-      Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
-    }
-    Column(Modifier.padding(start = 16.dp)) {
+  Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.Top) {
+    Icon(icon, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary)
+    Column(Modifier.weight(1f).padding(start = 13.dp)) {
       Text(title, style = MaterialTheme.typography.titleSmall)
-      Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 3.dp))
     }
   }
 }

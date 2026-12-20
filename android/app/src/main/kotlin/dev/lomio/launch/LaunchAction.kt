@@ -10,7 +10,7 @@ import dev.lomio.domain.TextFiles
 sealed interface LaunchAction {
   /**
    * A fresh chat; [ask] also focuses the message field and opens the keyboard. [shared] is content
-   * another app handed over: it only ever becomes an unsent draft.
+   * another app handed over: an unsent draft or a Pal file for local model review.
    */
   data class NewChat(val ask: Boolean, val shared: SharedContent? = null) : LaunchAction
 
@@ -30,6 +30,8 @@ data class SharedContent(
   val originalChars: Int = text?.length ?: 0,
   val image: Uri? = null,
   val file: Uri? = null,
+  /** A JSON stream may be a PocketPal export. The display name and content must be checked separately. */
+  val jsonFile: Boolean = false,
 )
 
 /** Intents for [LaunchAction]s, and the parsing of them in [MainActivity]. */
@@ -101,7 +103,10 @@ object LaunchIntents {
     if (cleaned == null && image == null && file == null) return null
     return LaunchAction.NewChat(
       ask = false,
-      shared = SharedContent(cleaned?.text, cleaned?.truncated ?: false, cleaned?.originalChars ?: 0, image, file),
+      shared = SharedContent(
+        cleaned?.text, cleaned?.truncated ?: false, cleaned?.originalChars ?: 0, image, file,
+        jsonFile = file != null && mime == "application/json",
+      ),
     )
   }
 

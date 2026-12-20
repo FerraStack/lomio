@@ -53,7 +53,16 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.SideEffect
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -243,6 +252,7 @@ fun ChatScreen(
   modifier: Modifier = Modifier,
   /** Bump to focus the message field and show the keyboard (the "Ask Lomio" tile). */
   focusComposer: Int = 0,
+  composer: ComposerDraft = rememberComposerDraft(),
 ) {
   var showPicker by rememberSaveable { mutableStateOf(false) }
   var showMenu by rememberSaveable { mutableStateOf(false) }
@@ -258,15 +268,13 @@ fun ChatScreen(
   LaunchedEffect(state.conversationId) {
     if (deleteId != state.conversationId) deleteId = null
   }
-  var input by rememberSaveable { mutableStateOf("") }
-  // The edit target is tied to the chat it was started in; opening another chat drops it.
-  var editingRaw by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
-  val editingId = editingRaw?.takeIf { it.first == state.conversationId }?.second
+  val belongsHere = composer.owner == state.conversationId
+  val input = if (belongsHere) composer.text else ""
+  var starterFocus by remember { mutableStateOf(0) }
+  // Never show an edit or send the typed draft to a different conversation.
+  val editingId = composer.editing.takeIf { belongsHere && state.sharedDraft == null }
   LaunchedEffect(state.conversationId) {
-    if (editingRaw != null && editingRaw?.first != state.conversationId) {
-      editingRaw = null
-      input = ""
-    }
+    if (composer.editing != null && composer.owner != state.conversationId) composer.clear()
   }
   // Text another app shared has one owner, the draft in the view model: while there is one the
   // field shows and edits it directly (nothing is copied into `input`), and it is gone once any
@@ -317,19 +325,23 @@ fun ChatScreen(
     modifier = modifier.imePadding(),
     snackbarHost = { SnackbarHost(snackbar) },
     topBar = {
-      CenterAlignedTopAppBar(
+      TopAppBar(
         navigationIcon = { DrawerMenuButton(actions.onOpenDrawer) },
         title = {
           val statusText = modelStatusText(state.modelStatus)
           Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.Start,
             modifier =
               Modifier.heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button) { showPicker = true }
                 .semantics { statusText?.let { stateDescription = it } },
           ) {
-            Text(chatTitle(state.title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+              chatTitle(state.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+              maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
               StatusDot(state.modelStatus)
               Spacer(Modifier.size(6.dp))
@@ -386,12 +398,11 @@ fun ChatScreen(
     bottomBar = {
       Composer(
         editing = editingId != null,
-        onCancelEdit = {
-          editingRaw = null
-          input = ""
-        },
+        onCancelEdit = composer::clear,
         text = composerText,
-        onTextChange = { if (draft != null) draft.text = it else input = it },
+        onTextChange = {
+          if (draft != null) draft.text = it else composer.replace(state.conversationId, it, editingId)
+        },
         shareChips = shareChips,
         isGenerating = state.isGenerating,
         canSend = state.modelStatus == ModelStatus.LOADED,
@@ -416,11 +427,10 @@ fun ChatScreen(
           val id = editingId
           if (id != null) actions.onEdit(id, input) else actions.onSend(composerText)
           // What was typed before a share arrived is not the draft's to delete.
-          if (draft == null) input = ""
-          editingRaw = null
+          if (draft == null) composer.clear()
         },
         onStop = actions.onStop,
-        focusRequest = focusComposer,
+        focusRequest = focusComposer + starterFocus,
       )
     },
   ) { padding ->
@@ -461,7 +471,17 @@ fun ChatScreen(
               }
               OutlinedButton(onClick = { showPicker = true }) { Text(stringResource(R.string.chat_choose_another)) }
             }
-          state.messages.isEmpty() -> EmptyState(title = stringResource(R.string.chat_empty_prompt)) {}
+          state.messages.isEmpty() -> EmptyState(title = stringResource(R.string.chat_empty_prompt)) {
+            if (draft == null && editingId == null && input.isEmpty() && !state.isGenerating &&
+              !state.readingFile && state.textFiles.isEmpty() && state.attachments.isEmpty()
+            ) {
+              StarterActions { prompt ->
+                // Nothing is sent. Keep the text editable and leave room for the user's example.
+                composer.replace(state.conversationId, prompt + "\n\n")
+                starterFocus++
+              }
+            }
+          }
           else ->
             MessageList(
               messages = state.messages,
@@ -469,8 +489,7 @@ fun ChatScreen(
               isGenerating = state.isGenerating,
               actions = actions,
               onEdit = { m ->
-                editingRaw = state.conversationId?.let { it to m.id }
-                input = m.content
+                composer.replace(state.conversationId, m.content, m.id)
               },
               onDelete = { deletingRaw = state.conversationId to it.id },
               scrollToId = state.scrollToMessageId,
@@ -697,13 +716,23 @@ private fun Composer(
       keyboard?.show()
     }
   }
-  Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+  val colors = MaterialTheme.colorScheme
+  var fieldFocused by remember { mutableStateOf(false) }
+  val stroke by animateColorAsState(
+    if (fieldFocused) colors.primary else colors.outlineVariant, animationSpec = tween(140), label = "composer outline",
+  )
+  // Keep the string in its original owner. A template, edit or share arriving from outside
+  // places the caret after the new text. Normal IME updates retain selection and composition.
+  var field by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+  val shown = if (field.text == text) field else TextFieldValue(text, TextRange(text.length))
+  SideEffect { if (field != shown) field = shown }
+  Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
     Column(
       Modifier.fillMaxWidth()
         .navigationBarsPadding()
         .testTag("composer_controls")
         .readableWidth(MessageMaxWidth + 24.dp)
-        .padding(horizontal = 12.dp, vertical = 8.dp)
+        .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
       if (editing) {
         Row(
@@ -733,7 +762,6 @@ private fun Composer(
         ComposerFiles(textFiles, readingFile, filesTooLong, onRemoveFile, onCancelReadingFiles, onOpenFile)
       }
       if (shareChips != null) ShareChipRow(shareChips)
-      // The model is picked from the top bar only; the composer row holds per-message toggles.
       if (supportsThinking) {
         FilterChip(
           selected = thinkingEnabled,
@@ -742,62 +770,88 @@ private fun Composer(
           leadingIcon = { Icon(Icons.Outlined.Lightbulb, null, Modifier.size(16.dp)) },
         )
       }
-      Row(verticalAlignment = Alignment.Bottom) {
-        if (canAttachFiles) {
-          IconButton(
-            onClick = onAttachFile,
-            enabled = !isGenerating && !editing && textFiles.size < TextFiles.MAX_FILES,
-            modifier = Modifier.size(width = 48.dp, height = 52.dp),
+      Surface(
+        color = colors.surfaceContainerLow,
+        shape = RoundedCornerShape(26.dp),
+        border = BorderStroke(1.dp, stroke),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        // Give code and longer drafts the full line. Only the padding changes at the
+        // threshold, so the same text field keeps the IME, cursor and composing span.
+        val expanded = text.length >= 56 || '\n' in text
+        val leading = (if (canAttachFiles) 48.dp else 0.dp) + (if (supportsVision) 52.dp else 0.dp)
+        Box(Modifier.fillMaxWidth().padding(4.dp)) {
+          TextField(
+            value = shown,
+            onValueChange = {
+              field = it
+              if (it.text != text) onTextChange(it.text)
+            },
+            placeholder = { Text(stringResource(R.string.chat_message_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            minLines = 1,
+            maxLines = if (expanded) 4 else 6,
+            keyboardOptions = COMPOSER_KEYBOARD_OPTIONS,
+            shape = RoundedCornerShape(24.dp),
+            colors =
+              TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                disabledContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+              ),
+            modifier = Modifier.fillMaxWidth()
+              .padding(
+                start = if (expanded || leading == 0.dp) 0.dp else leading + 4.dp,
+                end = if (expanded) 0.dp else 60.dp,
+                bottom = if (expanded) 52.dp else 0.dp,
+              )
+              .heightIn(min = 52.dp).focusRequester(focus).onFocusChanged { fieldFocused = it.isFocused },
+          )
+          Row(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(Icons.Outlined.AttachFile, stringResource(R.string.chat_attach_file))
-          }
-        }
-        if (supportsVision) {
-          IconButton(
-            onClick = onAttach,
-            enabled = !isGenerating && attachments.size < MAX_PICK,
-            modifier = Modifier.size(52.dp),
-          ) {
-            Icon(Icons.Outlined.AddPhotoAlternate, stringResource(R.string.chat_attach_image))
-          }
-          Spacer(Modifier.size(4.dp))
-        } else if (canAttachFiles) {
-          Spacer(Modifier.size(4.dp))
-        }
-        TextField(
-          value = text,
-          onValueChange = onTextChange,
-          placeholder = { Text(stringResource(R.string.chat_message_hint)) },
-          minLines = 1,
-          maxLines = 6, // grows to ~6 lines, then scrolls
-          keyboardOptions = COMPOSER_KEYBOARD_OPTIONS,
-          shape = RoundedCornerShape(24.dp),
-          colors =
-            TextFieldDefaults.colors(
-              focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-              unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-              disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-              focusedIndicatorColor = Color.Transparent,
-              unfocusedIndicatorColor = Color.Transparent,
-              disabledIndicatorColor = Color.Transparent,
-            ),
-          modifier = Modifier.weight(1f).heightIn(min = 52.dp).focusRequester(focus),
-        )
-        Spacer(Modifier.size(8.dp))
-        if (isGenerating) {
-          FilledIconButton(onClick = onStop, modifier = Modifier.size(52.dp)) {
-            Icon(Icons.Filled.Stop, stringResource(R.string.chat_stop))
-          }
-        } else {
-          // Files being read, or too long for the model, hold a new message back (not an edit,
-          // which sends the edited message's own files).
-          val filesReady = editing || (!readingFile && !filesTooLong)
-          FilledIconButton(
-            onClick = onSend,
-            enabled = canSend && filesReady && (text.isNotBlank() || attachments.isNotEmpty() || (!editing && textFiles.isNotEmpty())),
-            modifier = Modifier.size(52.dp),
-          ) {
-            Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.chat_send))
+            if (canAttachFiles) {
+              IconButton(
+                onClick = onAttachFile,
+                enabled = !isGenerating && !editing && textFiles.size < TextFiles.MAX_FILES,
+                modifier = Modifier.size(width = 48.dp, height = 52.dp),
+              ) {
+                Icon(Icons.Outlined.AttachFile, stringResource(R.string.chat_attach_file))
+              }
+            }
+            if (supportsVision) {
+              IconButton(
+                onClick = onAttach,
+                enabled = !isGenerating && attachments.size < MAX_PICK,
+                modifier = Modifier.size(52.dp),
+              ) {
+                Icon(Icons.Outlined.AddPhotoAlternate, stringResource(R.string.chat_attach_image))
+              }
+            }
+            Spacer(Modifier.weight(1f))
+            if (isGenerating) {
+              FilledIconButton(
+                onClick = onStop,
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = colors.onSurface, contentColor = colors.surface),
+                modifier = Modifier.size(52.dp),
+              ) {
+                Icon(Icons.Filled.Stop, stringResource(R.string.chat_stop))
+              }
+            } else {
+              // Files being read, or too long for the model, hold a new message back (not an edit,
+              // which sends the edited message's own files).
+              val filesReady = editing || (!readingFile && !filesTooLong)
+              FilledIconButton(
+                onClick = onSend,
+                enabled = canSend && filesReady && (text.isNotBlank() || attachments.isNotEmpty() || (!editing && textFiles.isNotEmpty())),
+                modifier = Modifier.size(52.dp),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.chat_send))
+              }
+            }
           }
         }
       }
@@ -836,52 +890,6 @@ fun ChatGenerationSheet(
           FilledTonalButton(onClick = onSaveAsModelDefault, enabled = customized) { Text(stringResource(R.string.chat_gen_save_default)) }
         }
       }
-    }
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ModelPickerSheet(
-  models: List<PickerModel>,
-  onPick: (String) -> Unit,
-  onManage: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-      Text(
-        stringResource(R.string.chat_picker_title),
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-      )
-      if (models.isEmpty()) {
-        Text(
-          stringResource(R.string.chat_picker_empty),
-          modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      models.forEach { m ->
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onPick(m.id) }.padding(horizontal = 24.dp, vertical = 12.dp),
-        ) {
-          Column(Modifier.weight(1f)) {
-            Text(m.name, style = MaterialTheme.typography.bodyLarge)
-            val visionLabel = stringResource(R.string.vision_badge)
-            Text(
-              listOfNotNull(m.quant, Format.bytes(m.sizeBytes), visionLabel.takeIf { m.vision }).joinToString(" · "),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          if (m.loaded) {
-            Text(stringResource(R.string.chat_picker_loaded), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-          }
-        }
-      }
-      TextButton(onClick = onManage, modifier = Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.chat_manage_models)) }
     }
   }
 }
@@ -1061,6 +1069,34 @@ private fun ShareChipRow(chips: ShareChips) {
 }
 
 @Composable
+private fun StarterActions(pick: (String) -> Unit) {
+  val actions = listOf(
+    Triple(Icons.Outlined.Code, R.string.chat_starter_code, R.string.chat_starter_code_prompt),
+    Triple(Icons.Outlined.Edit, R.string.chat_starter_draft, R.string.chat_starter_draft_prompt),
+    Triple(Icons.AutoMirrored.Outlined.CompareArrows, R.string.chat_starter_compare, R.string.chat_starter_compare_prompt),
+  )
+  Column(Modifier.widthIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    for ((icon, label, promptId) in actions) {
+      val prompt = stringResource(promptId)
+      Surface(
+        onClick = { pick(prompt) },
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          Modifier.heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Icon(icon, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary)
+          Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun EmptyState(title: String, content: @Composable () -> Unit) {
   // Centred while it fits; scrolls instead of clipping in landscape or with large text.
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1069,7 +1105,7 @@ private fun EmptyState(title: String, content: @Composable () -> Unit) {
       verticalArrangement = Arrangement.spacedBy(16.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+      Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
       content()
     }
   }

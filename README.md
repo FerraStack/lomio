@@ -17,7 +17,7 @@ Android 9 or newer · 64-bit ARM (arm64-v8a) · free and open source (Apache-2.0
 
 <img src="docs/screenshots/chat-light.png" width="200" alt="A chat with highlighted code, light theme">
 <img src="docs/screenshots/vision-dark.png" width="200" alt="Asking a vision model about a picture, dark theme">
-<img src="docs/screenshots/models-dark.png" width="200" alt="Models on the device">
+<img src="docs/screenshots/models-dark.png" width="200" alt="Coding models and their memory requirements">
 <img src="docs/screenshots/search-light.png" width="200" alt="Searching Hugging Face for GGUF models">
 
 <sub>Screenshots from the app's screenshot tests, with sample chats and models.</sub>
@@ -69,8 +69,9 @@ Chat with local language models on your Android phone. Lomio is a clean "ChatGPT
 models": download GGUF models from Hugging Face (or import your own), chat with streaming
 replies, keep your history on the device. No account, no analytics, no cloud.
 
-It follows the interface of [PocketPal AI](https://github.com/a-ghorbani/pocketpal-ai), without
-personas ("Pals"), the marketplace, voice and other extras.
+Lomio is an independent Kotlin and Compose app inspired by the chat and model library
+in [PocketPal AI](https://github.com/a-ghorbani/pocketpal-ai) by Asghar Ghorbani and contributors.
+The two projects have separate codebases and maintainers. See **About** for credits and licenses.
 
 <details>
 <summary><b>More screenshots</b></summary>
@@ -162,6 +163,68 @@ personas ("Pals"), the marketplace, voice and other extras.
   width on wide and landscape screens.
 
 Not done yet: a vision projector for imported (local) models, importing split GGUF files. Screenshots of every screen are also posted by CI on each pull request.
+
+## Moving models from PocketPal AI
+
+Open **Models → Add model → From PocketPal AI**. Pick the original single-file GGUF from
+shared storage to copy it into Lomio without another download. Android does not expose
+[another app's private files](https://developer.android.com/about/versions/11/privacy/storage)
+through the picker. Keep PocketPal installed until you have checked the model in Lomio.
+
+If PocketPal downloaded the only copy, export a Pal configured with that model.
+Use **Share → Lomio** with PocketPal’s original export filename to review the models
+directly. For a renamed file, use **Choose Pal JSON** in the screen above.
+You can also paste an HTTPS huggingface.co link on main or
+`owner/repo/path/model.gguf`. Lomio reads the model references in
+[the Pal export](https://github.com/a-ghorbani/pocketpal-ai/blob/main/src/utils/exportUtils.ts),
+ignores local paths, prompts and credentials, and asks which repository to open.
+Only a request to Hugging Face for the selected repository is needed. Check the highlighted
+path, quantization, model license and size before tapping Download. File names can match
+even after a revision changes. Chat exports do not contain model weights.
+
+To save the original weights again, open **Models**, expand an installed model
+and tap **Export GGUF**. Pick the destination with the Android file picker.
+Use a local folder to avoid uploading the model to a cloud provider. For a split
+model, save each shard under its original name in the same folder. A vision
+projector is listed separately. Check the model license before redistributing
+any files. Lomio copies the GGUF without converting it. Loading support in
+another app depends on its engine version and available memory.
+
+## Colors and appearance
+
+Under **Settings → Appearance**, choose system, light or dark, then Lagoon, Iris,
+Ember or Grove. Picking a palette overrides wallpaper colors. The black background
+option applies only in dark mode.
+
+<p align="center">
+<img src="docs/screenshots/iris-black.png" width="207" alt="Iris with a black background after restarting Lomio">
+<img src="docs/screenshots/grove-light.png" width="207" alt="Grove in light mode">
+<img src="docs/screenshots/ember-dark.png" width="207" alt="Ember in dark mode">
+</p>
+
+## Coding with Ferride
+
+Use a model already in the library or select **Models → For coding** for a
+pinned Qwen2.5 Coder download. The three sizes are optional and leave the
+first-run model choice unchanged. The small version is useful for trying
+a short edit. Review generated code before using it.
+
+Enable **Settings → Ferride** to let the editor list and load downloaded models
+and generate replies through a bound Android service. Leave the HTTP API off if
+you only need Ferride. The model stays in Lomio. The service checks Android's
+sender UID, package and signing certificate on every request. Debug installations
+must use the same debug key. The released apps recognize each other's production
+certificates.
+
+Only text you explicitly send from Ferride is used. Chats stay in the editor's
+memory until you choose to link one. The last linked conversation can be resumed
+from the editor. Ferride checks for new messages when you return to a linked
+chat. If both apps edited it, save a separate copy to keep both versions.
+Stopping further saves leaves the existing conversation in Lomio.
+Linking a different conversation replaces that association and
+keeps the old conversation in Lomio. Only complete text turns are shared. Images,
+file attachments, reasoning and unrelated conversations are excluded. Switching off
+access forgets the association. It never deletes your conversations.
 
 ## Local API server
 
@@ -368,4 +431,7 @@ lives in `fastlane/metadata/android/` (en-US, ru, uk). See [docs/RELEASING.md](d
 
 ## License
 
-Apache-2.0. llama.cpp is MIT. Some UI behaviour is modelled on PocketPal AI (MIT).
+[Apache-2.0](LICENSE) for Lomio. [NOTICE](NOTICE) identifies the upstream projects.
+The APK includes [license texts](android/app/src/main/assets/licenses) for the inference
+engine, the PocketPal AI reference and other components. Model weights are separate downloads.
+Check each model card for its terms before sharing or redistributing a model.

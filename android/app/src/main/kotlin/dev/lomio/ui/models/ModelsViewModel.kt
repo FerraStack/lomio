@@ -26,6 +26,7 @@ import dev.lomio.ui.components.Format
 class ModelsViewModel(private val d: ModelsDeps) : ViewModel() {
   private val message = MutableStateFlow<String?>(null)
   private val route = HfRepoRoute(d.models)
+  internal val export = ModelExport(d.models, viewModelScope)
 
   val state: StateFlow<ModelsUiState> =
     combine(d.models.observeModels(), d.activeModelId, d.engineState, message) {

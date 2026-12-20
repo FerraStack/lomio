@@ -1,0 +1,22 @@
+Lomio
+Copyright 2026 FerraStack contributors
+Apache License, Version 2.0 (LICENSE)
+
+Lomio is an independent Android application. The chat and model library
+take inspiration from PocketPal AI by Asghar Ghorbani and contributors.
+PocketPal AI's MIT notice is included for attribution (reference 34f561b).
+https://github.com/a-ghorbani/pocketpal-ai
+The two projects are independent. No endorsement is implied.
+
+Inference uses llama.cpp (MIT, the ggml authors) and its dependencies.
+https://github.com/ggml-org/llama.cpp
+The arm64 build enables Arm KleidiAI kernels and uses Khronos OpenCL
+Headers at build time. The device supplies the OpenCL driver.
+https://github.com/ARM-software/kleidiai
+https://github.com/KhronosGroup/OpenCL-Headers
+Copyright 2017-2026 Arm Limited and/or its affiliates.
+Copyright 2008-2026 The Khronos Group Inc.
+See licenses/ in the APK for the attribution texts.
+
+Model weights are separate downloads or user files. Check each model
+card for its own license and conditions before using or sharing it.

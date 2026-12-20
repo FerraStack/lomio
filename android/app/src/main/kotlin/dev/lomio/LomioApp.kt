@@ -67,7 +67,7 @@ class LomioApp : Application() {
           if (minutes <= 0) return@launch
           delay(minutes * 60_000L)
           // Never cut off a reply that is still being written in the background.
-          while (c.chatService.isBusy) delay(30_000)
+          while (c.chatService.isBusy || c.editorGenerating) delay(30_000)
           // The local API server serves the loaded model; keep it while the server runs.
           if (c.apiServer.isRunning) return@launch
           if (c.modelManager.activeModelId.value != null) c.modelManager.unload()

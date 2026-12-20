@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
         )
         onDispose {}
       }
-      LomioTheme(themeMode = s.theme, dynamicColor = s.dynamicColor) {
+      LomioTheme(s.theme, dynamicColor = s.dynamicColor, palette = s.palette, blackBackground = s.blackBackground) {
         // The window behind the system bars (a landscape side bar, the strip the content insets
         // leave free) takes the app's background, not the system theme's: with the app theme opposite
         // to the system's, dark glyphs on a dark window or the reverse made the Home button unreadable.
