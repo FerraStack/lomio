@@ -190,9 +190,17 @@ projector is listed separately. Check the model license before redistributing
 any files. Lomio copies the GGUF without converting it. Loading support in
 another app depends on its engine version and available memory.
 
+## Colors and appearance
+
 Under **Settings → Appearance**, choose system, light or dark, then Lagoon, Iris,
 Ember or Grove. Picking a palette overrides wallpaper colors. The black background
 option applies only in dark mode.
+
+<p align="center">
+<img src="docs/screenshots/iris-black.png" width="207" alt="Iris with a black background after restarting Lomio">
+<img src="docs/screenshots/grove-light.png" width="207" alt="Grove in light mode">
+<img src="docs/screenshots/ember-dark.png" width="207" alt="Ember in dark mode">
+</p>
 
 ## Coding with Ferride
 

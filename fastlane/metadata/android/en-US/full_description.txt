@@ -9,10 +9,14 @@
 <li>A context meter; when a chat gets long, summarize it and continue</li>
 <li>History with search, pins and export to Markdown or JSON</li>
 <li>Quick Settings tile ("Ask Lomio"), app shortcuts, and an adaptive layout with a persistent drawer on tablets and foldables</li>
+<li>Choose light, dark or system mode, four color palettes and a pure black background for dark mode.</li>
+<li>Allow Ferride to use your local models and link an individual conversation to continue it in either app. Access is off by default.</li>
 </ul>
 
 <p><b>Models</b></p>
 <ul>
+<li>Import a GGUF file, or open an exported PocketPal AI profile to find the matching download on Hugging Face.</li>
+<li>Save a copy of a downloaded GGUF to a folder you choose.</li>
 <li>Guided onboarding that picks a starter model suited to your phone's RAM</li>
 <li>Search Hugging Face for GGUF models, including multi-part split GGUF and vision models with their projector</li>
 <li>Resumable downloads, verified against each file's SHA-256 checksum</li>
@@ -28,6 +32,6 @@
 <li>Experimental OpenCL GPU acceleration for Snapdragon (Adreno) phones and a built-in speed benchmark</li>
 </ul>
 
-<p>Models are large: plan 0.5–3 GB of storage per model and a phone with 6 GB of RAM or more for the bigger ones. Lomio itself contains no model.</p>
+<p>Lomio contains no model. Check the download size and recommended RAM before choosing a model. For example, the Qwen2.5 Coder options range from 491 MB to 4.43 GB.</p>
 
 <p>Lomio is open source (Apache-2.0).</p>
