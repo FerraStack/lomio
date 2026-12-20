@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.ui.Alignment
 import dev.lomio.ui.components.listScreenInsets
@@ -57,6 +58,7 @@ internal fun PocketPalImport(
   var revision by remember { mutableStateOf(0) }
   val pickPal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri?.scheme == "content") {
+      value = ""
       source = uri
       revision++
     }
@@ -69,13 +71,18 @@ internal fun PocketPalImport(
     }
     reading = false
   }
-  val target = remember(value) { PocketPalModels.reference(value) }
+  val typed = remember(value) { PocketPalModels.reference(value) }
+  // A single match can also be opened from the bottom action. Never guess between two
+  // models, or fall back to a previous file after the user starts typing another link.
+  val target = if (value.isBlank() && !reading) targets.singleOrNull() else typed
   @Composable
   fun ModelChoices() {
     if (reading) CircularProgressIndicator()
     else if (source != null && targets.isEmpty()) Text(stringResource(R.string.pocket_bad), color = MaterialTheme.colorScheme.error)
     else targets.forEach { model ->
-      TextButton(onClick = { onLookup(model) }) { Text(model.label) }
+      FilledTonalButton(onClick = { onLookup(model) }, modifier = Modifier.fillMaxWidth()) {
+        Text(model.label)
+      }
     }
   }
 
