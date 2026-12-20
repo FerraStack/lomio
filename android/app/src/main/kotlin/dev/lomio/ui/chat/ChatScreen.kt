@@ -252,6 +252,7 @@ fun ChatScreen(
   modifier: Modifier = Modifier,
   /** Bump to focus the message field and show the keyboard (the "Ask Lomio" tile). */
   focusComposer: Int = 0,
+  composer: ComposerDraft = rememberComposerDraft(),
 ) {
   var showPicker by rememberSaveable { mutableStateOf(false) }
   var showMenu by rememberSaveable { mutableStateOf(false) }
@@ -267,16 +268,13 @@ fun ChatScreen(
   LaunchedEffect(state.conversationId) {
     if (deleteId != state.conversationId) deleteId = null
   }
-  var input by rememberSaveable { mutableStateOf("") }
+  val belongsHere = composer.owner == state.conversationId
+  val input = if (belongsHere) composer.text else ""
   var starterFocus by remember { mutableStateOf(0) }
-  // The edit target is tied to the chat it was started in; opening another chat drops it.
-  var editingRaw by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
-  val editingId = editingRaw?.takeIf { it.first == state.conversationId }?.second
+  // Never show an edit or send the typed draft to a different conversation.
+  val editingId = composer.editing.takeIf { belongsHere && state.sharedDraft == null }
   LaunchedEffect(state.conversationId) {
-    if (editingRaw != null && editingRaw?.first != state.conversationId) {
-      editingRaw = null
-      input = ""
-    }
+    if (composer.editing != null && composer.owner != state.conversationId) composer.clear()
   }
   // Text another app shared has one owner, the draft in the view model: while there is one the
   // field shows and edits it directly (nothing is copied into `input`), and it is gone once any
@@ -400,12 +398,11 @@ fun ChatScreen(
     bottomBar = {
       Composer(
         editing = editingId != null,
-        onCancelEdit = {
-          editingRaw = null
-          input = ""
-        },
+        onCancelEdit = composer::clear,
         text = composerText,
-        onTextChange = { if (draft != null) draft.text = it else input = it },
+        onTextChange = {
+          if (draft != null) draft.text = it else composer.replace(state.conversationId, it, editingId)
+        },
         shareChips = shareChips,
         isGenerating = state.isGenerating,
         canSend = state.modelStatus == ModelStatus.LOADED,
@@ -430,8 +427,7 @@ fun ChatScreen(
           val id = editingId
           if (id != null) actions.onEdit(id, input) else actions.onSend(composerText)
           // What was typed before a share arrived is not the draft's to delete.
-          if (draft == null) input = ""
-          editingRaw = null
+          if (draft == null) composer.clear()
         },
         onStop = actions.onStop,
         focusRequest = focusComposer + starterFocus,
@@ -481,7 +477,7 @@ fun ChatScreen(
             ) {
               StarterActions { prompt ->
                 // Nothing is sent. Keep the text editable and leave room for the user's example.
-                input = prompt + "\n\n"
+                composer.replace(state.conversationId, prompt + "\n\n")
                 starterFocus++
               }
             }
@@ -493,8 +489,7 @@ fun ChatScreen(
               isGenerating = state.isGenerating,
               actions = actions,
               onEdit = { m ->
-                editingRaw = state.conversationId?.let { it to m.id }
-                input = m.content
+                composer.replace(state.conversationId, m.content, m.id)
               },
               onDelete = { deletingRaw = state.conversationId to it.id },
               scrollToId = state.scrollToMessageId,

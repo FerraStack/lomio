@@ -50,6 +50,7 @@ import dev.lomio.ui.components.Format
 import dev.lomio.ui.about.AboutScreen
 import dev.lomio.ui.bench.BenchmarkScreen
 import dev.lomio.ui.chat.ChatActions
+import dev.lomio.ui.chat.rememberComposerDraft
 import dev.lomio.ui.chat.ChatScreen
 import dev.lomio.ui.chat.ChatUiState
 import dev.lomio.ui.chat.ChatViewModel
@@ -158,6 +159,7 @@ fun LomioRoot(
   onLaunchHandled: () -> Unit = {},
 ) {
   val chatVm: ChatViewModel = viewModel { ChatViewModel(container, createSavedStateHandle()) }
+  val composerDraft = rememberComposerDraft()
   val modelsVm: ModelsViewModel = viewModel { ModelsViewModel(container.modelsDeps) }
   val drawerVm: DrawerViewModel = viewModel { DrawerViewModel(container) }
   val benchVm: BenchViewModel = viewModel { BenchViewModel(container) }
@@ -409,6 +411,7 @@ fun LomioRoot(
       Screen.CHAT ->
         ChatScreen(
           state = chatState.drawnIn(phase),
+          composer = composerDraft,
           focusComposer = focusComposer,
           actions =
             ChatActions(

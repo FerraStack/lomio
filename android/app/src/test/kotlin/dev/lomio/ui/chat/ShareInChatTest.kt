@@ -95,6 +95,35 @@ class ShareInChatTest {
   private fun field() = compose.onNode(hasSetTextAction())
 
   @Test
+  fun typedCodeSurvivesAVisitToAnotherScreenAndStaysInItsOwnConversation() {
+    var chat by mutableStateOf(true)
+    var id by mutableStateOf("first")
+    compose.setContent {
+      LomioTheme {
+        val composer = rememberComposerDraft()
+        if (chat) ChatScreen(loaded(null).copy(conversationId = id), ChatActions(onSend = { sent += it }), composer = composer)
+      }
+    }
+    val text = "fun double(n: Int) = n * 2"
+    field().performTextInput(text)
+    compose.runOnIdle { chat = false }
+    field().assertDoesNotExist()
+    compose.runOnIdle { chat = true }
+    field().assertTextEquals(text)
+    compose.runOnIdle { id = "second" }
+    compose.onNodeWithText(text).assertDoesNotExist()
+    compose.runOnIdle { id = "first" }
+    field().assertTextEquals(text)
+    assertTrue(sent.isEmpty())
+    compose.onNodeWithContentDescription("Send").performClick()
+    compose.runOnIdle { chat = false }
+    field().assertDoesNotExist()
+    compose.runOnIdle { chat = true }
+    compose.onNodeWithText(text).assertDoesNotExist()
+    assertEquals(listOf(text), sent)
+  }
+
+  @Test
   fun startersOnlyPrepareAnEditableDraft() {
     show(loaded(null))
     compose.onNodeWithText("Explain code").performClick()
