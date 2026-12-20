@@ -668,16 +668,16 @@
     <string name="editor_access">Дозволити Ferride доступ до моделей</string>
     <string name="editor_access_note">Ferride зможе вибирати й запускати завантажені моделі на цьому телефоні. Тут з’явиться лише чат, який ви пов’яжете у Ferride. Після вимкнення зв’язок зникне, а чат залишиться в Lomio.</string>
     <string name="gguf_export">Експорт GGUF</string>
-    <string name="gguf_export_hint">Вибери файл для збереження копії. Щоб залишити її на пристрої, вибери локальну папку. Перед передаванням моделі перевір її ліцензію.</string>
-    <string name="gguf_export_many">Збережи всі частини в одній папці з початковими назвами. Для роботи із зображеннями потрібен і проєктор.</string>
+    <string name="gguf_export_hint">Виберіть файл для копіювання. Щоб зберегти його на пристрої, укажіть локальну папку. Перш ніж передавати модель, перевірте її ліцензію.</string>
+    <string name="gguf_export_many">Збережіть усі частини в одній папці з початковими назвами. Для роботи із зображеннями знадобиться й проєктор.</string>
     <string name="gguf_export_save">Зберегти · %1$s</string>
     <string name="gguf_export_projector">Зберегти проєктор · %1$s</string>
     <string name="gguf_export_progress">Копіювання · %1$s із %2$s</string>
     <string name="gguf_export_saved">Збережено · %1$s</string>
     <string name="gguf_export_unavailable">Не вдалося відкрити модель або вікно вибору файлу.</string>
-    <string name="gguf_export_failed">Не вдалося зберегти повну копію. Перевір вільне місце й вибери папку з доступом на запис.</string>
+    <string name="gguf_export_failed">Не вдалося зберегти повну копію. Перевірте вільне місце й виберіть папку з доступом на запис.</string>
     <string name="gguf_export_cancelled">Копіювання скасовано. Модель у Lomio залишилася без змін.</string>
     <string name="models_general">Загальні</string>
     <string name="models_coding">Для коду</string>
-    <string name="models_coding_note">Щоб використовувати моделі у Ferride, дозволь доступ у розділі «Налаштування → Ferride» і відкрий Local Chat у редакторі. Перевіряй зміни перед застосуванням.</string>
+    <string name="models_coding_note">Дозвольте доступ у розділі «Налаштування → Ferride» і відкрийте Local Chat у редакторі. Перевіряйте зміни перед застосуванням.</string>
 </resources>
