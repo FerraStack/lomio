@@ -657,6 +657,7 @@
     <string name="pocket_files">Якщо початковий GGUF залишився на телефоні, додайте його без повторного завантаження. Android обмежує доступ до приватних файлів PocketPal.</string>
     <string name="pocket_gguf">Вибрати файл GGUF</string>
     <string name="pocket_hub">Або експортуйте профіль Pal з моделлю з PocketPal чи вставте посилання Hugging Face. З JSON потрібні лише назви репозиторію й файлу. Перш ніж завантажити, перевірте файл і розмір.</string>
+    <string name="pocket_shared">Виберіть модель, щоб переглянути її файли на Hugging Face. Промпти та інші налаштування Pal залишаться у вихідному файлі.</string>
     <string name="pocket_pal">Вибрати JSON профілю Pal</string>
     <string name="pocket_bad">Моделей не знайдено. Виберіть експорт профілю Pal до 4 МБ. В архіві чату немає ваг. Для локальної моделі потрібен GGUF.</string>
     <string name="pocket_link">Посилання або ID моделі</string>

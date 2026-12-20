@@ -42,8 +42,8 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Share sheet: text, a link or one image. Untrusted input; it only ever becomes an unsent
-                 draft (see LaunchIntents.parse). -->
+            <!-- Share sheet: text, a link or one image. Untrusted input opens an unsent draft
+                 or the PocketPal model picker. It never sends a message or starts a download. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

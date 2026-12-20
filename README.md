@@ -171,8 +171,10 @@ shared storage to copy it into Lomio without another download. Android does not 
 [another app's private files](https://developer.android.com/about/versions/11/privacy/storage)
 through the picker. Keep PocketPal installed until you have checked the model in Lomio.
 
-If PocketPal downloaded the only copy, export a Pal configured with that model and choose
-the JSON here. You can also paste an HTTPS huggingface.co link on main or
+If PocketPal downloaded the only copy, export a Pal configured with that model.
+Use **Share → Lomio** with PocketPal’s original export filename to review the models
+directly. For a renamed file, use **Choose Pal JSON** in the screen above.
+You can also paste an HTTPS huggingface.co link on main or
 `owner/repo/path/model.gguf`. Lomio reads the model references in
 [the Pal export](https://github.com/a-ghorbani/pocketpal-ai/blob/main/src/utils/exportUtils.ts),
 ignores local paths, prompts and credentials, and asks which repository to open.

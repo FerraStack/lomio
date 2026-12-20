@@ -42,19 +42,22 @@ suspend fun fitToRoom(source: SourceText, room: Int, count: suspend (String) -> 
  * Nothing is written and nothing leaves the device.
  */
 object TextFileSource {
+  internal suspend fun displayName(resolver: ContentResolver, uri: Uri): String? =
+    withContext(Dispatchers.IO) {
+      if (uri.scheme != ContentResolver.SCHEME_CONTENT) return@withContext null
+      runCatching {
+          resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+          }
+        }
+        .getOrNull() ?: uri.lastPathSegment
+    }
+
   suspend fun read(resolver: ContentResolver, uri: Uri): SourceText =
     withContext(Dispatchers.IO) {
       // The picker hands out content URIs only; a file path from anywhere else is not opened.
       if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw FileUnreadable("file")
-      val name =
-        TextFiles.cleanName(
-          runCatching {
-              resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-              }
-            }
-            .getOrNull() ?: uri.lastPathSegment
-        )
+      val name = TextFiles.cleanName(displayName(resolver, uri))
       val mime = runCatching { resolver.getType(uri) }.getOrNull()
       readFrom(name, mime) { resolver.openInputStream(uri) }
     }

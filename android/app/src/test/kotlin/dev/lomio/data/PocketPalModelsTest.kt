@@ -10,6 +10,15 @@ import org.junit.Test
 class PocketPalModelsTest {
   private fun models(json: String) = json.byteInputStream().use(PocketPalModels::read)
 
+  @Test fun onlyPocketPalExportNamesGetSpecialHandlingOnShare() {
+    val file = "pal_my_local_1_v2.0_2026-12-11_01-04-59.json"
+    assertEquals(true, PocketPalModels.isExportName(file))
+    assertEquals(true, PocketPalModels.isExportName(file.replace(".json", " (1).json")))
+    for (name in listOf(null, "pal_backup.json", "../$file", "chat_$file", file + ".txt", file + "\n", "pal_" + "_".repeat(300) + file)) {
+      assertEquals(false, PocketPalModels.isExportName(name))
+    }
+  }
+
   @Test fun readsBothModelFieldsAndKeepsQuantAndSubfolder() {
     val ref = "demo/mini-GGUF"
     val export = """{"version":"2.0","systemPrompt":"private","thumbnail_url":"https://example.org",

@@ -1,6 +1,8 @@
 package dev.lomio.ui.models
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,32 +39,46 @@ import dev.lomio.R
 import dev.lomio.data.transfer.HubModel
 import dev.lomio.data.transfer.PocketPalModels
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun PocketPalImport(onGguf: () -> Unit, onLookup: (HubModel) -> Unit, onClose: () -> Unit) {
+internal fun PocketPalImport(
+  onGguf: () -> Unit,
+  onLookup: (HubModel) -> Unit,
+  onClose: () -> Unit,
+  sharedFile: Uri? = null,
+) {
   val resolver = LocalContext.current.contentResolver
-  val scope = rememberCoroutineScope()
-  var value by rememberSaveable { mutableStateOf("") }
-  // Large Pal collections can exceed Android’s saved-state transaction limit.
-  var targets by remember { mutableStateOf(emptyList<String>()) }
-  var reading by remember { mutableStateOf(false) }
-  var error by rememberSaveable { mutableStateOf(false) }
+  var value by rememberSaveable(sharedFile) { mutableStateOf("") }
+  // Keep only the source URI across rotation. Large Pal collections can exceed the saved-state limit.
+  var source by rememberSaveable(sharedFile) { mutableStateOf(sharedFile) }
+  var targets by remember(source) { mutableStateOf(emptyList<HubModel>()) }
+  var reading by remember(source) { mutableStateOf(source != null) }
+  var revision by remember { mutableStateOf(0) }
   val pickPal = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-    if (uri != null && uri.scheme == "content") {
-      scope.launch {
-        reading = true
-        val found = withContext(Dispatchers.IO) {
-          runCatching { resolver.openInputStream(uri)?.use(PocketPalModels::read) }.getOrNull().orEmpty()
-        }
-        targets = found.map { it.label }
-        error = found.isEmpty()
-        reading = false
-      }
+    if (uri?.scheme == "content") {
+      source = uri
+      revision++
     }
   }
+  LaunchedEffect(source, revision) {
+    val uri = source ?: return@LaunchedEffect
+    reading = true
+    targets = withContext(Dispatchers.IO) {
+      runCatching { resolver.openInputStream(uri)?.use(PocketPalModels::read) }.getOrNull().orEmpty()
+    }
+    reading = false
+  }
   val target = remember(value) { PocketPalModels.reference(value) }
+  @Composable
+  fun ModelChoices() {
+    if (reading) CircularProgressIndicator()
+    else if (source != null && targets.isEmpty()) Text(stringResource(R.string.pocket_bad), color = MaterialTheme.colorScheme.error)
+    else targets.forEach { model ->
+      TextButton(onClick = { onLookup(model) }) { Text(model.label) }
+    }
+  }
+
   BackHandler(onBack = onClose)
   Scaffold(contentWindowInsets = listScreenInsets) { insets ->
     Column(Modifier.fillMaxSize().padding(insets).imePadding().readableWidth(600.dp).padding(16.dp)) {
@@ -72,6 +87,10 @@ internal fun PocketPalImport(onGguf: () -> Unit, onLookup: (HubModel) -> Unit, o
         Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
+        if (sharedFile != null) {
+          Text(stringResource(R.string.pocket_shared), style = MaterialTheme.typography.bodyMedium)
+          ModelChoices()
+        }
         Text(stringResource(R.string.pocket_files), style = MaterialTheme.typography.bodyMedium)
         OutlinedButton(onClick = onGguf, modifier = Modifier.fillMaxWidth()) {
           Text(stringResource(R.string.pocket_gguf))
@@ -82,11 +101,7 @@ internal fun PocketPalImport(onGguf: () -> Unit, onLookup: (HubModel) -> Unit, o
           enabled = !reading,
           modifier = Modifier.fillMaxWidth(),
         ) { Text(stringResource(R.string.pocket_pal)) }
-        if (reading) CircularProgressIndicator()
-        if (error) Text(stringResource(R.string.pocket_bad), color = MaterialTheme.colorScheme.error)
-        targets.forEach { label ->
-          TextButton(onClick = { PocketPalModels.reference(label)?.let(onLookup) }) { Text(label) }
-        }
+        if (sharedFile == null) ModelChoices()
         OutlinedTextField(
           value, { value = it.take(2048) }, Modifier.fillMaxWidth(),
           label = { Text(stringResource(R.string.pocket_link)) }, placeholder = { Text("owner/repo/model.gguf") },

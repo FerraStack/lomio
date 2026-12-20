@@ -627,6 +627,7 @@
     <string name="pocket_files">Still have the original GGUF? Import it without downloading again. Android keeps PocketPal’s private files separate.</string>
     <string name="pocket_gguf">Choose a GGUF file</string>
     <string name="pocket_hub">Otherwise export a Pal with a model from PocketPal, or paste a Hugging Face link. Only model references are read. Review the file and size before downloading.</string>
+    <string name="pocket_shared">Choose a model to view its files on Hugging Face. Lomio ignores prompts and other Pal settings.</string>
     <string name="pocket_pal">Choose Pal JSON</string>
     <string name="pocket_bad">No Hub models found. Use a Pal export up to 4 MB, not a chat backup. Local models need the GGUF file.</string>
     <string name="pocket_link">Link or model ID</string>

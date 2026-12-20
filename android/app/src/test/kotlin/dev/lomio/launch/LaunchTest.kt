@@ -82,6 +82,15 @@ class LaunchTest {
   }
 
   @Test
+  fun palDetectionRequiresAJsonStreamWithAContentGrant() {
+    val uri = Uri.parse("content://com.example.files/exports/17")
+    val action = send("Application/JSON; charset=utf-8") { putExtra(Intent.EXTRA_STREAM, uri) }
+    assertEquals(SharedContent(text = null, file = uri, jsonFile = true), shared(action))
+    assertEquals(SharedContent("hello"), shared(send("application/json") { putExtra(Intent.EXTRA_TEXT, "hello") }))
+    assertNull(shared(send("application/json") { putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///tmp/file.json")) }))
+  }
+
+  @Test
   fun aSharedTextFileNeedsAContentUriAndADeclaredTextType() {
     val uri = Uri.parse("content://com.example.files/documents/7")
     assertEquals(SharedContent(text = null, file = uri), shared(send("text/csv") { putExtra(Intent.EXTRA_STREAM, uri) }))

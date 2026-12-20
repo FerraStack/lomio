@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -55,7 +56,11 @@ import dev.lomio.ui.chat.ChatViewModel
 import dev.lomio.ui.drawer.Destination
 import dev.lomio.ui.drawer.DrawerActions
 import dev.lomio.ui.drawer.DrawerContent
+import dev.lomio.data.TextFileSource
 import dev.lomio.data.hf.HfSort
+import dev.lomio.data.transfer.HubModel
+import dev.lomio.data.transfer.PocketPalModels
+import dev.lomio.ui.models.PocketPalImport
 import dev.lomio.ui.models.HfSearchScreen
 import dev.lomio.ui.models.HfUiState
 import dev.lomio.ui.models.ModelsActions
@@ -185,18 +190,36 @@ fun LomioRoot(
     navigate(Screen.MODEL_SETTINGS)
   }
 
+  var sharedPal by rememberSaveable { mutableStateOf<Uri?>(null) }
+  fun lookupModel(target: HubModel) {
+    sharedPal = null
+    requestedFile = target.file?.let { "${target.repo}/$it" }
+    hfRoute.openRepo(target.repo)
+    navigate(Screen.HF_SEARCH)
+  }
+
   var focusComposer by remember { mutableIntStateOf(0) }
   LaunchedEffect(launch) {
+    if (launch == null) return@LaunchedEffect
+    sharedPal = null
     when (launch) {
       is LaunchAction.NewChat -> {
-        // From another app: a new chat with a draft in the message field, never sent from here.
+        // A Pal export is a model lookup, not chat text. Do not close the current chat,
+        // persist its prompts or caption, or contact the Hub before the user chooses.
         val shared = launch.shared
+        if (shared?.jsonFile == true && shared.file != null &&
+          PocketPalModels.isExportName(TextFileSource.displayName(context.contentResolver, shared.file))
+        ) {
+          sharedPal = shared.file
+          drawer.close()
+          onLaunchHandled()
+          return@LaunchedEffect
+        }
         if (shared != null) chatVm.receiveShare(shared.text, shared.truncated, shared.image, shared.file) else chatVm.open(null)
         if (launch.ask) focusComposer++
       }
       // A pinned shortcut can outlive its chat: fall back to a new one.
       is LaunchAction.OpenChat -> chatVm.open(launch.conversationId.takeIf { container.chats.conversation(it) != null })
-      null -> return@LaunchedEffect
     }
     navigate(Screen.CHAT)
     drawer.close()
@@ -305,6 +328,22 @@ fun LomioRoot(
           onStartChat = { onboardingVm.startChat(done) },
           onSkip = { onboardingVm.finish(done) },
         ),
+    )
+    return
+  }
+
+  // Defer a first-launch share until onboarding is complete. Cancel returns to the existing screen.
+  val pal = sharedPal
+  if (pal != null && phase == RootPhase.APP) {
+    PocketPalImport(
+      sharedFile = pal,
+      onGguf = {
+        sharedPal = null
+        navigate(Screen.MODELS)
+        importLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+      },
+      onLookup = ::lookupModel,
+      onClose = { sharedPal = null },
     )
     return
   }
@@ -438,11 +477,7 @@ fun LomioRoot(
                 hfRoute.startSearch()
                 navigate(Screen.HF_SEARCH)
               },
-              onPocketPal = { target ->
-                requestedFile = target.file?.let { "${target.repo}/$it" }
-                hfRoute.openRepo(target.repo)
-                navigate(Screen.HF_SEARCH)
-              },
+              onPocketPal = ::lookupModel,
               onOpenRepo = { repo ->
                 requestedFile = null
                 hfRoute.openRepo(repo)

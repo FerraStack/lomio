@@ -21,6 +21,14 @@ object PocketPalModels {
   private const val MAX_BYTES = 4 * 1024 * 1024
   private const val MAX_PALS = 128
 
+  // PocketPal's exportPal uses pal_<sanitized name>_v2.0_yyyy-MM-dd_HH-mm-ss.json.
+  // The name only selects a local review screen. Explicit picker imports can use any name.
+  private val exportName = Regex(
+    """pal_[a-zA-Z0-9_]*_v[0-9]{1,3}\.[0-9]{1,3}_[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(?: \([0-9]+\))?\.json"""
+  )
+
+  fun isExportName(name: String?) = name != null && name.length <= 255 && exportName.matches(name)
+
   fun reference(value: String): HubModel? {
     val input = value.trim()
     if (input.length !in 3..2048 || input.any { it.isISOControl() || it == '\\' }) return null
