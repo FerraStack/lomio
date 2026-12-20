@@ -70,7 +70,11 @@ object PocketPalModels {
   private fun model(entry: JsonElement?): HubModel? {
     if (entry is JsonPrimitive && entry.isString) return reference(entry.content)
     val obj = entry as? JsonObject ?: return null
-    if (obj.string("origin").equals("local", true) || obj["isLocal"]?.toString() == "true") return null
+    // An API server can also use owner/model as its ID. It does not identify a Hub repository.
+    if (obj.string("origin")?.lowercase() in setOf("local", "remote") ||
+      obj["isLocal"]?.toString() == "true" || obj.string("serverId") != null ||
+      obj.string("modelType").equals("projection", true)
+    ) return null
     val filename = (obj["hfModelFile"] as? JsonObject)?.string("rfilename") ?: obj.string("filename")
     val author = obj.string("author")
     val repo = obj.string("repo")

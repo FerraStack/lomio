@@ -30,6 +30,14 @@ class PocketPalModelsTest {
     )
   }
 
+  @Test fun excludesRemoteApisAndProjectorsEvenWhenTheirIdsLookLikeModels() {
+    val pal = """{"version":"2.0","defaultModel":{"origin":"remote","id":"org/api"},
+      "promptGenerationModel":{"origin":"hf","id":"org/gguf","hfModelFile":{"rfilename":"model.gguf"}}}"""
+    assertEquals(listOf(HubModel("org/gguf", "model.gguf")), models(pal))
+    assertEquals(emptyList<HubModel>(), models("""{"defaultModel":{"serverId":"custom","id":"org/api"}}"""))
+    assertEquals(emptyList<HubModel>(), models("""{"defaultModel":{"modelType":"projection","id":"org/model/a.gguf"}}"""))
+  }
+
   @Test fun neverOpensAPathInAnotherAppOrImportsAChatAsAModel() {
     assertEquals(emptyList<HubModel>(), models("""{"defaultModel":{"isLocal":true,"id":"xx/yy/a.gguf","fullPath":"/private/a.gguf"}}"""))
     assertEquals(emptyList<HubModel>(), models("""[{"messages":[{"text":"test/model/model.gguf"}]}]"""))
